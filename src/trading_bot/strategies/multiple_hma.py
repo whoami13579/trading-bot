@@ -7,8 +7,9 @@ when the long-term vote and the trigger agree, hold that side (opening only when
 flat); when they disagree (including a Neutral vote), be flat.
 
 Signal inputs are unchanged by the shared execution: the newest broker candles of
-each timeframe, ending with the candle still forming, and a long-term vote that
-includes the long-term candle in progress. Completed-candle inputs are issue #11.
+each timeframe as returned at the boundary (ending with the just-completed or the
+just-started candle, depending on broker publication timing), and a long-term vote
+that includes the long-term candle in progress. Completed-candle inputs are issue #11.
 """
 
 from trading_bot.config.trading_config import (

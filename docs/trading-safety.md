@@ -90,7 +90,7 @@ Strategy-specific:
 | | HMA | EMA-HMA | Multiple-HMA | SMA | Moving average |
 | --- | --- | --- | --- | --- | --- |
 | Schedule | `--time-frame` (30 min) or `--schedule-time-frame` | `--time_frame` (5 min) | `--short_term` (30 min) | 1 min | 1 min |
-| Signal input | completed candles only; a missing expected candle skips the cycle | newest candles, ending with the forming one (#11) | newest candles; the 4H vote includes the 4H candle in progress (#11) | newest 21 ask opens (the just-started candle's open is a known price) | newest 20 ask opens, after a startup wait |
+| Signal input | completed candles only; a missing expected candle skips the cycle | newest broker candles as returned at the boundary: they end with the just-completed or the just-started candle, depending on broker publication timing (#11) | as EMA-HMA per timeframe; the 4H vote includes the 4H candle in progress (#11) | newest 21 ask opens (the just-started candle's open is a known price) | newest 20 ask opens, after a startup wait |
 | Decision | configured side / flat | agreement holds that side; disagreement is flat | agreement holds that side; disagreement or Neutral is flat | stop-and-reverse: stops at the first reversal (#10) | as SMA |
 | Market hours | `--days` (7) | `--days` (7) | `--days` (5: waits while closed) | always | always |
 

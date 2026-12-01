@@ -6,9 +6,10 @@ inputs and the pure decision shared with the backtest (``signals.agreement_targe
 when trend and trigger agree, hold that side (opening only when flat); when they
 disagree, be flat.
 
-Signal input is unchanged by the shared execution: the newest broker candles,
-which end with the candle still forming at the boundary. The completed-candle
-selection HMA uses is issue #11.
+Signal input is unchanged by the shared execution: the newest broker candles as
+returned at the boundary. They end with the just-completed candle or, when the
+broker has already published it, the candle still forming (DEMO validation: both
+observed). The completed-candle selection HMA uses is issue #11.
 """
 
 from trading_bot.config.trading_config import (

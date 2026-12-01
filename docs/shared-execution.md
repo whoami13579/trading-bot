@@ -266,10 +266,17 @@ Strategy-specific options are unchanged (see the [CLI guide](cli.md)).
 | Strategy | Signal input | Known online/backtest difference |
 | --- | --- | --- |
 | hma | completed candles; missing expected candle skips | LIVE limits only |
-| ema-hma | newest candles, ending with the forming one | forming candle (#11) |
-| multiple-hma | newest candles; 4H vote includes the 4H candle in progress | forming candles (#11) |
+| ema-hma | newest broker candles as returned at the boundary (+2 s): the window ends with the just-completed candle or, when the broker has already published it, the candle that has just started forming | forming candle, timing-dependent (#11) |
+| multiple-hma | as ema-hma for each timeframe; the long-term vote includes the long-term candle in progress | forming candles, timing-dependent (#11) |
 | sma | newest 21 ask opens at one-minute boundaries | reversal stops (#10); opens one candle earlier than the simulation |
 | moving-average | newest 20 ask opens, after the startup wait | as sma; the backtest has no startup wait |
+
+Which candle ends the ema-hma/multiple-hma window depends on when the broker
+publishes the new candle, not only on the boundary. In the DEMO validation
+(`docs/demo-validation-report.md`), the 5-minute window fetched about 4 s after the
+boundary ended with the just-completed candle in 13 of 15 cycles and with the
+just-started candle in 2. Identical boundaries can therefore see different
+inputs. Completed-candle selection (#11) removes this dependence.
 
 ## Adding a single-position strategy
 
