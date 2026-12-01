@@ -124,9 +124,14 @@ Rules:
 | `--symbol` | `EURUSD` | Instrument epic |
 | `--size` | `100` | Finite positive size |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
-| `--max-orders` | `1` | LIVE opening orders per process |
+| `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |
 | `--fee-profile` | `.live-integration/fees.json` | Existing verified fee evidence |
+
+moving-average and sma reverse with a confirmed close followed by the opposite
+entry. No option enables or changes this, and `--max-signal-delay` also bounds
+how long a reversal waits for its close confirmation (see
+[stop-and-reverse](shared-execution.md#stop-and-reverse-issue-10)).
 
 The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 [configuration](configuration.md) and [trading safety](trading-safety.md).
