@@ -55,11 +55,15 @@ def flip_series():
 class Account(FakeBroker):
     """DEMO account in one position mode. Netting: an opposite same-size market order
     would close the open position. Hedging: it would open a second, offsetting one.
-    The shared execution never sends an opposite order over an open position."""
+    The shared execution never sends an opposite order over an open position, so both
+    modes must see exactly the same requests."""
 
     def __init__(self, frames, clock, mode):
         super().__init__(frames, clock)
         self.mode, self.exposure = mode, []
+
+    def net(self):
+        return sum(100 if p.direction == "BUY" else -100 for p in self.positions)
 
     def createPosition(self, symbol, direction, size):
         opposite = [p for p in self.positions if p.direction != direction]
@@ -71,18 +75,22 @@ class Account(FakeBroker):
             deal = f"d{len(self.orders)}"
             self.positions.append(Mock(epic=symbol, dealId=deal, direction=direction))
             affected = [{"dealId": deal, "status": "OPENED"}]
-        net = sum(100 if p.direction == "BUY" else -100 for p in self.positions)
-        self.exposure.append((net, len(self.positions)))
+        self.exposure.append((self.net(), len(self.positions)))
         return self._reference(epic=symbol, direction=direction, size=size, affectedDeals=affected)
+
+    def closePosition(self, deal_id):
+        result = super().closePosition(deal_id)
+        self.exposure.append((self.net(), len(self.positions)))
+        return result
 
 
 class ReversalExecutionTests(unittest.TestCase):
-    """Same signals, different positions: online execution versus simulated reversals.
+    """Same signals and the same positions: online execution versus simulated reversals.
 
-    Until issue #10 adds a confirmed close-then-open, the shared single-position
-    execution (issue #9) refuses a reversal and stops trading. It no longer sends the
-    opposite market order whose result depended on the account mode (PR #8 pinned
-    netting +100, 0, +100, 0 and hedging 1, 2, 3, 4 positions)."""
+    Issue #10: sma and moving-average stop and reverse through the shared engine: an
+    explicit close of the owned deal, its confirmation, then the opposite entry. PR #8
+    pinned the earlier opposite market order (netting +100, 0, +100, 0; hedging 1, 2,
+    3, 4 positions); PR #14 refused the reversal. Both are gone."""
 
     def drive(self, broker, candles, clock):
         module = importlib.import_module("trading_bot.strategies.sma")
@@ -98,64 +106,112 @@ class ReversalExecutionTests(unittest.TestCase):
             stack.enter_context(patch.object(module, "wait_until_targets", side_effect=wait))
             stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(redirect_stderr(io.StringIO()))
-            with self.assertRaises(ExecutionHalted) as halted:
+            with self.assertRaises(StopLoop):
                 module.main()
-        return halted.exception
 
-    def test_demo_reversal_is_refused_on_netting_and_hedging_accounts(self):
+    def test_demo_reversals_match_the_simulation_on_netting_and_hedging_accounts(self):
         candles = flip_series()
-        results = {}
-        for mode in ("netting", "hedging"):
-            clock = {"k": 19}
-            broker = Account({"MINUTE": lambda k: candles[:k + 1]}, clock, mode)
-            halted = self.drive(broker, candles, clock)
-            self.assertEqual(halted.reason, "reversal_requires_confirmed_close")
-            results[mode] = (broker, clock["k"])
-        (netting, stop), (hedging, hedging_stop) = results["netting"], results["hedging"]
-        # Identical in both modes: one BUY, then the SELL reversal is refused.
-        self.assertEqual([side for _, _, side in netting.orders], ["BUY"])
-        self.assertEqual([side for _, _, side in hedging.orders], ["BUY"])
-        self.assertEqual(netting.exposure, [(100, 1)])
-        self.assertEqual(hedging.exposure, [(100, 1)])
-        self.assertEqual(stop, hedging_stop)
-        # The backtest still models the intended stop and reverse (unchanged).
+        # The backtest models stop and reverse (unchanged).
         targets = [t for _, t in sequential_targets(SmaCrossoverStrategy(), candles)]
         changes = [t for a, t in zip([None] + targets, targets) if t != a]
         self.assertEqual(changes, ["BUY", "SELL", "BUY", "SELL"])
-        self.assertEqual([100 if side == "BUY" else -100 for side in changes], [100, -100, 100, -100])
+        simulated = [100 if side == "BUY" else -100 for side in changes]
+        requests = {}
+        for mode in ("netting", "hedging"):
+            clock = {"k": 19}
+            broker = Account({"MINUTE": lambda k: candles[:k + 1]}, clock, mode)
+            self.drive(broker, candles, clock)
+            requests[mode] = [side for _, _, side in broker.orders]
+            # After each completed transition: one position, the simulated net exposure.
+            opened = [exposure for exposure, side in zip(broker.exposure, requests[mode])
+                      if side != "CLOSE"]
+            self.assertEqual(opened, [(net, 1) for net in simulated], mode)
+            # Every reversal leg in between is an explicit close that leaves the account flat.
+            closed = [exposure for exposure, side in zip(broker.exposure, requests[mode])
+                      if side == "CLOSE"]
+            self.assertEqual(closed, [(0, 0)] * 3, mode)
+        self.assertEqual(requests["netting"], requests["hedging"])
+        self.assertEqual(requests["netting"], ["BUY", "CLOSE", "SELL", "CLOSE", "BUY", "CLOSE", "SELL"])
 
-    def test_live_reversal_is_refused_before_the_gate(self):
+    def run_live(self, case, max_orders):
+        gate, api = case.gate, case.api
+        gate.args.max_orders = max_orders
+        gate.arm()
+        candles = flip_series()
+        clock = {"k": 19}
+        opens = [float(c.prices.open) for c in candles]
+        api.getHistoricalPrices = Mock(side_effect=lambda symbol, tf, count: (
+            {"prices": [{"openPrice": {"ask": v}} for v in opens[:clock["k"] + 1][-count:]]}, 200))
+        api.prepare_trading_cycle = Mock(return_value=False)
+        module = importlib.import_module("trading_bot.strategies.sma")
+
+        def wait(*args, **kwargs):
+            clock["k"] += 1
+            if clock["k"] >= len(candles):
+                raise StopLoop
+
+        with patch("sys.argv", ["sma", "--REAL"]), \
+                patch.object(module, "create_trading_api", return_value=api), \
+                patch.object(module, "wait_until_targets", side_effect=wait), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            try:
+                module.main()
+            except (ExecutionHalted, StopLoop) as stopped:
+                return stopped
+
+    def test_live_reversal_closes_then_reopens_through_the_gate(self):
         case = LiveGateCase("setUp")
         case.setUp()
         try:
-            gate, api = case.gate, case.api
-            gate.arm()
-            candles = flip_series()
-            clock = {"k": 19}
-            opens = [float(c.prices.open) for c in candles]
-            api.getHistoricalPrices = Mock(side_effect=lambda symbol, tf, count: (
-                {"prices": [{"openPrice": {"ask": v}} for v in opens[:clock["k"] + 1][-count:]]}, 200))
-            api.prepare_trading_cycle = Mock(return_value=False)
-            module = importlib.import_module("trading_bot.strategies.sma")
+            stopped = self.run_live(case, max_orders=2)
+            # Two opening orders allowed: BUY, the confirmed close, SELL. The next reversal
+            # closes the SELL (closing stays allowed) and stops flat before a third opening.
+            self.assertIsInstance(stopped, ExecutionHalted)
+            self.assertEqual(stopped.reason, "reversal_entry_not_permitted")
+            self.assertEqual([call.args[0] for call in case.send.call_args_list],
+                             ["post", "delete", "post", "delete"])
+            self.assertEqual([call.kwargs["json"]["direction"] for call in case.send.call_args_list
+                              if call.args[0] == "post"], ["BUY", "SELL"])
+            # Each opening order carries the mandatory broker stop.
+            self.assertEqual({call.kwargs["json"]["stopDistance"] for call in case.send.call_args_list
+                              if call.args[0] == "post"}, {0.001})
+            self.assertEqual((case.positions, case.gate.owned, case.gate.open_count), ([], {}, 2))
+            self.assertFalse(case.gate.failed)  # The gate never saw a refused order.
+        finally:
+            case.doCleanups()
 
-            def wait(*args, **kwargs):
-                clock["k"] += 1
-                if clock["k"] >= len(candles):
-                    raise AssertionError("LIVE run should have stopped")
+    def test_live_default_opening_limit_closes_at_the_first_reversal_and_stops(self):
+        case = LiveGateCase("setUp")
+        case.setUp()
+        try:
+            stopped = self.run_live(case, max_orders=1)
+            self.assertEqual(stopped.reason, "reversal_entry_not_permitted")
+            self.assertEqual([call.args[0] for call in case.send.call_args_list], ["post", "delete"])
+            self.assertEqual((case.positions, case.gate.owned, case.gate.open_count), ([], {}, 1))
+            self.assertFalse(case.gate.failed)
+            state = json.loads(case.gate.path.read_text())
+            self.assertEqual((state["pending"], state["owned"], state["open_count"]), (False, {}, 1))
+        finally:
+            case.doCleanups()
 
-            with patch("sys.argv", ["sma", "--REAL"]), \
-                    patch.object(module, "create_trading_api", return_value=api), \
-                    patch.object(module, "wait_until_targets", side_effect=wait), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
-                    self.assertRaises(ExecutionHalted) as stopped:
-                module.main()
-            self.assertEqual(stopped.exception.reason, "reversal_requires_confirmed_close")
-            # One opening POST through the gate; no opposite order and no close were sent,
-            # and the owned BUY position stays open with its broker stop.
-            self.assertEqual([call.args[0] for call in case.send.call_args_list], ["post"])
-            self.assertEqual([p["position"]["direction"] for p in case.positions], ["BUY"])
-            self.assertEqual(list(gate.owned), ["owned"])
-            self.assertFalse(gate.failed)
+    def test_live_charge_limit_refuses_the_opposite_entry_after_the_close(self):
+        case = LiveGateCase("setUp")
+        case.setUp()
+        try:
+            original = case.fake_mutation
+
+            def tighten_after_close(method, url, **kwargs):
+                reply = original(method, url, **kwargs)
+                if method == "delete":  # The next opening's charges would exceed the limit.
+                    case.gate.args.max_charges = str(case.gate.charges * 3 / 2)
+                return reply
+
+            case.send.side_effect = tighten_after_close
+            with self.assertRaises(live_execution.LiveSafetyStop) as stopped:
+                self.run_live(case, max_orders=5)
+            self.assertIn("live_cumulative_charge_limit_exceeded", str(stopped.exception))
+            self.assertEqual([call.args[0] for call in case.send.call_args_list], ["post", "delete"])
+            self.assertEqual((case.positions, case.gate.owned, case.gate.open_count), ([], {}, 1))
         finally:
             case.doCleanups()
 

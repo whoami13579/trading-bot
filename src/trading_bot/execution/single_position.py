@@ -44,11 +44,36 @@ journal-backed record. While any position the process does not own is open on
 the instrument, no entry is sent: the account would no longer hold exactly the
 strategy's position, and on a netting account the order could change it.
 
-Single position
----------------
-At most one owned position. A requested change from one side directly to the
-other (a reversal) is never sent as an opposite order: it stops trading, with
-the owned position left open (issue #10 decides the confirmed reversal).
+Single position and reversals
+-----------------------------
+At most one owned position. A change from one side directly to the other (a
+reversal) is never sent as an opposite market order, whose effect would depend on
+the account (netting: flat; hedging: a second, offsetting position; LIVE: refused).
+Each strategy declares its reversal policy explicitly:
+
+* ``REFUSE_REVERSAL`` (the default): a requested reversal stops trading with the
+  owned position left open (``reversal_requires_confirmed_close``).
+* ``STOP_AND_REVERSE`` (issue #10): close the owned position by its deal ID,
+  confirm the closure with the broker and the position list, revalidate, then open
+  the other side. Identical requests on netting and hedging accounts:
+
+  1. the owned position is the broker-listed deal this process opened;
+  2. ``closePosition(dealId)``; in DEMO the confirmation must report that deal
+     ``FULLY_CLOSED`` (anything else, such as a partial closure, stops trading);
+  3. the confirmation and the position list are awaited only while this boundary's
+     signal is valid (``--max-signal-delay``). Otherwise this signal opens nothing:
+     the pending close is reconciled at later boundaries as any close, and the
+     next fresh decision starts from the verified (flat) position;
+  4. the positions are read again: the closed deal must be gone, and while any
+     position this process does not own is open on the instrument no entry is sent;
+  5. session and account identity, shutdown, signal freshness and, in LIVE, the
+     ``--max-orders`` opening budget are checked again; the LIVE gate then applies
+     every other limit (account, charges, exposure, margin, loss, broker stop);
+  6. one opening order; its confirmation records ownership as for any entry.
+
+  A reversal therefore uses one close and one opening order. Closing stays
+  allowed when the opening budget is spent: the strategy then stops flat
+  (``reversal_entry_not_permitted``).
 """
 
 from collections.abc import Callable
@@ -76,6 +101,10 @@ BUY, SELL, FLAT, HOLD = "BUY", "SELL", "FLAT", "HOLD"
 SIDES = (BUY, SELL)
 TARGETS = (BUY, SELL, FLAT, HOLD)
 
+# Reversal policies (see the module documentation).
+REFUSE_REVERSAL, STOP_AND_REVERSE = "refuse", "stop_and_reverse"
+REVERSAL_POLICIES = (REFUSE_REVERSAL, STOP_AND_REVERSE)
+
 
 class ExecutionHalted(SystemExit):
     """Fail-closed stop. A SystemExit, so no broad ``except Exception`` continues."""
@@ -100,10 +129,13 @@ class SinglePositionStrategy:
     target: Callable  # (value, verified side or None) -> BUY, SELL, FLAT or HOLD.
     probes: tuple = ()  # (timeframe, count) history reads of --read-only cycles.
     days: int = 7  # 5: wait while the FX market is closed.
+    reversal: str = REFUSE_REVERSAL  # What a BUY<->SELL target does; see REVERSAL_POLICIES.
 
     def __post_init__(self):
         if not self.schedule:
             raise ValueError("schedule_required")
+        if self.reversal not in REVERSAL_POLICIES:
+            raise ValueError("invalid_reversal_policy")
         if any(not (isinstance(timeframe, str) and type(count) is int and count > 0)
                for timeframe, count in self.probes):
             raise ValueError("invalid_read_only_probe")
@@ -116,6 +148,7 @@ class Verified:
     side: str | None  # Direction of the owned position; None when none is owned.
     deal_id: str | None
     unowned: int  # Positions on the instrument this process does not own.
+    listed: frozenset = frozenset()  # Deal IDs in the broker's list (LIVE: gate-owned only).
 
 
 class Ownership:
@@ -172,6 +205,7 @@ class SinglePositionExecution:
         self.api = None  # The client in use, including after a recovery.
         self.desired = None  # Side requested by the latest decision; None for flat.
         self.verified = None  # Latest Verified broker state.
+        self.reversal = None  # In-progress reversal: {"from", "to", "stage"}; None otherwise.
         self.halted = None
         self._unowned_reported = 0
 
@@ -250,6 +284,7 @@ class SinglePositionExecution:
 
     def _cycle(self):
         api = self.api
+        self.reversal = None
         # Positions are only trustworthy once every acknowledged order is reflected.
         if not self.pending.resolve(api):
             return
@@ -293,10 +328,11 @@ class SinglePositionExecution:
                     "never adopted or closed (manual, another strategy or an earlier run); no entry "
                     "while they are open", unowned,
                 )
+        listed_ids = frozenset(listed_ids)
         if not mine:
-            return Verified(None, None, unowned)
+            return Verified(None, None, unowned, listed_ids)
         deal_id = mine[0].dealId
-        return Verified(owned[deal_id], deal_id, unowned)
+        return Verified(owned[deal_id], deal_id, unowned, listed_ids)
 
     # --- transitions -------------------------------------------------------
 
@@ -317,12 +353,97 @@ class SinglePositionExecution:
                 )
                 return
             self._open(api, desired)
+        elif self.strategy.reversal == STOP_AND_REVERSE:
+            self._reverse(api, verified, desired)
         else:
             # Never an opposite order over an open position: depending on the account it
-            # closes, hedges or is refused. A confirmed close-then-open is issue #10.
+            # closes, hedges or is refused.
             self._halt("reversal_requires_confirmed_close",
-                       f"the strategy requested {verified.side} to {desired}; the single-position "
-                       "engine does not reverse; the owned position stays open")
+                       f"the strategy requested {verified.side} to {desired}; this strategy's "
+                       "reversal policy is to refuse; the owned position stays open")
+
+    # --- stop and reverse ----------------------------------------------------
+
+    def _reverse(self, api, verified, side):
+        """Close the owned position, confirm the closure, revalidate, then open ``side``.
+
+        Never an opposite order over the open position, never a retry. Any uncertain
+        outcome stops trading through the existing policies (``_mutate``,
+        ``PendingOrders``, the LIVE gate). Every early return leaves no order beyond
+        the close, and the next fresh decision starts from broker-verified positions.
+        """
+        held, deal_id = verified.side, verified.deal_id
+        self.reversal = {"from": held, "to": side, "stage": "closing"}
+        _LOGGER.info("Reversal requested from=%s to=%s: closing the owned position first; "
+                     "no opposite order until the broker confirms the closure", held, side)
+        if not self._close(api, deal_id, require_full_close=True):
+            self.reversal = None
+            return  # Nothing was sent: the boundary expired before the close.
+        if not self._await_closure(api):
+            _LOGGER.warning(
+                "Reversal entry abandoned reason=close_confirmation_pending from=%s to=%s: the "
+                "closure was not confirmed while this boundary's signal was valid; no opposite "
+                "order on this signal. The close is reconciled at later boundaries; the next "
+                "fresh decision starts from the verified position", held, side)
+            self.reversal = None
+            return
+        self.reversal["stage"] = "revalidating"
+        if self._entry_after_close(api, deal_id, held, side):
+            self.reversal["stage"] = "entering"
+            if self._open(api, side):
+                _LOGGER.info(
+                    "Reversal entry submitted from=%s to=%s: the owned position was closed and "
+                    "confirmed first; %s", held, side,
+                    "the LIVE gate confirmed the new position" if self.live else
+                    "ownership is recorded once the broker confirms the new position")
+        self.reversal = None
+
+    def _await_closure(self, api) -> bool:
+        """Wait for the close to be confirmed and reflected while the boundary is current.
+
+        Read-only checks only. True once nothing is pending (LIVE: the gate confirmed the
+        close synchronously); False once the boundary's signal is no longer valid.
+        Rejected, partial, inconsistent or overdue confirmations raise and stop trading.
+        """
+        while not self.pending.settle(api):
+            if not self.guard.fresh("reversal_confirmation"):
+                return False
+            self.shutdown.check()
+            self.pending.sleep(strategy_defaults.REVERSAL_CONFIRMATION_POLL_INTERVAL)
+        return True
+
+    def _entry_after_close(self, api, deal_id, held, side) -> bool:
+        """Every condition for the opposite entry, rechecked after the confirmed close."""
+        verified = self.verified = self._verify(api)
+        if verified.side is not None or deal_id in verified.listed:
+            self._halt("reversal_close_not_reflected",
+                       "the close was confirmed but the position list still shows the deal or "
+                       "an owned position; no opposite order")
+        if verified.unowned:
+            _LOGGER.warning(
+                "Reversal entry blocked reason=unowned_position_on_instrument positions=%d "
+                "from=%s to=%s: the owned position was closed and confirmed; no opposite order "
+                "while a position this process does not own is open on the instrument; "
+                "reconcile positions on Capital.com", verified.unowned, held, side)
+            return False
+        self.shutdown.check()
+        api.prepare_trading_cycle()  # Session and account identity, before the entry.
+        self.shutdown.check()
+        if not self._live_opening_allowed():
+            self._halt("reversal_entry_not_permitted",
+                       f"the owned {held} position was closed and confirmed; --max-orders allows "
+                       f"no further LIVE opening order, so no {side} order is sent; the strategy "
+                       "is flat")
+        return True
+
+    def _live_opening_allowed(self) -> bool:
+        """LIVE: whether ``--max-orders`` leaves an opening order. The gate still decides."""
+        gate = self.ownership.gate
+        count = getattr(gate, "open_count", None)
+        limit = getattr(getattr(gate, "args", None), "max_orders", None)
+        if not self.live or type(count) is not int or type(limit) is not int:
+            return True  # DEMO has no opening budget; otherwise the gate enforces it.
+        return count < limit
 
     def _mutate(self, request):
         """Send one order request; any outcome other than a clean return is uncertain."""
@@ -334,9 +455,10 @@ class SinglePositionExecution:
         except Exception:
             self._halt("order_outcome_uncertain", "the order request failed unexpectedly")
 
-    def _open(self, api, side):
+    def _open(self, api, side) -> bool:
+        """Send one entry; True once acknowledged, False when nothing was sent."""
         if not self.pending.resolve(api) or not self.guard.fresh("order"):
-            return
+            return False
         symbol, size = self.strategy.symbol, self.strategy.size
 
         def request():
@@ -347,29 +469,35 @@ class SinglePositionExecution:
 
         result, code = self._mutate(request)
         if code is None:
-            return  # LIVE gate: the cycle expired during its checks; nothing was sent.
+            return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
         if code != 200:
             self._halt("order_response_unexpected", f"entry answered HTTP {code}")
         color = colors.BLUE if side == BUY else colors.RED
         print(f">>> {color}{side}{colors.ENDC} order submitted")
+        return True
 
-    def _close(self, api, deal_id):
+    def _close(self, api, deal_id, *, require_full_close=False) -> bool:
+        """Close one owned deal; True once acknowledged, False when nothing was sent."""
         # The close needs every earlier order confirmed and a still-current boundary.
         if not self.pending.resolve(api, attempts=3) or not self.guard.fresh("order"):
-            return
+            return False
 
         def request():
             result, code = api.closePosition(deal_id)
             if code == 200:  # Recorded before a deferred shutdown can take effect.
-                self.pending.record_close(result, deal_id=deal_id)
+                self.pending.record_close(result, deal_id=deal_id,
+                                          require_full_close=require_full_close)
+                if self.reversal is not None:
+                    self.reversal["stage"] = "confirming_close"
             return result, code
 
         result, code = self._mutate(request)
         if code is None:
-            return  # LIVE gate: the cycle expired during its checks; nothing was sent.
+            return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
         if code != 200:
             self._halt("order_response_unexpected", f"close answered HTTP {code}")
         print(f">>> {colors.YELLOW}close position{colors.ENDC}")
+        return True
 
     # --- stops and reports -------------------------------------------------
 
@@ -385,10 +513,13 @@ class SinglePositionExecution:
         pending_exits = sum(entry["operation"] == "close" for entry in entries)
         phase = ("halted" if self.halted or uncertain else "entry_pending" if pending_entries
                  else "exit_pending" if pending_exits else "open" if owned else "flat")
+        reversal = self.reversal
         return {"phase": phase, "desired": self.desired,
                 "verified": self.verified.side if self.verified else None,
                 "owned_positions": len(owned), "pending_entries": pending_entries,
-                "pending_exits": pending_exits, "outcome_uncertain": uncertain}
+                "pending_exits": pending_exits, "outcome_uncertain": uncertain,
+                "reversal": (f"{reversal['from']}->{reversal['to']}:{reversal['stage']}"
+                             if reversal else None)}
 
     def _exposure_note(self, state):
         note = (f"strategy_owned_positions={state['owned_positions']} "
@@ -396,6 +527,10 @@ class SinglePositionExecution:
         if state["owned_positions"] and not self.live:
             note += ("; DEMO ownership is not kept across a restart: a restarted strategy never "
                      "adopts or closes these positions")
+        if state["reversal"] and self.reversal["stage"] != "closing":
+            note += (f"; reversal {self.reversal['from']}->{self.reversal['to']} stopped after its "
+                     f"close was sent (stage {self.reversal['stage']}): no opposite order "
+                     "was confirmed by this reversal")
         return note
 
     def _halt(self, reason, detail):
