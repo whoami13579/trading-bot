@@ -1,9 +1,11 @@
 # Controlled DEMO validation plan: shared single-position execution
 
-Issue #9. This plan has **not been executed**. Running it places DEMO orders and
-needs separate authorization from the account holder. Offline tests passed when
-it was written; they do not show LIVE readiness, and no part of this plan
-authorizes LIVE trading.
+Issue #9. This plan was **executed on 2026-12-01** with the account holder's
+authorization, partly with accelerated timeframes; results, deviations and
+unverified steps are in the [DEMO validation report](demo-validation-report.md).
+Running it places DEMO orders and needs separate authorization from the account
+holder. Neither the offline tests nor the DEMO validation show LIVE readiness, and
+no part of this plan authorizes LIVE trading.
 
 ## Scope and common rules
 
@@ -93,8 +95,9 @@ happen within the run), default `--hma-period 16` and `--direction BUY`.
 
 ### 2. ema-hma
 
-Options: `--time_frame MINUTE_5`. Signal inputs still end with the forming
-candle (#11); record decisions for comparison only.
+Options: `--time_frame MINUTE_5`. Signal inputs are still the newest broker
+candles, which end with the just-completed or the forming candle depending on
+broker timing (#11); record decisions for comparison only.
 
 | Step | Action | Pass |
 | --- | --- | --- |
