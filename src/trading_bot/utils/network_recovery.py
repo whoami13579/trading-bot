@@ -301,8 +301,11 @@ class PendingOrders:
     def record_open(self, result, *, direction, size):
         self._record(result, operation="open", direction=direction, size=size)
 
-    def record_close(self, result, *, deal_id):
-        self._record(result, operation="close", deal_id=deal_id)
+    def record_close(self, result, *, deal_id, require_full_close=False):
+        """``require_full_close``: the confirmation must report exactly this deal as
+        ``FULLY_CLOSED``; anything else (a partial closure) stops trading."""
+        extra = {"require_full_close": True} if require_full_close else {}
+        self._record(result, operation="close", deal_id=deal_id, **extra)
 
     def _record(self, result, **order):
         if not self.enabled:
@@ -342,6 +345,17 @@ class PendingOrders:
             self._fail("order_confirmation_mismatch", entry, "confirmation_differs_from_order")
         return affected[0]["dealId"]
 
+    def _fully_closed(self, confirmation, entry):
+        affected = confirmation.get("affectedDeals")
+        if not (
+            isinstance(affected, list)
+            and len(affected) == 1
+            and isinstance(affected[0], dict)
+            and affected[0].get("dealId") == entry["deal_id"]
+            and affected[0].get("status") == "FULLY_CLOSED"
+        ):
+            self._fail("order_confirmation_mismatch", entry, "close_not_fully_closed")
+
     def _require_in_time(self, deadline, entry):
         """A read that starts or finishes after the deadline never clears an order.
 
@@ -366,6 +380,8 @@ class PendingOrders:
             return False
         if status != "ACCEPTED" or confirmation.get("dealReference") != entry["reference"]:
             self._fail("order_confirmation_mismatch", entry, "confirmation_not_accepted")
+        if entry["operation"] == "close" and entry.get("require_full_close"):
+            self._fully_closed(confirmation, entry)
         if not positions:
             positions.append(broker_positions(api))
             self._require_in_time(deadline, entry)
@@ -447,6 +463,19 @@ class PendingOrders:
             "age_seconds=%.0f timeout_seconds=%.0f; no signal or order until confirmed",
             len(self.entries), self.monotonic() - (self.deadline() - self.timeout), self.timeout,
         )
+        return False
+
+    def settle(self, api) -> bool:
+        """One read-only check, as ``resolve`` but without the skipped-cycle warning.
+
+        Returns True once nothing is pending. Raises like ``resolve`` when a
+        confirmation is rejected, malformed, inconsistent or overdue.
+        """
+        if self.entries:
+            self._check(api)
+        if not self.entries:
+            return True
+        self.stop_if_overdue()
         return False
 
     def poll(self, api):

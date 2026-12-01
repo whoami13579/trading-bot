@@ -98,14 +98,16 @@ LIVE_LIMITS = (
     "simulation applies none of them and can trade more often than a LIVE run."
 )
 REVERSAL = (
-    "Execution differs from the online strategy: this simulation closes the position "
-    "and opens the opposite side on each signal change (stop and reverse). Online, the "
-    "shared single-position execution never sends an opposite order over an open "
-    "position: at the first signal change after an entry it stops trading "
-    "(reversal_requires_confirmed_close) and leaves the owned position open, in DEMO "
-    "and LIVE, until a confirmed close-then-open exists (issue #10). Only the signals "
-    "match, and online only up to that first reversal. Reported exposure, executed "
-    "legs, costs and P&L model the intended stop-and-reverse, not any broker account."
+    "Execution differs from the online strategy in how a reversal is filled, not in its "
+    "intended positions: both stop and reverse on each signal change. Online, the shared "
+    "single-position execution closes the owned position by its deal ID, waits for the "
+    "broker to confirm the closure, and only then sends the opposite opening order "
+    "(issue #10): two separate orders at two prices, after a confirmation delay. If the "
+    "closure is not confirmed while the signal is valid, or a LIVE limit forbids the new "
+    "entry (with the default --max-orders 1, the first LIVE reversal only closes and "
+    "stops), online is flat where this simulation is reversed. This simulation fills both "
+    "legs at the same next open; its exposure, executed legs, costs and P&L model an "
+    "idealized stop-and-reverse, not any broker account."
 )
 POLLED_OPENS = (
     "Signal timing: online decides at each one-minute UTC boundary (plus about 2 s) and "

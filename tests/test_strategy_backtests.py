@@ -500,11 +500,17 @@ class OnlineEquivalenceTests(unittest.TestCase):
             with self.assertRaises(StopLoop):
                 module.main()
 
-    def test_sma_loop(self):
-        """Shared execution (issue #9): each boundary's 21 newest opens decide as the
-        backtest does, until the first reversal stops trading (no opposite order, #10)."""
-        from trading_bot.execution.single_position import ExecutionHalted
+    def assert_stop_and_reverse(self, broker, sides):
+        """Every requested position change went through an explicit close."""
+        orders = [side for _, _, side in broker.orders]
+        self.assertEqual([o for o in orders if o != "CLOSE"], sides)
+        for previous, order in zip(orders, orders[1:]):
+            self.assertFalse(previous != "CLOSE" and order != "CLOSE", orders)  # Never two opens.
+        self.assertEqual(orders.count("CLOSE"), len(sides) - 1)  # One close per reversal.
 
+    def test_sma_loop(self):
+        """Shared execution: each boundary's 21 newest opens decide as the backtest does,
+        and every reversal is a confirmed close followed by the opposite entry (#10)."""
         candles = consecutive(walk(160, 11), "MINUTE")
         clock = {"k": 19}
         broker = FakeBroker({"MINUTE": lambda k: candles[:k + 1]}, clock)
@@ -525,27 +531,24 @@ class OnlineEquivalenceTests(unittest.TestCase):
                 patch.object(module, "wait_until_targets", side_effect=wait), \
                 patch.object(module, "sma_side", side_effect=record), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
-                self.assertRaises(ExecutionHalted) as halted:
+                self.assertRaises(StopLoop):
             module.main()
-        self.assertEqual(halted.exception.reason, "reversal_requires_confirmed_close")
         strategy = SmaCrossoverStrategy()
+        sides = []
         for (prices, before), (k, (_, after)) in zip(seen, enumerate(seen[1:] + [(None, broker.side())])):
             # The window is exactly the 21 newest candle opens at that boundary.
             self.assertEqual(prices, [float(c.prices.open) for c in candles[k:k + 21]])
             window = consecutive([round(p / float(PIP)) for p in prices], "MINUTE")
-            if k < len(seen) - 1:
-                self.assertEqual(strategy.target(window, before), after, k)
-        prices, before = seen[-1]
-        window = consecutive([round(p / float(PIP)) for p in prices], "MINUTE")
-        self.assertNotIn(strategy.target(window, before), (before, None))  # The refused reversal.
-        self.assertEqual([side for _, _, side in broker.orders], [before])
-        self.assertGreater(len(seen), 3)
+            self.assertEqual(strategy.target(window, before), after, k)
+            if after != before:
+                sides.append(after)
+        self.assertGreater(len(sides), 3)  # Several reversals, each completed online.
+        self.assert_stop_and_reverse(broker, sides)
+        self.assertGreater(len(seen), 100)
 
     def test_moving_average_loop_after_its_startup_wait(self):
-        """Shared execution (issue #9): every decision matches the backtest rule until the
-        first reversal, which stops trading instead of sending an opposite order (#10)."""
-        from trading_bot.execution.single_position import ExecutionHalted
-
+        """Shared execution: after the startup wait every decision matches the backtest
+        rule, and every reversal is a confirmed close then the opposite entry (#10)."""
         candles = consecutive(walk(160, 12), "MINUTE")
         clock = {"k": 19}
         broker = FakeBroker({"MINUTE": lambda k: candles[:k + 1]}, clock)
@@ -566,20 +569,18 @@ class OnlineEquivalenceTests(unittest.TestCase):
                 patch.object(module, "wait_until_targets", side_effect=wait), \
                 patch.object(module, "moving_average_side", side_effect=record), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
-                self.assertRaises(ExecutionHalted) as halted:
+                self.assertRaises(StopLoop):
             module.main()
-        self.assertEqual(halted.exception.reason, "reversal_requires_confirmed_close")
         strategy = MovingAverageStrategy()
         statuses = [s for _, s in seen[1:]] + [broker.side()]
-        for (prices, before), after in zip(seen[:-1], statuses):
+        sides = []
+        for (prices, before), after in zip(seen, statuses):
             window = consecutive([round(p / float(PIP)) for p in prices], "MINUTE")
             self.assertEqual(strategy.target(window, before), after)
-        # The last decision was the reversal the backtest makes; online it was refused.
-        prices, before = seen[-1]
-        window = consecutive([round(p / float(PIP)) for p in prices], "MINUTE")
-        self.assertNotIn(strategy.target(window, before), (before, None))
-        self.assertEqual([side for _, _, side in broker.orders], [before])  # One entry, no reversal.
-        self.assertGreater(len(seen), 3)
+            if after != before:
+                sides.append(after)
+        self.assertGreater(len(sides), 3)
+        self.assert_stop_and_reverse(broker, sides)
         # The startup wait: the first windows decided nothing (no order before the crossing).
         self.assertGreater(broker.orders[0][1], 20)
 

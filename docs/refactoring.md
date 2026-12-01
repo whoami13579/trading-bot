@@ -631,3 +631,31 @@ moving-average and sma, the `online_differences` warning text.
 Offline tests: 731 before issue #9, 806 after. No DEMO or LIVE order was sent and
 no Capital.com session was opened for this change; the
 [DEMO validation plan](demo-validation-plan.md) is prepared but not executed.
+
+## Issue #10: confirmed stop-and-reverse (moving-average, sma)
+
+moving-average and sma now reverse through the shared engine instead of stopping
+at the first reversal. The engine gained an explicit, per-strategy reversal
+policy (`SinglePositionStrategy.reversal`): `REFUSE_REVERSAL` (default; hma,
+ema-hma, multiple-hma, unchanged) or `STOP_AND_REVERSE` (moving-average, sma). A
+reversal closes the owned deal by its ID and waits, within the signal's validity,
+for a `FULLY_CLOSED` confirmation and the position list. It then rechecks
+positions, ownership, unowned positions, shutdown, session/account and the LIVE
+opening budget, and opens the other side. See
+[stop-and-reverse](shared-execution.md#stop-and-reverse-issue-10).
+
+Changes to existing components: `PendingOrders.record_close(require_full_close=True)`
+(reversal closes only) and `PendingOrders.settle()` (one check without the
+skipped-cycle warning). `_open`/`_close` now return whether a request was sent.
+`status()` reports an in-progress `reversal`. The backtest warning text for
+moving-average and sma was rewritten (`adapters.REVERSAL`); no simulation changed.
+
+Unchanged: every signal rule, period, timeframe and default; the LIVE gate and
+every LIVE limit and default (a reversal uses one opening order of
+`--max-orders`; at the limit it closes and stops flat); the confirmation
+deadline; retry and recovery policies; hma, ema-hma and multiple-hma.
+
+Tests: `tests/test_confirmed_reversal.py` (new); `ReversalExecutionTests`, the
+moving-average LIVE migration test and the sma/moving-average
+`OnlineEquivalenceTests` now pin the completed reversals instead of the stop.
+Validation: [reversal validation report](reversal-validation-report.md).

@@ -30,3 +30,5 @@ MAX_SIGNAL_DELAY = 120.0  # Skip a cycle whose boundary is older than this, in s
 # The deadline is monotonic and independent of the candle schedule.
 ORDER_CONFIRMATION_TIMEOUT = 300.0
 ORDER_CONFIRMATION_POLL_INTERVAL = 10.0  # Seconds between read-only checks while waiting.
+# Seconds between read-only checks of a reversal's close, within its boundary.
+REVERSAL_CONFIRMATION_POLL_INTERVAL = 1.0

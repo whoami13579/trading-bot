@@ -73,7 +73,7 @@ multiple-hma):
 | Position state | the broker's position list each decision, never the requested orders |
 | What it closes | only the position this process opened, as confirmed by the broker (DEMO: confirmation; LIVE: the gate's journal). Unowned positions are never closed or adopted |
 | Entries | only while flat and no unowned position is open on the instrument |
-| Reversal (BUY to SELL or back) | never an opposite order: trading stops with the owned position open (`reversal_requires_confirmed_close`, issue #10) |
+| Reversal (BUY to SELL or back) | never an opposite order over an open position. Per-strategy policy: `STOP_AND_REVERSE` closes the owned deal, waits for broker confirmation (`FULLY_CLOSED`) and the position list, revalidates, then opens the other side (issue #10). `REFUSE_REVERSAL` stops with the owned position open (`reversal_requires_confirmed_close`) |
 | DEMO order confirmation | `PendingOrders`: confirmation and position visibility before the next decision; polled between boundaries; 300 s deadline stops |
 | Duplicate prevention | pending tracking, broker positions, and a stop on any unexpected order response |
 | Transport failure, interruption or exception during an order | stops; outcome reported uncertain; never retried |
@@ -91,16 +91,24 @@ Strategy-specific:
 | --- | --- | --- | --- | --- | --- |
 | Schedule | `--time-frame` (30 min) or `--schedule-time-frame` | `--time_frame` (5 min) | `--short_term` (30 min) | 1 min | 1 min |
 | Signal input | completed candles only; a missing expected candle skips the cycle | newest broker candles as returned at the boundary: they end with the just-completed or the just-started candle, depending on broker publication timing (#11) | as EMA-HMA per timeframe; the 4H vote includes the 4H candle in progress (#11) | newest 21 ask opens (the just-started candle's open is a known price) | newest 20 ask opens, after a startup wait |
-| Decision | configured side / flat | agreement holds that side; disagreement is flat | agreement holds that side; disagreement or Neutral is flat | stop-and-reverse: stops at the first reversal (#10) | as SMA |
+| Decision | configured side / flat | agreement holds that side; disagreement is flat | agreement holds that side; disagreement or Neutral is flat | stop-and-reverse | as SMA |
+| Reversal policy | `REFUSE_REVERSAL` (never requested) | `REFUSE_REVERSAL` (never requested) | `REFUSE_REVERSAL` (never requested) | `STOP_AND_REVERSE`: confirmed close, then open (#10) | as SMA |
 | Market hours | `--days` (7) | `--days` (7) | `--days` (5: waits while closed) | always | always |
 
 Consequences:
 
 - In **DEMO**, HMA, EMA-HMA and Multiple-HMA no longer close positions they did
   not open (they closed every position on the instrument before issue #9).
-- SMA and moving average no longer send an opposite order on a signal change.
-  They stop at the first reversal in DEMO and LIVE, leaving the owned position
-  open, until issue #10 adds a confirmed close-then-open.
+- SMA and moving average reverse with a broker-confirmed close followed by a
+  new entry (issue #10). A reversal whose close is not confirmed while its signal
+  is valid opens nothing; the next fresh decision starts from flat. Netting and
+  hedging accounts receive identical requests. See
+  [stop-and-reverse](shared-execution.md#stop-and-reverse-issue-10).
+- **LIVE reversals** use one opening order each. `--max-orders` (default 1)
+  counts opening orders only. When it is spent, the reversal still closes the
+  owned position and the strategy stops flat (`reversal_entry_not_permitted`).
+  The opposite entry passes every LIVE gate check (charges, exposure, margin,
+  loss, broker stop); a refusal there also stops flat. No default was relaxed.
 - Run one strategy per instrument and account: a second strategy's position is
   unowned for the first and blocks its entries.
 

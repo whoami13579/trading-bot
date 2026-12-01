@@ -1,6 +1,6 @@
 # Shared single-position online execution
 
-Issue #9. Every order-capable strategy (moving-average, sma, hma, ema-hma,
+Issues #9 and #10. Every order-capable strategy (moving-average, sma, hma, ema-hma,
 multiple-hma) runs one online lifecycle,
 `src/trading_bot/execution/single_position.py`. A strategy module supplies only
 its market-data reads and a pure decision. Scheduling, signal freshness,
@@ -18,7 +18,7 @@ tb-trade --strategy KEY            (tools/trade.py: selection only, no broker co
 strategies/registry.py             (capabilities; resolves the strategy main())
     |
 strategies/<key>.py                (options, defaults, signal inputs, pure decision)
-    |  SinglePositionStrategy(key, symbol, size, schedule, signal, target, probes, days)
+    |  SinglePositionStrategy(key, symbol, size, schedule, signal, target, probes, days, reversal)
     v
 execution/single_position.py       (SinglePositionExecution)
     +-- utils/scheduler.wait_until_targets     UTC candle boundaries, keepalive, polling
@@ -34,8 +34,9 @@ api/client.TradingApi              (Capital.com REST; read retries; mutation gua
 
 Nothing above was copied: the engine calls the existing classes. The only
 changes to them are a confirmation callback on `PendingOrders` (to record
-ownership) and `TradingApi.forbid_mutations()` (to back `--read-only` at the
-client). The engine is imported only by online entry points, never by
+ownership), `TradingApi.forbid_mutations()` (to back `--read-only` at the
+client) and, for issue #10, `PendingOrders.record_close(require_full_close=True)`
+and `PendingOrders.settle()` (below). The engine is imported only by online entry points, never by
 backtesting.
 
 ## Strategy decision interface
@@ -48,6 +49,7 @@ SinglePositionStrategy(
     target=lambda value, side: ...,       # pure: BUY, SELL, FLAT or HOLD
     probes=(("MINUTE_30", 48),),          # history reads of --read-only cycles
     days=7,                               # 5: wait while the FX market is closed
+    reversal=REFUSE_REVERSAL,             # or STOP_AND_REVERSE (issue #10)
 )
 ```
 
@@ -63,6 +65,13 @@ SinglePositionStrategy(
   - `HOLD`: keep whatever is verified (no order).
 
   Anything else stops trading (`invalid_strategy_target`).
+- `reversal` is the strategy's explicit **reversal policy**: what a `BUY` target
+  over an owned `SELL` (or the reverse) does.
+  - `REFUSE_REVERSAL` (default): trading stops, the owned position stays open
+    (`reversal_requires_confirmed_close`). hma, ema-hma and multiple-hma use it;
+    their decisions never request a direct reversal, so the policy is only a guard.
+  - `STOP_AND_REVERSE`: a confirmed close, then the opposite entry
+    ([below](#stop-and-reverse-issue-10)). sma and moving-average use it.
 
 The decisions reuse the rules shared with the backtests in
 `strategies/signals.py`:
@@ -72,8 +81,8 @@ The decisions reuse the rules shared with the backtests in
 | hma | `calculate_hma_result(..., boundary)`: completed candles only | `configured_side_target(signal, direction) or FLAT` |
 | ema-hma | `(EMA trend, HMA trigger)` from the newest candles | `agreement_target(trend, trigger, side) or FLAT` |
 | multiple-hma | `(4H vote, 30m HMA trigger)` from the newest candles | `agreement_target(vote, trigger, side) or FLAT` |
-| sma | newest 21 ask opens | `reversal_target(sma_side(...), side) or HOLD` |
-| moving-average | newest 20 ask opens, after the startup wait | `reversal_target(moving_average_side(...), side) or HOLD` |
+| sma | newest 21 ask opens | `reversal_target(sma_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
+| moving-average | newest 20 ask opens, after the startup wait | `reversal_target(moving_average_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
 
 Multiple timeframes: `signal` may read any number of timeframes.
 `utils/candles.completed_closes(payload, timeframe, boundary)` works for any
@@ -100,7 +109,8 @@ transition:
   FLAT, owned position          resolve(attempts=3), fresh("order"), close it
   BUY/SELL, flat, no unowned    resolve(), fresh("order"), open it
   BUY/SELL, flat, unowned open  entry blocked (warning, no order)
-  BUY<->SELL                    stop: reversal_requires_confirmed_close
+  BUY<->SELL, REFUSE_REVERSAL   stop: reversal_requires_confirmed_close
+  BUY<->SELL, STOP_AND_REVERSE  confirmed close, revalidate, open (see below)
 ```
 
 `--max-signal-delay` is checked at cycle start, before the signal, immediately
@@ -114,7 +124,9 @@ that is too old never becomes valid after reconnecting.
 `SinglePositionExecution.status()` reports the in-memory state without a broker
 request: `phase`, `desired` (the latest decision), `verified` (the last broker-
 verified owned side), `owned_positions`, `pending_entries`, `pending_exits` and
-`outcome_uncertain`.
+`outcome_uncertain`, and `reversal` (`"BUY->SELL:<stage>"` while a reversal is
+in progress within its boundary, otherwise None; stages `closing`,
+`confirming_close`, `revalidating`, `entering`).
 
 ```text
             open acknowledged (HTTP 200)          confirmed + listed
@@ -127,8 +139,9 @@ verified owned side), `owned_positions`, `pending_entries`, `pending_exits` and
     |   ownership and is flat; LIVE stops (journal must be reconciled)
     |
  any state -> halted: uncertain or unexpected order outcome, rejected or
-              mismatched confirmation, confirmation deadline, reversal request,
-              inconsistent ownership, unknown target
+              mismatched or partial confirmation, confirmation deadline, refused
+              reversal, reversal close not reflected, LIVE opening budget spent
+              after a reversal close, inconsistent ownership, unknown target
 ```
 
 | State | Meaning | Orders allowed |
@@ -151,7 +164,10 @@ never treated as a fill.
   across client replacement, until `/confirms/{dealReference}` is `ACCEPTED`
   with the same reference, instrument, direction, size and exactly one `OPENED`
   affected deal, and the position list shows that deal (open) or no longer shows
-  it (close). It is polled between boundaries. After 300 s
+  it (close). A reversal's close additionally requires `affectedDeals` to be
+  exactly that deal with status `FULLY_CLOSED`; anything else (such as
+  `PARTIALLY_CLOSED`) stops trading (`order_confirmation_mismatch`,
+  `close_not_fully_closed`). It is polled between boundaries. After 300 s
   (`ORDER_CONFIRMATION_TIMEOUT`) trading stops. Any other outcome
   (`REJECTED`, mismatch, missing reference) stops trading for manual
   reconciliation.
@@ -188,7 +204,8 @@ The strategy closes only positions it can prove it opened.
   the gate to refuse the next entry.
 - **Opposite orders.** The engine closes with `closePosition(dealId)` and never
   relies on an opposite market order: depending on the account mode that would
-  close, hedge or be refused. A requested reversal stops trading (below).
+  close, hedge or be refused. A reversal is a confirmed close followed by a new
+  entry, or a stop, depending on the strategy's policy (below).
 - **Restart.** DEMO starts owning nothing, so a position left by an earlier run
   blocks entries until it is closed or managed on Capital.com; it is never
   adopted automatically. LIVE refuses to start while the previous journal has a
@@ -202,20 +219,120 @@ instrument in DEMO, including positions they had not opened. They now close only
 their own. Entries were, and still are, blocked while any position is open on
 the instrument. LIVE behavior was already owned-only.
 
-## Reversals and issue #10
+## Stop-and-reverse (issue #10)
 
-The moving-average and SMA decisions are stop-and-reverse. The single-position
-engine has no confirmed close-then-open, and it never sends an opposite order
-over an open position. When the decision moves from one side to the other, the
-engine stops trading with `reversal_requires_confirmed_close` and leaves the
-owned position open (DEMO without a broker stop; LIVE with its broker stop).
+### Previous behavior
 
-Previously DEMO sent the opposite market order (netting: the account went flat;
-hedging: offsetting positions accumulated) and LIVE stopped inside the gate at
-that order (`live_open_order_limit_reached`). The new outcome is the same in
-every account mode and in LIVE, and no order is sent. This is the minimum
-safety change Issue #9 needs; deciding and implementing confirmed reversals (or
-long/flat) is issue #10. The backtest warning for these strategies says so.
+- **Before PR #14**, moving-average and sma sent one market order on the opposite
+  side without closing the open position. DEMO netting accounts ended **flat**
+  (the order closed the position). DEMO hedging accounts opened a second,
+  offsetting position, and positions accumulated. LIVE refused the order
+  (`live_open_order_limit_reached`) and stopped.
+- **PR #14 (issue #9)** removed the opposite order: the first reversal stopped
+  trading with the owned position open (`reversal_requires_confirmed_close`).
+
+### Semantics
+
+moving-average and sma declare `STOP_AND_REVERSE`. Their online positions now
+follow the backtests' directional semantics. Long/flat was not adopted.
+
+| Verified position | Target | Action |
+| --- | --- | --- |
+| flat | BUY / SELL | open that side (blocked while an unowned position is on the instrument) |
+| BUY / SELL | same side | hold, no order |
+| BUY | SELL | close BUY, confirm the closure, then open SELL |
+| SELL | BUY | close SELL, confirm the closure, then open BUY |
+| BUY / SELL | FLAT | close the owned position |
+| any | HOLD | no order |
+
+### Reversal sequence
+
+```text
+verified = broker positions          owned deal = broker-listed deal this process opened
+fresh("order"), closePosition(dealId)   one request; HTTP 200 recorded as pending close
+                                        (require_full_close)
+await closure (read-only, 1 s polls) PendingOrders.settle(): /confirms ACCEPTED,
+  while fresh("reversal_confirmation")  affectedDeals == [that deal, FULLY_CLOSED],
+                                        and the position list no longer shows it
+                                        LIVE: the gate already confirmed and verified it
+verify positions again               the closed deal is gone; no owned position;
+                                     an unowned position on the instrument -> no entry
+shutdown check, prepare_trading_cycle()  session valid, same account and host
+shutdown check, LIVE --max-orders    budget spent -> stop flat (reversal_entry_not_permitted)
+fresh("order"), createPosition(side)  one request; DEMO pending until confirmed and
+                                        listed, which records ownership; LIVE: the gate
+                                        applies every risk check and confirms
+```
+
+The engine never sends an opposite order over an open position, and it never
+retries or duplicates a close or an entry. While the reversal's close is
+pending, no other decision is made. A new boundary that arrives while it is
+still unconfirmed is skipped (`order_confirmation_pending`).
+
+### Netting and hedging accounts
+
+The requests are identical on both: an explicit `closePosition(dealId)`, then a
+new entry on a flat account. On a netting account the entry therefore never
+reduces or offsets another position. On a hedging account no offsetting
+position is ever created. Positions on other instruments are ignored. DEMO
+validation used a netting account (the only one available). Hedging is covered
+by the mocked-broker tests (`tests/test_confirmed_reversal.py`,
+`tests/test_execution_assumptions.py::ReversalExecutionTests`).
+
+### Stale signals
+
+The closure is awaited only while the boundary is still valid
+(`min(--max-signal-delay, schedule interval)`; 60 s for these one-minute
+strategies). If it is not confirmed in time, the reversal is abandoned
+(`Reversal entry abandoned reason=close_confirmation_pending`). That signal never
+opens a position. The close stays pending, is reconciled at later boundaries
+like any close (within the 300 s confirmation deadline), and the next fresh
+decision is made from the verified, flat position. A signal that becomes stale
+after the confirmed close (`stale_boundary stage=order`) likewise opens nothing.
+In LIVE, the gate and the client recheck the deadline immediately before the send.
+
+### LIVE limits
+
+A reversal is one closing request and one **opening** order. `--max-orders`
+counts opening orders per process (documented semantics, unchanged). Closing an
+owned position stays allowed when the limit is reached, as before. Before the
+opposite entry the engine reads the gate's opening count. When no opening order
+is left, it sends nothing more and stops **flat** (`reversal_entry_not_permitted`).
+With the default `--max-orders 1`, the first LIVE reversal therefore closes the
+position and stops. `--max-orders N` allows the initial entry and N−1 completed
+reversals.
+
+Every other limit stays inside the LIVE gate and is applied to the opposite
+entry as to any entry: account, endpoint and session identity, hedging mode,
+direction restrictions, no other position or working order on the account,
+margin, exposure, per-trade and cumulative charges, the session loss limit, the
+planned stop loss and the mandatory broker stop (`stopDistance`, verified after
+the fill). If the gate refuses the entry, nothing is sent, the gate stops the
+process (`LiveSafetyStop`) and the strategy is flat. No default was relaxed, and
+nothing bypasses the gate.
+
+### Failures and recovery
+
+All follow the existing fail-closed policies. Nothing is retried automatically.
+
+| Failure | Outcome |
+| --- | --- |
+| Close answered non-200 | stop (`order_response_unexpected`); no entry |
+| Close transport failure, interruption or exception | uncertain: stop, no recovery (`TradingUnavailable` mutation / `order_outcome_uncertain`) |
+| Close confirmation `REJECTED` or details differ | stop (`order_confirmation_mismatch`) |
+| Partial closure (`PARTIALLY_CLOSED`, other deals, no `affectedDeals`) | stop (`close_not_fully_closed`), whatever the position list shows |
+| Close confirmed but still listed (confirmation and list disagree) | pending; the signal is abandoned; stop at the 300 s deadline (`order_confirmation_unresolved`) |
+| Confirmation delayed or missing | pending; abandoned after the boundary; later boundaries skip; stop at the deadline |
+| Closed deal listed again after confirmation | stop (`reversal_close_not_reflected`) |
+| Read failure (network) while confirming | DEMO: pause, reconnect and reconcile; the pending close is kept and the next fresh decision decides; LIVE: stop |
+| Unowned position appears on the instrument | no entry (`Reversal entry blocked`); flat; entries stay blocked until it is closed |
+| Shutdown during the close request | deferred until it returns; acknowledged close recorded; no entry; exit 130/143 |
+| Shutdown while confirming or revalidating | stop at once; no entry; the exit report names the interrupted reversal stage |
+| Session invalid or account changed before the entry | stop or pause (`prepare_trading_cycle` policies); no entry |
+| Signal stale after the close | no entry; the next fresh decision decides from flat |
+| LIVE opening budget spent | stop flat (`reversal_entry_not_permitted`) |
+| LIVE gate refuses the entry (charges, exposure, account, …) | stop flat (`LiveSafetyStop`) |
+| Entry answered non-200, rejected or uncertain | stop (existing entry policies); flat or uncertain, reported |
 
 ## Network recovery and sessions
 
@@ -268,7 +385,7 @@ Strategy-specific options are unchanged (see the [CLI guide](cli.md)).
 | hma | completed candles; missing expected candle skips | LIVE limits only |
 | ema-hma | newest broker candles as returned at the boundary (+2 s): the window ends with the just-completed candle or, when the broker has already published it, the candle that has just started forming | forming candle, timing-dependent (#11) |
 | multiple-hma | as ema-hma for each timeframe; the long-term vote includes the long-term candle in progress | forming candles, timing-dependent (#11) |
-| sma | newest 21 ask opens at one-minute boundaries | reversal stops (#10); opens one candle earlier than the simulation |
+| sma | newest 21 ask opens at one-minute boundaries | confirmed stop-and-reverse with two separately filled legs; an unconfirmed close or a LIVE limit leaves it flat; opens one candle earlier than the simulation |
 | moving-average | newest 20 ask opens, after the startup wait | as sma; the backtest has no startup wait |
 
 Which candle ends the ema-hma/multiple-hma window depends on when the broker
@@ -298,9 +415,10 @@ inputs. Completed-candle selection (#11) removes this dependence.
 
 `DonchianStrategy.target(candles, direction)` is already position-aware and
 pure. Its online module needs a `signal` returning completed candles (or None),
-a `target` mapping None to `FLAT`, and a confirmed reversal through flat. The
-last part depends on #10: today the engine refuses a direct reversal, which is
-safe but stops at the first long-to-short change.
+a `target` mapping None to `FLAT`, and `reversal=STOP_AND_REVERSE` for its
+long-to-short changes. The confirmed close-then-open, its failure handling and
+its LIVE budget check are the engine's, so no Donchian-specific execution code
+is needed.
 
 ### Grid (#13)
 
