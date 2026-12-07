@@ -174,6 +174,14 @@ never treated as a fill.
 - **LIVE.** The gate confirms synchronously inside `execute()` (five checks
   1.1 s apart), verifies the opened position and broker stop, or verifies the
   closure, and records it in the durable journal. `PendingOrders` is disabled.
+  A reversal's close (`closePosition(dealId, require_full_close=True)`, passed
+  to `execute()`) must meet the DEMO rule before the position list is read:
+  `ACCEPTED` for the submitted reference, and `affectedDeals` exactly that deal,
+  `FULLY_CLOSED` (the shared `network_recovery.fully_closed`). Anything else
+  stops the gate (`live_close_not_fully_closed`) with the intent still pending
+  and the deal still owned in the journal, so no opposite entry is sent and a
+  restart requires manual reconciliation. An ordinary close (FLAT, or any other
+  strategy) is unchanged: `ACCEPTED` for its reference and no longer listed.
 - **Both.** Any non-200 return, exception or interruption from an order request
   is an uncertain outcome: trading stops (`order_response_unexpected`,
   `order_outcome_uncertain`, or the client's `TradingUnavailable` with
@@ -254,7 +262,8 @@ fresh("order"), closePosition(dealId)   one request; HTTP 200 recorded as pendin
 await closure (read-only, 1 s polls) PendingOrders.settle(): /confirms ACCEPTED,
   while fresh("reversal_confirmation")  affectedDeals == [that deal, FULLY_CLOSED],
                                         and the position list no longer shows it
-                                        LIVE: the gate already confirmed and verified it
+                                        LIVE: the gate already checked the same rule
+                                        and the list, synchronously, before returning
 verify positions again               the closed deal is gone; no owned position;
                                      an unowned position on the instrument -> no entry
 shutdown check, prepare_trading_cycle()  session valid, same account and host
@@ -319,9 +328,9 @@ All follow the existing fail-closed policies. Nothing is retried automatically.
 | --- | --- |
 | Close answered non-200 | stop (`order_response_unexpected`); no entry |
 | Close transport failure, interruption or exception | uncertain: stop, no recovery (`TradingUnavailable` mutation / `order_outcome_uncertain`) |
-| Close confirmation `REJECTED` or details differ | stop (`order_confirmation_mismatch`) |
-| Partial closure (`PARTIALLY_CLOSED`, other deals, no `affectedDeals`) | stop (`close_not_fully_closed`), whatever the position list shows |
-| Close confirmed but still listed (confirmation and list disagree) | pending; the signal is abandoned; stop at the 300 s deadline (`order_confirmation_unresolved`) |
+| Close confirmation `REJECTED` or for another reference | stop: DEMO `order_confirmation_mismatch`; LIVE `live_order_not_confirmed_accepted` |
+| Partial closure (`PARTIALLY_CLOSED`, other or several deals, empty, missing or malformed `affectedDeals`) | stop, whatever the position list shows: DEMO `close_not_fully_closed`; LIVE `live_close_not_fully_closed` (journal pending and owning the deal) |
+| Close confirmed but still listed (confirmation and list disagree) | DEMO: pending; the signal is abandoned; stop at the 300 s deadline (`order_confirmation_unresolved`). LIVE: stop (`live_closure_not_verified`) |
 | Confirmation delayed or missing | pending; abandoned after the boundary; later boundaries skip; stop at the deadline |
 | Closed deal listed again after confirmation | stop (`reversal_close_not_reflected`) |
 | Read failure (network) while confirming | DEMO: pause, reconnect and reconcile; the pending close is kept and the next fresh decision decides; LIVE: stop |

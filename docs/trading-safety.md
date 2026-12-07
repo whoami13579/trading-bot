@@ -73,7 +73,7 @@ multiple-hma):
 | Position state | the broker's position list each decision, never the requested orders |
 | What it closes | only the position this process opened, as confirmed by the broker (DEMO: confirmation; LIVE: the gate's journal). Unowned positions are never closed or adopted |
 | Entries | only while flat and no unowned position is open on the instrument |
-| Reversal (BUY to SELL or back) | never an opposite order over an open position. Per-strategy policy: `STOP_AND_REVERSE` closes the owned deal, waits for broker confirmation (`FULLY_CLOSED`) and the position list, revalidates, then opens the other side (issue #10). `REFUSE_REVERSAL` stops with the owned position open (`reversal_requires_confirmed_close`) |
+| Reversal (BUY to SELL or back) | never an opposite order over an open position. Per-strategy policy: `STOP_AND_REVERSE` closes the owned deal, waits for broker confirmation (`FULLY_CLOSED`; DEMO in `PendingOrders`, LIVE in the gate) and the position list, revalidates, then opens the other side (issue #10). `REFUSE_REVERSAL` stops with the owned position open (`reversal_requires_confirmed_close`) |
 | DEMO order confirmation | `PendingOrders`: confirmation and position visibility before the next decision; polled between boundaries; 300 s deadline stops |
 | Duplicate prevention | pending tracking, broker positions, and a stop on any unexpected order response |
 | Transport failure, interruption or exception during an order | stops; outcome reported uncertain; never retried |
@@ -109,6 +109,16 @@ Consequences:
   owned position and the strategy stops flat (`reversal_entry_not_permitted`).
   The opposite entry passes every LIVE gate check (charges, exposure, margin,
   loss, broker stop); a refusal there also stops flat. No default was relaxed.
+- **The LIVE reversal close meets the DEMO closure rule** (PR #15 review): the
+  gate requires the confirmation to be `ACCEPTED` for the submitted reference,
+  to report exactly the owned deal `FULLY_CLOSED`, and the deal to be gone from
+  the position list, before the opposite entry. A partial, missing, malformed,
+  multi-deal or other-deal confirmation stops the gate
+  (`live_close_not_fully_closed`) even when the position is no longer listed;
+  the journal keeps the intent pending and the deal owned, so a restart needs
+  manual reconciliation. This is verified offline only, with the real gate and a
+  mocked broker; it has not been run against the LIVE API. Ordinary LIVE closes
+  keep their existing checks.
 - Run one strategy per instrument and account: a second strategy's position is
   unowned for the first and blocks its entries.
 

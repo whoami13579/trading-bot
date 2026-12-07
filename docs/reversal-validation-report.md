@@ -8,6 +8,11 @@ confirmed stop-and-reverse for moving-average and sma. It validates execution
 correctness and safety, not profitability. **DEMO validation is not evidence of
 LIVE readiness.** No LIVE authentication, request or order occurred.
 
+A later review correction (LIVE reversal closes now require the same
+`FULLY_CLOSED` confirmation as DEMO) was validated **offline only**; see
+[review correction](#review-correction-live-closure-confirmation). The DEMO
+evidence below predates it and was not repeated.
+
 Statuses: **PASS**, **FAIL**, **NOT TESTED**. Evidence sources:
 
 - **DEMO**: observed on the real Capital.com DEMO API
@@ -45,7 +50,7 @@ Statuses: **PASS**, **FAIL**, **NOT TESTED**. Evidence sources:
 
 | Item | Value |
 | --- | --- |
-| Tested commit | `5088c0e` (branch `feature/confirmed-reversal`, base `0a4ae77` = `origin/master`). The code under test is in `cf1166d`; `5088c0e` changes only the backtest warning text. Later commits change documentation only |
+| Tested commit | `5088c0e` (branch `feature/confirmed-reversal`, base `0a4ae77` = `origin/master`). The code under test is in `cf1166d`; `5088c0e` changes only the backtest warning text. `dbf0294` and `882b386` change documentation only; the later review correction changes the LIVE gate path and was not run on DEMO (see [review correction](#review-correction-live-closure-confirmation)) |
 | Validation window | 2026-12-01 13:02–14:37 UTC (Tuesday, FX market open) |
 | Host | WSL2 (Linux 6.18); uv 0.12.11; Python 3.12.10; `uv run --locked` environment |
 | Broker | Capital.com **DEMO** only. Account `****0654`, USD, `hedgingMode=false` (**netting**) |
@@ -174,6 +179,7 @@ sequence.
 | Shutdown at every reversal stage | NOT TESTED on DEMO | Offline: `ShutdownTests` (during the close request, while confirming, while revalidating) |
 | Unrelated position appearing during a reversal | NOT TESTED on DEMO | Offline: `test_an_unrelated_position_appearing_during_the_reversal_blocks_the_entry`. The PR #14 DEMO report covers unowned positions blocking entries |
 | LIVE `--max-orders`, charges, broker stop | NOT TESTED on DEMO (no LIVE authorized) | Offline with the real LIVE gate: `ReversalExecutionTests` (`--max-orders 1` and `2`, cumulative charges), `LiveReversalTests`, moving-average LIVE migration tests |
+| LIVE reversal close confirmed `FULLY_CLOSED` (review correction) | NOT TESTED against the LIVE API (not authorized) | Offline with the real sma strategy, engine, LIVE client and gate, mocked broker: `LiveGateClosureTests` (17 tests with `ReversalCloseRequestTests`) |
 | `--read-only` | PASS | DEMO: both preflights only read. Offline: `test_read_only_never_reverses_or_orders` |
 | Other strategies unchanged | PASS (offline and backtests) | `test_each_strategy_declares_its_policy` (hma, ema-hma, multiple-hma keep `REFUSE_REVERSAL`); full suite; byte-identical backtests |
 
@@ -270,3 +276,86 @@ backtesting logic changed.
 - Anything LIVE, including `--max-orders`, charge limits and broker stops on the
   opposite entry: not authorized. These are covered offline with the real LIVE
   gate.
+
+## Review correction: LIVE closure confirmation
+
+**Finding (confirmed).** In DEMO a reversal close is accepted only when its
+confirmation is `ACCEPTED` for the submitted reference, `affectedDeals` is
+exactly the owned deal with status `FULLY_CLOSED`, and the position list no
+longer shows the deal (`PendingOrders`, `require_full_close`). The LIVE gate
+(`risk/live_execution.py`) checked the status, the reference and the position
+list, but never read `affectedDeals` for a close, and the engine had no way to
+tell the gate that a close was a reversal. A LIVE reversal could therefore open
+the opposite side after a `PARTIALLY_CLOSED`, other-deal or empty confirmation,
+provided the deal had left the list. The existing real-gate LIVE reversal tests
+did not catch it: their close confirmation had no `affectedDeals` at all.
+
+**Correction.** The engine's reversal close calls
+`closePosition(dealId, require_full_close=True)`. The LIVE client passes this to
+`LiveExecution.execute()`, which, after the existing accepted/reference check
+and before the position-list check, requires
+`network_recovery.fully_closed(confirmation, dealId)`. That is the predicate DEMO
+uses, now shared. Failure raises `live_close_not_fully_closed` inside the gate:
+`LiveSafetyStop`, the gate disarmed, the journal still `pending` and still
+owning the deal, so the opposite entry is never sent and a restart is refused
+until manual reconciliation. Ordinary closes call `closePosition(dealId)`
+exactly as before, so FLAT closes and every other strategy are unchanged in DEMO
+and LIVE. No CLI option, default or LIVE limit changed.
+
+| Requirement before the opposite entry | DEMO (before and after) | LIVE before | LIVE after |
+| --- | --- | --- | --- |
+| Confirmation `ACCEPTED` | yes | yes | yes |
+| Confirmation for the submitted reference | yes | yes | yes |
+| `affectedDeals` exactly the owned deal | yes | **no** | yes |
+| That deal `FULLY_CLOSED` | yes | **no** | yes |
+| Deal absent from the position list | yes (pending until it is) | yes (stop otherwise) | yes (stop otherwise) |
+| LIVE gate limits, journal, ownership, no retry | — | yes | yes (unchanged) |
+
+### Evidence, by source
+
+- **Real DEMO (previous validation, not repeated).** The six reversal closes and
+  two cleanup closes above were all confirmed `ACCEPTED` with
+  `affectedDeals=[{closed deal, FULLY_CLOSED}]`. That is the shape the corrected
+  LIVE gate requires. The DEMO path's code did not change; only its check moved
+  into a shared function.
+- **Offline LIVE (new).** `tests/test_confirmed_reversal.py::LiveGateClosureTests`
+  runs the real sma strategy, the shared engine, the real LIVE `TradingApi` and
+  the armed `LiveExecution` gate, with only the broker mocked (the HTTP transport
+  and read endpoints). Each test asserts the HTTP mutation sequence, the gate's
+  inputs, the confirmation reads, the gate and journal state, refusals of later
+  requests before the transport, and the refused restart. Covered: a valid
+  `FULLY_CLOSED` reversal (`POST`, `DELETE`, `POST`, `DELETE` with
+  `--max-orders 2`); `--max-orders 1` (close, then stop flat); `PARTIALLY_CLOSED`;
+  missing `affectedDeals` and 17 empty or malformed shapes (wrong types, missing
+  or null fields, `OPENED`/`DELETED`/`AMENDED`, wrong case); another deal; several
+  deals; `REJECTED`; another reference; `FULLY_CLOSED` while still listed;
+  inconsistent confirmations with the deal already gone; a failure with opening
+  budget left (no extra opening is counted); ordinary LIVE closes unchanged
+  (no `affectedDeals` accepted, list still required). Every failure ends after
+  exactly `POST /positions` and `DELETE /positions/owned`. There is no opposite
+  entry and no second close or retry. `ReversalCloseRequestTests` pins that only
+  reversal closes ask for the full closure (DEMO and LIVE), and that the DEMO
+  client sends the same request either way. With the gate check disabled, 27 of
+  these cases fail.
+- **Backtests (re-run).** All seven strategies with the configurations above, run
+  from the previous head (`dbf0294`) and from the corrected tree, with sockets
+  blocked and the same cache. Every output file is byte-identical. Backtesting
+  imports none of the changed code.
+- **Offline suite.** 847 tests before the correction and **864** after, OK with
+  `scripts/check_offline.py` and `TZ=UTC tb-check-offline`.
+  `tb-check-environment` passed and `git diff --check` is clean. Existing tests
+  changed only in their fakes: the DEMO brokers accept the new keyword, and the
+  real-gate fixture of `ReversalExecutionTests` now answers a close as DEMO did
+  (`FULLY_CLOSED`). The ordinary-close fixture is unchanged.
+
+### Not verified against a real broker
+
+- The corrected LIVE path has not run against the LIVE API. No LIVE
+  authentication, request or order was made, and `--REAL` was never used.
+- Capital.com's public API reference documents `affectedDeals[].status` only
+  through an `OPENED` example. `FULLY_CLOSED` and `PARTIALLY_CLOSED` are taken
+  from real DEMO confirmations, not from the documentation. If LIVE reports a
+  full close differently, the gate stops after the close and before any
+  opposite entry. That fails closed, but it would need manual reconciliation.
+- The new check was not run on DEMO: the DEMO path is unchanged, and the DEMO
+  confirmation shape it relies on is already recorded above.

@@ -157,7 +157,12 @@ class PositionsAPI:
         self._authorize(authorization, "position-update", resource_id=dealId)
         return self._api_call("put", path, payload=payload)
 
-    def closePosition(self, dealId: str) -> tuple[dict, int]:
+    def closePosition(
+        self, dealId: str, *, require_full_close: bool = False
+    ) -> tuple[dict, int]:
+        """``require_full_close`` (a stop-and-reverse close): in LIVE the gate requires
+        a confirmation reporting exactly this deal ``FULLY_CLOSED``. DEMO strategies
+        check it when reconciling the order (``PendingOrders``)."""
         self._require_available()
         if self.environment == "live":
             self.verify_account_environment()
@@ -167,10 +172,13 @@ class PositionsAPI:
                 raise LiveSafetyStop(
                     "live_execution_not_armed_strategy_preflight_required"
                 )
+            # Passed only when set: an ordinary close reaches the gate unchanged.
+            strict = {"require_full_close": True} if require_full_close else {}
             return self._live_execution.execute(
                 "close",
                 lambda: self._gated_send(lambda: self._delete_position(dealId)),
                 deal_id=dealId,
+                **strict,
             )
         return self._delete_position(dealId)
 

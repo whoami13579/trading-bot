@@ -58,8 +58,10 @@ Each strategy declares its reversal policy explicitly:
   the other side. Identical requests on netting and hedging accounts:
 
   1. the owned position is the broker-listed deal this process opened;
-  2. ``closePosition(dealId)``; in DEMO the confirmation must report that deal
-     ``FULLY_CLOSED`` (anything else, such as a partial closure, stops trading);
+  2. ``closePosition(dealId, require_full_close=True)``; the confirmation must be
+     ``ACCEPTED`` for that order's reference and report exactly that deal
+     ``FULLY_CLOSED`` (anything else, such as a partial closure, stops trading).
+     DEMO checks it in ``PendingOrders``, LIVE in the gate, before the position list;
   3. the confirmation and the position list are awaited only while this boundary's
      signal is valid (``--max-signal-delay``). Otherwise this signal opens nothing:
      the pending close is reconciled at later boundaries as any close, and the
@@ -482,8 +484,12 @@ class SinglePositionExecution:
         if not self.pending.resolve(api, attempts=3) or not self.guard.fresh("order"):
             return False
 
+        # A reversal close asks the LIVE gate for the same full-closure confirmation that
+        # PendingOrders requires in DEMO; an ordinary close is sent exactly as before.
+        strict = {"require_full_close": True} if require_full_close else {}
+
         def request():
-            result, code = api.closePosition(deal_id)
+            result, code = api.closePosition(deal_id, **strict)
             if code == 200:  # Recorded before a deferred shutdown can take effect.
                 self.pending.record_close(result, deal_id=deal_id,
                                           require_full_close=require_full_close)

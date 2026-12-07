@@ -248,6 +248,24 @@ def reconcile_broker_state(api, symbol: str) -> dict:
 _DEAL_REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
+def fully_closed(confirmation, deal_id) -> bool:
+    """Whether a close confirmation reports exactly ``deal_id`` as ``FULLY_CLOSED``.
+
+    The stop-and-reverse closure rule, shared by DEMO (``PendingOrders``) and the LIVE
+    gate. Anything else (a partial closure, another or a second deal, missing or
+    malformed ``affectedDeals``) is not a confirmed full closure. Status and order
+    reference are checked separately by each caller.
+    """
+    affected = confirmation.get("affectedDeals") if isinstance(confirmation, dict) else None
+    return (
+        isinstance(affected, list)
+        and len(affected) == 1
+        and isinstance(affected[0], dict)
+        and affected[0].get("dealId") == deal_id
+        and affected[0].get("status") == "FULLY_CLOSED"
+    )
+
+
 def _same_size(value, expected) -> bool:
     try:
         return Decimal(str(value)) == Decimal(str(expected))
@@ -346,14 +364,7 @@ class PendingOrders:
         return affected[0]["dealId"]
 
     def _fully_closed(self, confirmation, entry):
-        affected = confirmation.get("affectedDeals")
-        if not (
-            isinstance(affected, list)
-            and len(affected) == 1
-            and isinstance(affected[0], dict)
-            and affected[0].get("dealId") == entry["deal_id"]
-            and affected[0].get("status") == "FULLY_CLOSED"
-        ):
+        if not fully_closed(confirmation, entry["deal_id"]):
             self._fail("order_confirmation_mismatch", entry, "close_not_fully_closed")
 
     def _require_in_time(self, deadline, entry):

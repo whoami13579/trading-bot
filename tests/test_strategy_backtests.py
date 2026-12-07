@@ -475,7 +475,7 @@ class FakeBroker:
         return self._reference(epic=symbol, direction=direction, size=size,
                                affectedDeals=[{"dealId": deal, "status": "OPENED"}])
 
-    def closePosition(self, deal_id):
+    def closePosition(self, deal_id, **options):  # A reversal close: require_full_close=True.
         self.orders.append((self.calls, self.clock["k"], "CLOSE"))
         self.positions = [p for p in self.positions if p.dealId != deal_id]
         return self._reference(affectedDeals=[{"dealId": deal_id, "status": "FULLY_CLOSED"}])

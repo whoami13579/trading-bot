@@ -38,5 +38,16 @@ order outcome stops trading for manual reconciliation (existing policies). hma,
 ema-hma and multiple-hma are unchanged: they declare the default
 `REFUSE_REVERSAL` policy.
 
+**LIVE closure confirmation matches DEMO (PR #15 review).** The LIVE gate
+previously accepted a reversal close once the confirmation was `ACCEPTED` for its
+reference and the deal was no longer listed; it did not read `affectedDeals`.
+A reversal close now asks the gate (`closePosition(dealId,
+require_full_close=True)`) for the DEMO rule as well: exactly the owned deal,
+`FULLY_CLOSED`. Otherwise the gate stops (`live_close_not_fully_closed`) before
+the opposite entry, with the journal still pending and owning the deal. Both
+paths share one predicate (`network_recovery.fully_closed`). Ordinary closes
+(FLAT, and every other strategy) are unchanged in DEMO and LIVE. Verified offline
+only, with the real gate and a mocked broker; no LIVE request was made.
+
 Details: [shared execution](docs/shared-execution.md#stop-and-reverse-issue-10),
 [validation report](docs/reversal-validation-report.md).

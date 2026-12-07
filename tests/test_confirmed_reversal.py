@@ -4,23 +4,29 @@ A reversal is an explicit close of the owned deal, its broker confirmation and
 position-list reconciliation, a revalidation, and only then one opening order.
 Offline only: the method-level fake DEMO broker and deterministic clock of
 test_single_position_execution, with the real CycleGuard, PendingOrders,
-NetworkSupervisor and GracefulShutdown; LIVE cases use a gate double that keeps
-the real gate's opening-order counter.
+NetworkSupervisor and GracefulShutdown; LIVE engine cases use a gate double that
+keeps the real gate's opening-order counter. ``LiveGateClosureTests`` instead run
+the real sma strategy through the real LIVE client and ``LiveExecution`` gate with
+a mocked broker (HTTP transport and read endpoints).
 """
 
 from datetime import timedelta
+import json
 import signal
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from test_execution_assumptions import LiveGateCase, run_live_sma
 from test_single_position_execution import BOUNDARY, Broker, Gate, Harness, arguments, minutes
+from trading_bot.api.client import TradingApi
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.execution import single_position as engine
 from trading_bot.execution.single_position import (
     BUY, FLAT, HOLD, REFUSE_REVERSAL, SELL, STOP_AND_REVERSE, ExecutionHalted,
     SinglePositionExecution, SinglePositionStrategy,
 )
-from trading_bot.risk.live_execution import LiveSafetyStop
+from trading_bot.risk.live_execution import LiveExecution, LiveSafetyStop
+from trading_bot.risk.live_risk import IntegrationError
 
 
 class ReversingHarness(Harness):
@@ -535,7 +541,8 @@ def live_gate(broker, *, max_orders, refuse_open=None):
         gate.owned[deal] = {"direction": direction}  # Confirmed synchronously by the gate.
         return {"dealReference": "r"}, 200
 
-    def gate_close(deal_id):
+    def gate_close(deal_id, **options):
+        broker.close_options.append(options)
         broker._call("close")
         if deal_id not in gate.owned:
             raise LiveSafetyStop("live_cannot_close_unrelated_position")
@@ -593,6 +600,269 @@ class LiveReversalTests(unittest.TestCase):
         run.run("--REAL")
         self.assertEqual(run.orders, [("open", BUY), ("close", "live-1")])
         self.assertEqual(gate.open_count, 1)
+
+
+
+# --- The real LIVE gate (PR #15 review) -------------------------------------------
+
+def owned_closed(status="FULLY_CLOSED", deal="owned"):
+    return [{"dealId": deal, "status": status}]
+
+
+class LiveGateClosureTests(unittest.TestCase):
+    """A LIVE reversal close must meet the DEMO closure rules before the opposite entry.
+
+    The real sma strategy, engine, LIVE ``TradingApi`` and armed ``LiveExecution`` gate,
+    with only the broker mocked: the HTTP transport (``_request``: every mutation) and
+    the read endpoints. The close reference is ``close-ref``; the owned deal ``owned``.
+    Each failure must stop after exactly one entry and one close, with no opposite
+    entry, no second close, no retry, the journal still pending and owning the deal,
+    and a restart refused until manual reconciliation.
+    """
+
+    def fixture(self):
+        case = LiveGateCase("setUp")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        # How the client hands each order to the gate: whether a close is a reversal close.
+        case.gate_calls = []
+        execute = case.gate.execute
+
+        def spy(operation, send, **options):
+            case.gate_calls.append((operation, options.get("require_full_close", False)))
+            return execute(operation, send, **options)
+
+        case.gate.execute = spy
+        return case
+
+    @staticmethod
+    def mutations(case):
+        """Every request that reached the broker transport: (method, endpoint)."""
+        return [(call.args[0], call.args[1].split("/api/v1", 1)[1]) for call in case.send.call_args_list]
+
+    @staticmethod
+    def entries(case):
+        return [call.kwargs["json"]["direction"] for call in case.send.call_args_list
+                if call.args[0] == "post"]
+
+    @staticmethod
+    def close_reads(case):
+        return [call.args[0] for call in case.api.getPositionOrderConfirmation.call_args_list
+                if call.args[0] != "open-ref"]
+
+    @staticmethod
+    def confirm_close(case, change):
+        """Serve the close confirmation rewritten by ``change``; the entry's is unchanged."""
+        original = case.fake_confirmation
+
+        def confirm(reference):
+            value = original(reference)
+            return change(value) if reference == "close-ref" else value
+
+        case.api.getPositionOrderConfirmation.side_effect = confirm
+
+    def assert_stopped_after_the_close(self, case, code, *, still_listed=False, max_orders=5):
+        with self.assertRaises(LiveSafetyStop) as stopped:
+            run_live_sma(case, max_orders)
+        self.assertIn(code, str(stopped.exception))
+        # The broker saw one BUY entry and one close of the owned deal: no opposite entry.
+        self.assertEqual(self.mutations(case), [("post", "/positions"), ("delete", "/positions/owned")])
+        self.assertEqual(self.entries(case), ["BUY"])
+        self.assertEqual(case.gate_calls, [("open", False), ("close", True)])
+        self.assertEqual(self.close_reads(case), ["close-ref"])  # One read, never a re-send.
+        self.assertEqual(bool(case.positions), still_listed)  # Whatever the broker list shows.
+        # Gate and journal: stopped, intent pending, the deal still owned; no extra opening.
+        gate = case.gate
+        self.assertEqual((gate.failed, gate.armed, gate.pending), (True, False, True))
+        self.assertEqual((gate.owned, gate.open_count), ({"owned": {"direction": "BUY"}}, 1))
+        state = json.loads(gate.path.read_text())
+        self.assertEqual((state["pending"], state["owned"], state["open_count"]),
+                         (True, {"owned": {"direction": "BUY"}}, 1))
+        # Later requests in this process are refused before the transport.
+        for later in (lambda: case.api.createPosition("EURUSD", SELL, 100),
+                      lambda: case.api.closePosition("owned", require_full_close=True),
+                      lambda: case.api.closePosition("owned")):
+            with self.assertRaises(LiveSafetyStop):
+                later()
+        self.assertEqual(case.send.call_count, 2)
+        # A restart is refused until the journal is reconciled manually.
+        gate.release()
+        restarted = LiveExecution(case.api, case.args, "EURUSD", 100)
+        self.addCleanup(restarted.release)
+        with self.assertRaisesRegex(IntegrationError, "prior_live_run_requires_manual_reconciliation"):
+            restarted.arm()
+        self.assertEqual(case.send.call_count, 2)
+
+    # Success and --max-orders.
+
+    def test_a_fully_closed_confirmation_lets_the_reversal_open_the_other_side(self):
+        case = self.fixture()
+        stopped = run_live_sma(case, max_orders=2)
+        # BUY, its reversal (close, SELL), then the next reversal closes and stops flat.
+        self.assertEqual(stopped.reason, "reversal_entry_not_permitted")
+        self.assertEqual(self.mutations(case), [("post", "/positions"), ("delete", "/positions/owned"),
+                                                ("post", "/positions"), ("delete", "/positions/owned")])
+        self.assertEqual(self.entries(case), ["BUY", "SELL"])
+        # Every reversal close reached the gate with the full-closure requirement.
+        self.assertEqual(case.gate_calls, [("open", False), ("close", True),
+                                           ("open", False), ("close", True)])
+        self.assertEqual(self.close_reads(case), ["close-ref", "close-ref"])
+        self.assertEqual((case.positions, case.gate.owned, case.gate.open_count), ([], {}, 2))
+        self.assertFalse(case.gate.failed)
+        state = json.loads(case.gate.path.read_text())
+        self.assertEqual((state["pending"], state["owned"], state["open_count"]), (False, {}, 2))
+
+    def test_the_opening_limit_still_closes_fully_and_stops_flat(self):
+        case = self.fixture()
+        stopped = run_live_sma(case, max_orders=1)
+        self.assertEqual(stopped.reason, "reversal_entry_not_permitted")
+        self.assertEqual(self.mutations(case), [("post", "/positions"), ("delete", "/positions/owned")])
+        self.assertEqual(case.gate_calls, [("open", False), ("close", True)])
+        self.assertEqual((case.gate.owned, case.gate.open_count, case.gate.failed), ({}, 1, False))
+
+    def test_a_failed_closure_consumes_no_opening_order_even_with_budget_left(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {**v, "affectedDeals": owned_closed("PARTIALLY_CLOSED")})
+        self.assert_stopped_after_the_close(case, "live_close_not_fully_closed", max_orders=50)
+
+    # affectedDeals that is not exactly the owned deal, FULLY_CLOSED.
+
+    def test_a_partially_closed_confirmation_stops_before_the_opposite_entry(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {**v, "affectedDeals": owned_closed("PARTIALLY_CLOSED")})
+        self.assert_stopped_after_the_close(case, "live_close_not_fully_closed")
+
+    def test_a_confirmation_without_affected_deals_stops(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {k: x for k, x in v.items() if k != "affectedDeals"})
+        # The owned position is already gone from the list: still no opposite entry.
+        self.assert_stopped_after_the_close(case, "live_close_not_fully_closed", still_listed=False)
+
+    def test_empty_or_malformed_affected_deals_stop(self):
+        malformed = ([], None, {}, "owned", {"dealId": "owned", "status": "FULLY_CLOSED"},
+                     [None], ["owned"], [[]], [{}], [{"dealId": "owned"}], [{"status": "FULLY_CLOSED"}],
+                     [{"dealId": "owned", "status": None}], [{"dealId": "owned", "status": "fully_closed"}],
+                     [{"dealId": None, "status": "FULLY_CLOSED"}], owned_closed("OPENED"),
+                     owned_closed("DELETED"), owned_closed("AMENDED"))
+        for value in malformed:
+            with self.subTest(affectedDeals=value):
+                case = self.fixture()
+                self.confirm_close(case, lambda v, value=value: {**v, "affectedDeals": value})
+                self.assert_stopped_after_the_close(case, "live_close_not_fully_closed")
+
+    def test_a_confirmation_naming_another_deal_stops(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {**v, "affectedDeals": owned_closed(deal="unrelated")})
+        self.assert_stopped_after_the_close(case, "live_close_not_fully_closed")
+
+    def test_unexpected_multiple_affected_deals_stop(self):
+        for extra in (owned_closed(deal="unrelated"), owned_closed(), owned_closed("OPENED", "new")):
+            with self.subTest(extra=extra):
+                case = self.fixture()
+                self.confirm_close(case, lambda v, extra=extra: {**v, "affectedDeals": owned_closed() + extra})
+                self.assert_stopped_after_the_close(case, "live_close_not_fully_closed")
+
+    # Status and reference (checked before affectedDeals, as in DEMO).
+
+    def test_a_rejected_close_confirmation_stops(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {**v, "dealStatus": "REJECTED"})
+        self.assert_stopped_after_the_close(case, "live_order_not_confirmed_accepted")
+
+    def test_a_confirmation_for_another_order_reference_stops(self):
+        case = self.fixture()
+        self.confirm_close(case, lambda v: {**v, "dealReference": "other-ref"})
+        self.assert_stopped_after_the_close(case, "live_order_not_confirmed_accepted")
+
+    # Confirmation and position list must agree.
+
+    def test_a_fully_closed_confirmation_with_the_position_still_listed_stops(self):
+        case = self.fixture()
+        original = case.fake_mutation
+
+        def close_without_effect(method, url, **kwargs):
+            if method == "delete":  # Acknowledged, confirmed FULLY_CLOSED, still listed.
+                listed = list(case.positions)
+                reply = original(method, url, **kwargs)
+                case.positions[:] = listed
+                return reply
+            return original(method, url, **kwargs)
+
+        case.send.side_effect = close_without_effect
+        self.assert_stopped_after_the_close(case, "live_closure_not_verified", still_listed=True)
+
+    def test_an_inconsistent_confirmation_stops_even_when_the_position_is_gone(self):
+        # The list alone (what LIVE checked before this review) would have opened SELL.
+        for affected in (owned_closed("PARTIALLY_CLOSED"), owned_closed(deal="unrelated"), []):
+            with self.subTest(affectedDeals=affected):
+                case = self.fixture()
+                self.confirm_close(case, lambda v, affected=affected: {**v, "affectedDeals": affected})
+                self.assert_stopped_after_the_close(case, "live_close_not_fully_closed", still_listed=False)
+
+    # Ordinary (non-reversal) closes are unchanged.
+
+    def test_an_ordinary_live_close_keeps_its_existing_confirmation_rules(self):
+        case = self.fixture()
+        # The confirmation shape of the existing LIVE close tests: no affectedDeals.
+        self.confirm_close(case, lambda v: {k: x for k, x in v.items() if k != "affectedDeals"})
+        case.gate.arm()
+        case.api.createPosition("EURUSD", BUY, 100)
+        case.api.closePosition("owned")
+        self.assertEqual(case.gate_calls, [("open", False), ("close", False)])
+        self.assertEqual(self.mutations(case), [("post", "/positions"), ("delete", "/positions/owned")])
+        self.assertEqual((case.positions, case.gate.owned, case.gate.failed), ([], {}, False))
+        self.assertFalse(json.loads(case.gate.path.read_text())["pending"])
+
+    def test_an_ordinary_close_still_requires_the_position_to_leave_the_list(self):
+        case = self.fixture()
+        original = case.fake_mutation
+
+        def close_without_effect(method, url, **kwargs):
+            if method == "post":
+                return original(method, url, **kwargs)
+            return Mock(status_code=200, json=Mock(return_value={"dealReference": "close-ref"}))
+
+        case.send.side_effect = close_without_effect
+        case.gate.arm()
+        case.api.createPosition("EURUSD", BUY, 100)
+        with self.assertRaisesRegex(LiveSafetyStop, "live_closure_not_verified"):
+            case.api.closePosition("owned")
+        self.assertEqual(case.gate_calls, [("open", False), ("close", False)])
+        self.assertEqual(case.send.call_count, 2)
+
+
+class ReversalCloseRequestTests(unittest.TestCase):
+    """Which closes ask for a confirmed full closure: reversal closes only."""
+
+    def test_only_reversal_closes_ask_for_a_full_closure_in_demo(self):
+        run = ReversingHarness(self, [BUY, SELL, FLAT, HOLD])
+        run.run()
+        self.assertEqual(run.orders, [("open", BUY), ("close", "deal-1"), ("open", SELL),
+                                      ("close", "deal-3")])
+        self.assertEqual(run.broker.close_options, [{"require_full_close": True}, {}])
+
+    def test_only_reversal_closes_ask_the_live_gate_for_a_full_closure(self):
+        broker = Broker(None)
+        broker._live_execution = live_gate(broker, max_orders=2)
+        run = ReversingHarness(self, [BUY, SELL, FLAT, HOLD], broker=broker)
+        run.run("--REAL")
+        self.assertEqual(run.orders, [("open", BUY), ("close", "live-1"), ("open", SELL),
+                                      ("close", "live-2")])
+        self.assertEqual(broker.close_options, [{"require_full_close": True}, {}])
+
+    def test_the_demo_client_sends_the_same_close_request_with_or_without_the_flag(self):
+        sent = []
+        for options in ({}, {"require_full_close": True}):
+            api = TradingApi("key", "login", "password", environment="demo", auto_authenticate=False)
+            api.cst, api.x_security_token = "demo-cst", "demo-token"
+            api._request = Mock(side_effect=lambda method, url, **kwargs: (
+                sent.append((method, url, kwargs.get("json"))),
+                Mock(status_code=200, json=Mock(return_value={"dealReference": "r"})))[1])
+            api.closePosition("deal-1", **options)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(sent[0][0], "delete")
+        self.assertTrue(sent[0][1].endswith("/api/v1/positions/deal-1"))
 
 
 if __name__ == "__main__":

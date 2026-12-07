@@ -78,8 +78,8 @@ class Account(FakeBroker):
         self.exposure.append((self.net(), len(self.positions)))
         return self._reference(epic=symbol, direction=direction, size=size, affectedDeals=affected)
 
-    def closePosition(self, deal_id):
-        result = super().closePosition(deal_id)
+    def closePosition(self, deal_id, **options):
+        result = super().closePosition(deal_id, **options)
         self.exposure.append((self.net(), len(self.positions)))
         return result
 
@@ -134,30 +134,7 @@ class ReversalExecutionTests(unittest.TestCase):
         self.assertEqual(requests["netting"], ["BUY", "CLOSE", "SELL", "CLOSE", "BUY", "CLOSE", "SELL"])
 
     def run_live(self, case, max_orders):
-        gate, api = case.gate, case.api
-        gate.args.max_orders = max_orders
-        gate.arm()
-        candles = flip_series()
-        clock = {"k": 19}
-        opens = [float(c.prices.open) for c in candles]
-        api.getHistoricalPrices = Mock(side_effect=lambda symbol, tf, count: (
-            {"prices": [{"openPrice": {"ask": v}} for v in opens[:clock["k"] + 1][-count:]]}, 200))
-        api.prepare_trading_cycle = Mock(return_value=False)
-        module = importlib.import_module("trading_bot.strategies.sma")
-
-        def wait(*args, **kwargs):
-            clock["k"] += 1
-            if clock["k"] >= len(candles):
-                raise StopLoop
-
-        with patch("sys.argv", ["sma", "--REAL"]), \
-                patch.object(module, "create_trading_api", return_value=api), \
-                patch.object(module, "wait_until_targets", side_effect=wait), \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            try:
-                module.main()
-            except (ExecutionHalted, StopLoop) as stopped:
-                return stopped
+        return run_live_sma(case, max_orders)
 
     def test_live_reversal_closes_then_reopens_through_the_gate(self):
         case = LiveGateCase("setUp")
@@ -216,13 +193,51 @@ class ReversalExecutionTests(unittest.TestCase):
             case.doCleanups()
 
 
+def run_live_sma(case, max_orders):
+    """Run the real sma strategy (BUY, SELL, BUY, SELL) through the engine, the real LIVE
+    client and the real armed gate of ``case``; only the transport and reads are mocked.
+    Returns the ExecutionHalted or StopLoop that ended it; a LiveSafetyStop propagates."""
+    gate, api = case.gate, case.api
+    gate.args.max_orders = max_orders
+    gate.arm()
+    candles = flip_series()
+    clock = {"k": 19}
+    opens = [float(c.prices.open) for c in candles]
+    api.getHistoricalPrices = Mock(side_effect=lambda symbol, tf, count: (
+        {"prices": [{"openPrice": {"ask": v}} for v in opens[:clock["k"] + 1][-count:]]}, 200))
+    api.prepare_trading_cycle = Mock(return_value=False)
+    module = importlib.import_module("trading_bot.strategies.sma")
+
+    def wait(*args, **kwargs):
+        clock["k"] += 1
+        if clock["k"] >= len(candles):
+            raise StopLoop
+
+    with patch("sys.argv", ["sma", "--REAL"]), \
+            patch.object(module, "create_trading_api", return_value=api), \
+            patch.object(module, "wait_until_targets", side_effect=wait), \
+            redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        try:
+            module.main()
+        except (ExecutionHalted, StopLoop) as stopped:
+            return stopped
+
+
 class LiveGateCase(unittest.TestCase):
     """The armed LIVE gate fixture of test_strategy_environments, without its tests."""
 
     setUp = environments.LiveExecutionTests.setUp
     write_profile = environments.LiveExecutionTests.write_profile
     fake_mutation = environments.LiveExecutionTests.fake_mutation
-    fake_confirmation = environments.LiveExecutionTests.fake_confirmation
+
+    def fake_confirmation(self, reference):
+        """As test_strategy_environments, but a close is confirmed as every real DEMO close
+        was (docs/reversal-validation-report.md): the owned deal, ``FULLY_CLOSED``. A
+        reversal close through the gate requires it; ordinary closes do not read it."""
+        value = environments.LiveExecutionTests.fake_confirmation(self, reference)
+        if reference == "close-ref":
+            value["affectedDeals"] = [{"dealId": "owned", "status": "FULLY_CLOSED"}]
+        return value
 
 
 class FormingCandleTests(unittest.TestCase):

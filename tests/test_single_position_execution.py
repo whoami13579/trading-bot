@@ -54,6 +54,7 @@ class Broker:
         self.positions = []  # (epic, deal_id, direction, size)
         self.confirmations = {}
         self.orders = []  # ("open", direction) / ("close", deal_id)
+        self.close_options = []  # Keyword options of each closePosition call.
         self.calls = []
         self.confirm_status = "ACCEPTED"
         self.lag = False  # Confirmations unpublished and changes not yet listed.
@@ -150,7 +151,8 @@ class Broker:
                                          "size": size, "affectedDeals": affected}
         return {"dealReference": reference}, self.status
 
-    def closePosition(self, deal_id):
+    def closePosition(self, deal_id, **options):
+        self.close_options.append(options)  # {"require_full_close": True} on a reversal close.
         reference = self._mutate("close", deal_id)
         closed = [p for p in self.positions if p[1] == deal_id]
         self.positions = [p for p in self.positions if p[1] != deal_id]
