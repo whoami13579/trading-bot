@@ -14,6 +14,7 @@ from trading_bot.risk.live_risk import (IntegrationError, check_limits, dec, fin
 from trading_bot.risk.strategy_costs import strategy_costs
 from trading_bot.config.trading_config import ROOT, LIVE_URL
 from trading_bot.api.rest import SendWindowClosed
+from trading_bot.utils.network_recovery import fully_closed
 
 
 class LiveSafetyStop(SystemExit):
@@ -212,7 +213,9 @@ class LiveExecution:
             require((stop < level if expected["direction"] == "BUY" else stop > level)
                     and abs(level - stop) <= dec(self.args.stop_distance), "live_broker_stop_not_verified")
 
-    def execute(self, operation, send, *, payload=None, deal_id=None):
+    def execute(self, operation, send, *, payload=None, deal_id=None, require_full_close=False):
+        """Send one owned order. ``require_full_close`` (a stop-and-reverse close): the
+        confirmation must report exactly ``deal_id`` as ``FULLY_CLOSED``, as in DEMO."""
         try:
             require(self.armed and not self.failed and not self.pending, "live_execution_not_armed")
             self._account()
@@ -264,6 +267,10 @@ class LiveExecution:
                 self._save()
                 self._verify_owned(opened_id)
             else:
+                # A reversal opens the other side next: only an explicit full closure of
+                # the owned deal counts, whatever the position list shows.
+                require(not require_full_close or fully_closed(confirmation, deal_id),
+                        "live_close_not_fully_closed")
                 require(not any(p["position"]["dealId"] == deal_id for p in self._positions()),
                         "live_closure_not_verified")
                 del self.owned[deal_id]

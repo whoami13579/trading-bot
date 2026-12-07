@@ -29,7 +29,7 @@ Three levels must be kept apart:
 | --- | --- | --- | --- |
 | **Signal rule** (same prices in, same BUY/SELL/flat decision out) | equivalent: same functions | equivalent: same functions | equivalent |
 | **Candle selection** (which prices go in, and when) | differs: one candle later | differs: online windows end with the forming candle | equivalent: completed candles both ways |
-| **Position and execution** (what the account holds afterwards) | **differs**: simulated stop-and-reverse; online opposite order without closing | equivalent position rule | equivalent position rule |
+| **Position and execution** (what the account holds afterwards) | same intended positions (stop-and-reverse both ways); **fills differ**: online uses two confirmed orders, and can end flat when a close is unconfirmed in time or a LIVE limit forbids the entry | equivalent position rule | equivalent position rule |
 | **LIVE limits** (`--max-orders`, risk limits, broker stop) | not simulated | not simulated | not simulated |
 
 Signal equivalence is tested. It does **not** imply that a backtest reproduces
@@ -72,7 +72,7 @@ Dukascopy bid/ask candles and the indicative price for Yahoo data.
 | --- | --- | --- |
 | Input | Open ask of the newest 20 one-minute broker candles at each one-minute boundary (the newest has just started) | Open ask of each completed candle, last 20 |
 | Rule | Newest price > mean → BUY; < mean → SELL; equal → no order | Same function (`moving_average_side`) |
-| Position | Enters the side when flat (broker-verified, owned); a reversal stops trading (#10) | Stop and reverse into the new side; hold otherwise |
+| Position | Enters the side when flat (broker-verified, owned); a reversal closes the owned position, waits for broker confirmation, then opens the new side (#10) | Stop and reverse into the new side; hold otherwise |
 | Parameters | none (20 and `MINUTE` are fixed) | `--average-period` (20), `--time-frame` (`MINUTE`) |
 | Warm-up | 20 candles each boundary; no decision until the newest open first crosses the mean | 20 completed candles |
 
@@ -133,38 +133,43 @@ completed-close decision fills at the next observed open at the ask (BUY) or bid
 financing assumptions apply, and unconfigured costs are reported as unmodeled.
 `--execution-model research` also works; `grid` does not.
 
-### 1. Reversals (moving-average, sma): position and execution differ
+### 1. Reversals (moving-average, sma): same positions, different fills
 
 The backtest **closes and reopens** on every signal change (stop and reverse), the
 intent of these strategies. Online, both run the
-[shared single-position execution](shared-execution.md) (issue #9), which never
-sends an opposite order over an open position. At the first signal change after an
-entry it **stops trading** (`reversal_requires_confirmed_close`) and leaves the
-owned position open. What an account actually holds afterwards:
+[shared single-position execution](shared-execution.md#stop-and-reverse-issue-10)
+with its `STOP_AND_REVERSE` policy (issue #10). The owned position is closed by
+its deal ID. The broker must confirm it `FULLY_CLOSED` and the position list must
+no longer show it. Only then is the opposite side opened. What an account holds
+after each completed transition:
 
-| Run | After BUY, SELL, BUY, SELL signals | Verified by |
+| Run | After BUY, SELL, BUY, SELL signals (size 100) | Verified by |
 | --- | --- | --- |
-| Backtest | long, short, long, short: always 100 units exposed | `ReversalExecutionTests` |
-| DEMO, netting or hedging account | one long position; trading stops at the SELL signal; no second order | mocked netting and hedging accounts |
-| LIVE (hedging mode required) | one long position with its broker stop; trading stops at the SELL signal before the gate; no second order | real LIVE gate, mocked broker |
+| Backtest | +100, −100, +100, −100 | `ReversalExecutionTests` |
+| DEMO, netting or hedging account | +100, −100, +100, −100, one position at a time; identical requests in both modes (open, close, open, close, …) | mocked netting and hedging accounts; DEMO netting account ([report](reversal-validation-report.md)) |
+| LIVE, `--max-orders 1` (default) | +100, then the SELL signal closes it and the run stops **flat** (`reversal_entry_not_permitted`) | real LIVE gate, mocked broker |
+| LIVE, `--max-orders N` | as DEMO for the first N − 1 reversals; the next one closes and stops flat | real LIVE gate, mocked broker |
 
-Before issue #9 the online strategies sent one opposite market order without
-closing: a netting DEMO account went flat (net 100, 0, 100, 0), a hedging DEMO
-account accumulated offsetting positions (1, 2, 3, 4), and LIVE stopped at that
-order inside the gate (`live_open_order_limit_reached`). That is no longer
-possible.
+History: before issue #9 the online strategies sent one opposite market order
+without closing. A netting DEMO account went flat (net 100, 0, 100, 0). A hedging
+DEMO account accumulated offsetting positions (1, 2, 3, 4). LIVE stopped at that
+order inside the gate. PR #14 (issue #9) stopped trading at the first reversal
+instead. Both behaviors are gone.
 
-Impact on the reported numbers:
+Remaining differences, which the report warning still states:
 
-- **Exposure:** the backtest is always exposed after the first signal. An online
-  run holds one position and then stops at the first reversal.
-- **Transaction costs:** a simulated reversal is two executed legs, close plus open
-  (for N signals: 2N − 1 legs). Online sends one entry per run until #10.
-- **P&L:** realized and unrealized P&L follow the simulated positions, so they
-  are not an estimate of any account's result.
-
-A confirmed close, then open (or a long/flat rule) is tracked in #10. The
-report warning stays until it exists.
+- **Fills.** The simulation fills the close and the new entry at the same next
+  open. Online they are two market orders, sent after the close is confirmed
+  (5–6 s apart in the DEMO validation, including session revalidation), so each leg pays its own spread and
+  slippage at its own price.
+- **Unconfirmed or refused reversals.** When the closure is not confirmed while
+  the signal is valid, that signal opens nothing. The online run is flat until
+  the next fresh decision, where the simulation is already reversed. LIVE limits
+  (`--max-orders`, charges, exposure, loss) can also leave it flat and stopped.
+- **Transaction costs:** a reversal is two executed legs in both, close plus open
+  (for N signals: 2N − 1 legs), but online leg prices and costs are the broker's.
+- **P&L:** realized and unrealized P&L follow the simulated fills. They are not
+  an estimate of any account's result.
 
 ### 2. Candle selection (all four): timing differs
 
@@ -184,7 +189,9 @@ EMA-HMA decisions differ.
 ### 3. Not simulated (all order-capable strategies)
 
 - **LIVE limits.** A LIVE run stops at `--max-orders` (default: one opening order
-  per process), the other LIVE risk limits and its broker stop.
+  per process), the other LIVE risk limits and its broker stop. Each
+  moving-average/sma reversal uses one opening order. When none is left, the
+  reversal only closes and the run stops flat.
 - **Process startup.** moving-average waits until the price first crosses its
   average. (The sma artifact of the old rolling list, one price counted twice for
   21 minutes, is gone: each boundary reads the broker's window.)
@@ -282,5 +289,5 @@ explanatory `online_differences` section; it is not part of any hash.
 - The differences listed above (reversal semantics, startup artifacts,
   completed-candle timing) are modeling choices. Change them only together with
   their tests and the report warnings (`online_differences` on each adapter).
-- Follow-ups: #10 (explicit online reversals), #11 (completed candles online).
-  #9 (shared online execution) changed online behavior only, never a simulation.
+- Follow-up: #11 (completed candles online). #9 (shared online execution) and #10
+  (confirmed online reversals) changed online behavior only, never a simulation.

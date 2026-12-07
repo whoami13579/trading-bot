@@ -6,9 +6,10 @@ Online execution is the shared single-position engine
 with the backtest (``signals.reversal_target`` over ``signals.sma_side``).
 
 The decision is stop-and-reverse: BUY while SMA(fast) is above SMA(slow), SELL
-while below. The shared engine never sends an opposite order over an open
-position, so the first reversal stops trading with the owned position left open
-until issue #10 adds a confirmed close-then-open.
+while below. The strategy declares the engine's ``STOP_AND_REVERSE`` policy
+(issue #10): a reversal closes the owned position by its deal ID, waits for the
+broker to confirm the closure, then opens the other side. No opposite order is
+ever sent over an open position.
 """
 
 import argparse
@@ -53,7 +54,7 @@ def main():
     network_policies(args)  # Validated before authentication.
     symbol, size = args.symbol, args.size
 
-    from trading_bot.execution.single_position import SinglePositionStrategy, run
+    from trading_bot.execution.single_position import STOP_AND_REVERSE, SinglePositionStrategy, run
     from trading_bot.utils.candles import newest_opens
 
     def signal(api, boundary):
@@ -66,6 +67,7 @@ def main():
 
     strategy = SinglePositionStrategy(
         key="sma", symbol=symbol, size=size,
+        reversal=STOP_AND_REVERSE,
         schedule=timeframe_to_minutes(POLLING_TIME_FRAME),
         signal=signal, target=target,
         probes=((POLLING_TIME_FRAME, SLOW_PERIOD),),

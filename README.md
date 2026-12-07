@@ -52,9 +52,11 @@ is planned in #12 and #13 and is not implemented.
 The backtests reuse each online strategy's **signal rule** and defaults, but not
 necessarily its online candle timing, order execution or LIVE limits:
 
-- moving-average and sma simulate stop-and-reverse, while online the first
-  reversal stops trading with the owned position open (no opposite order is
-  sent; confirmed reversals are #10);
+- moving-average and sma stop and reverse both in backtests and online. Online,
+  each reversal closes the owned position, waits for the broker to confirm the
+  closure, then opens the other side (#10). The two legs fill separately, and an
+  unconfirmed close or a LIVE limit can leave the online run flat. With the LIVE
+  default `--max-orders 1`, the first LIVE reversal only closes and stops;
 - ema-hma and multiple-hma use completed candles, while online they read the
   forming candle (#11).
 
@@ -222,6 +224,9 @@ and [the unified framework, compatibility notes and strategy integration guide](
 - [Network retries, pause and recovery](docs/network-recovery.md)
 - [Offline tests, read-only checks and order-capable integration tools](docs/integration-testing.md)
 - [Migration, compatibility and backtest corrections](docs/refactoring.md)
+- [Shared single-position execution and confirmed reversals](docs/shared-execution.md)
+- [Reversal DEMO validation report](docs/reversal-validation-report.md)
+- [Changelog: online behavior changes](CHANGELOG.md)
 
 Review the safety and integration documents before any authenticated command.
 

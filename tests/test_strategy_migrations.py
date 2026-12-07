@@ -161,32 +161,46 @@ class MovingAverageMigrationTests(unittest.TestCase):
                 api.getAllPositionsList.assert_not_called()
                 api.createPosition.assert_not_called()
 
-    def test_live_entry_goes_through_the_gate_and_the_reversal_is_refused(self):
+    def run_live_reversal(self, max_orders):
         case = LiveGateCase("setUp")
         case.setUp()
-        try:
-            case.gate.arm()
-            api = case.api
-            # Flat (startup), crossing, BUY above the mean, then SELL below it.
-            windows = iter([[1.0] * 20, [1.0] * 19 + [1.0], [1.0] * 19 + [2.0],
-                            [1.0] * 19 + [2.0], [1.0] * 19 + [0.5]])
-            current = {"window": None}
+        self.addCleanup(case.doCleanups)
+        case.gate.args.max_orders = max_orders
+        case.gate.arm()
+        api = case.api
+        # Flat (startup), crossing, BUY above the mean, then SELL below it.
+        windows = iter([[1.0] * 20, [1.0] * 19 + [1.0], [1.0] * 19 + [2.0],
+                        [1.0] * 19 + [2.0], [1.0] * 19 + [0.5], [1.0] * 19 + [0.5]])
+        current = {"window": None}
 
-            def wait(*args, **kwargs):
-                current["window"] = next(windows)
+        def wait(*args, **kwargs):
+            current["window"] = next(windows, None)
+            if current["window"] is None:
+                raise StartupReached  # Series exhausted: end the run.
 
-            api.getHistoricalPrices = Mock(side_effect=opens_history(lambda: current["window"]))
-            api.prepare_trading_cycle = Mock(return_value=False)
-            raised, _, _ = run_main(moving_average, ["--REAL"], api, wait)
-            self.assertIsInstance(raised, ExecutionHalted)
-            self.assertEqual(raised.reason, "reversal_requires_confirmed_close")
-            self.assertEqual([c.args[0] for c in case.send.call_args_list], ["post"])
-            self.assertEqual(case.send.call_args.kwargs["json"]["stopDistance"], 0.001)
-            self.assertEqual(list(case.gate.owned), ["owned"])
-            self.assertEqual([p["position"]["direction"] for p in case.positions], ["BUY"])
-            self.assertFalse(case.gate.failed)  # The gate saw no refused order.
-        finally:
-            case.doCleanups()
+        api.getHistoricalPrices = Mock(side_effect=opens_history(lambda: current["window"]))
+        api.prepare_trading_cycle = Mock(return_value=False)
+        raised, _, _ = run_main(moving_average, ["--REAL"], api, wait)
+        return case, raised
+
+    def test_live_reversal_closes_confirms_and_reopens_through_the_gate(self):
+        case, raised = self.run_live_reversal(max_orders=2)
+        self.assertIsInstance(raised, StartupReached)  # Ran to the end of the series.
+        self.assertEqual([c.args[0] for c in case.send.call_args_list], ["post", "delete", "post"])
+        self.assertEqual([c.kwargs["json"]["direction"] for c in case.send.call_args_list
+                          if c.args[0] == "post"], ["BUY", "SELL"])
+        self.assertEqual(case.send.call_args.kwargs["json"]["stopDistance"], 0.001)
+        self.assertEqual(list(case.gate.owned), ["owned"])
+        self.assertEqual([p["position"]["direction"] for p in case.positions], ["SELL"])
+        self.assertFalse(case.gate.failed)  # The gate saw no refused order.
+
+    def test_live_reversal_at_the_default_opening_limit_closes_and_stops(self):
+        case, raised = self.run_live_reversal(max_orders=1)
+        self.assertIsInstance(raised, ExecutionHalted)
+        self.assertEqual(raised.reason, "reversal_entry_not_permitted")
+        self.assertEqual([c.args[0] for c in case.send.call_args_list], ["post", "delete"])
+        self.assertEqual((case.positions, case.gate.owned), ([], {}))
+        self.assertFalse(case.gate.failed)
 
     def test_registry_and_legacy_entry_are_unchanged(self):
         strategy = registry.get("moving-average")

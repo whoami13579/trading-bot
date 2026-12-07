@@ -124,15 +124,15 @@ includes the 4H candle in progress (#11).
 | Step | Action | Pass |
 | --- | --- | --- |
 | 1 | Read-only preflight (21 MINUTE candles) | as above |
-| 2 | `--cycles 120` until the first reversal | one confirmed entry; at the first opposite signal: `Trading stopped reason=reversal_requires_confirmed_close`, **no second order**, owned position still open, exit non-zero |
-| 3 | Reconcile: close the position by hand | account flat |
-| 4 | Repeat step 2 on the other account mode (netting/hedging) if available | identical outcome |
+| 2 | `--cycles N` (bounded) through natural reversals, ideally BUY→SELL and SELL→BUY (issue #10) | one confirmed entry; at each opposite signal: `Reversal requested`, a close **by the owned deal ID**, its confirmation `ACCEPTED` with `affectedDeals=[that deal, FULLY_CLOSED]`, a position list without it, then exactly one opposite entry, confirmed and owned. Never two EURUSD positions, never an opposite order over an open position, no duplicate |
+| 3 | Reconcile: close the last owned position (validation cleanup) | account flat |
+| 4 | Repeat step 2 on the other account mode (netting/hedging) if available | identical requests |
 
 ### 5. moving-average
 
 As sma, plus: no order during the startup wait (the first decision comes one
-boundary after the newest open first crosses the 20-open mean). Expect at most
-one order per run until #10.
+boundary after the newest open first crosses the 20-open mean). Reversals as sma
+step 2 (issue #10). Results: [reversal validation report](reversal-validation-report.md).
 
 ## Success
 
