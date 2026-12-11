@@ -351,9 +351,10 @@ the decisions this section previously listed as open:
 
 Their **signal rules** are shared with the online code (`strategies/indicators.py`,
 `strategies/signals.py`); the candle classes are in `backtesting/strategy.py`.
-Their candle timing, and for moving-average and sma their position transitions,
-differ from the online loops; every report states this (`online_differences`;
-#10, #11).
+Moving-average and sma differ from the online loops in candle timing and in how
+reversals fill (#10). Ema-hma and multiple-hma use completed candles online too
+since #11; multiple-hma keeps a long-term candle source and weekend-reopening
+difference. Every report states its differences (`online_differences`).
 Details, differences from the online processes and reference results:
 [strategy backtesting](strategy-backtesting.md).
 

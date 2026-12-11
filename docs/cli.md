@@ -159,7 +159,7 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `sma` | none; newest 21 one-minute ask opens, SMA 9/21, decided at each one-minute boundary |
 | `hma` | `--hma-period`/`--hma_period` (16), `--time-frame`/`--time_frame` (`MINUTE_30`), `--schedule-time-frame`, `--direction` (`BUY`), `--days` (7; 5 waits for market open) |
 | `ema-hma` | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`), `--days` (7) |
-| `multiple-hma` | `--long_term` (`HOUR_4`), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20), `--days` (5) |
+| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
 `--read-only` (DEMO only), `--cycles N`, and the [network recovery](network-recovery.md)

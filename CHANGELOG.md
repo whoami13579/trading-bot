@@ -5,6 +5,40 @@ unless stated.
 
 ## Unreleased
 
+### Changed: ema-hma and multiple-hma decide on completed candles (issue #11)
+
+**Online behavior change.** Capital.com returns a price history that normally ends
+with the candle that has just started forming (its close is its first quote). The
+online ema-hma and multiple-hma used that candle; multiple-hma's 4H vote also used
+the 4H candle still in progress. Both now use only candles completed by the cycle
+boundary, through the `completed_closes` selection HMA already uses:
+
+- **ema-hma**: one read of 201 candles at each 5-minute boundary (was two reads, of
+  200 and 48); the EMA 200/20 trend and the HMA16 trigger come from the newest 200
+  and 48 completed closes of that one series;
+- **multiple-hma**: the vote uses the newest 210 4H candles completed by the
+  boundary (read 211), and the trigger the newest 60 completed 30-minute candles
+  (read 61). A 4H candle is used from the boundary at which it completes, and the
+  same candle is reused at every 30-minute boundary until the next one completes:
+  at 10:30 UTC the newest is 04:00–08:00; 08:00–12:00 is first used at 12:00;
+- the cycle is **skipped** (no decision, no order; an open position is kept) when
+  the candle expected for the boundary is missing (delayed publication, market
+  closed), the data is malformed, duplicated or unordered, or fewer candles than
+  the window have completed. A missing candle is never read as a flat signal;
+- multiple-hma therefore makes no decision after the weekend reopening until the
+  first 4H candle of the new session completes (Sunday 22:30–23:30 UTC in winter);
+- `--long_term` must be a candle timeframe up to `DAY` and a whole multiple of
+  `--short_term`; other values (such as `HOUR_2` or `WEEK`) are refused before
+  login, because a candle's completion needs its duration.
+
+Signal rules, indicator formulas, periods, default timeframes and sizing are
+unchanged, and hma is unchanged. Online and backtest signals are now identical for
+the same completed candles. Backtest results are unchanged (byte-identical
+trades, fills and equity); the ema-hma report no longer carries the forming-candle
+warning, and the multiple-hma warning now describes its remaining difference
+(broker 4H candles, weekend reopening). Validation:
+[completed-candle validation report](docs/completed-candle-validation-report.md).
+
 ### Changed: moving-average and sma reverse with a confirmed close (issue #10)
 
 **Online behavior change.** On a signal change, moving-average and sma no longer

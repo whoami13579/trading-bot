@@ -79,8 +79,8 @@ The decisions reuse the rules shared with the backtests in
 | Strategy | Signal value | Target |
 | --- | --- | --- |
 | hma | `calculate_hma_result(..., boundary)`: completed candles only | `configured_side_target(signal, direction) or FLAT` |
-| ema-hma | `(EMA trend, HMA trigger)` from the newest candles | `agreement_target(trend, trigger, side) or FLAT` |
-| multiple-hma | `(4H vote, 30m HMA trigger)` from the newest candles | `agreement_target(vote, trigger, side) or FLAT` |
+| ema-hma | `signals.ema_hma_signals(...)`: `(EMA trend, HMA trigger)` from one read of candles completed by the boundary (`completed_history`); None when unavailable | `agreement_target(trend, trigger, side) or FLAT` |
+| multiple-hma | `signals.multiple_hma_signals(...)`: `(4H vote, 30m HMA trigger)` from 4H and 30-minute candles completed by the boundary; None when either is unavailable | `agreement_target(vote, trigger, side) or FLAT` |
 | sma | newest 21 ask opens | `reversal_target(sma_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
 | moving-average | newest 20 ask opens, after the startup wait | `reversal_target(moving_average_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
 
@@ -89,7 +89,14 @@ Multiple timeframes: `signal` may read any number of timeframes.
 resolution and returns only candles that have completed by the boundary, so a 4H
 candle is usable from the boundary at which it closes and never before
 (`tests/test_single_position_execution.py::MultiTimeframeTests`). The boundary is
-the one `CycleGuard` accepted, so a strategy never reads "now".
+the one `CycleGuard` accepted, so a strategy never reads "now", and a delayed
+response cannot bring a candle that completed after the boundary into its
+decision. With `count=N` it returns exactly the newest N completed closes and
+skips the cycle when fewer have completed; `strategies.indicators.completed_history`
+reads N + 1 candles for that, because the newest is usually still forming. Each
+selection logs `Completed candles selected` with the latest received, latest
+completed and expected candle, the number of forming candles excluded and the
+number used.
 
 ## One cycle
 
@@ -392,17 +399,18 @@ Strategy-specific options are unchanged (see the [CLI guide](cli.md)).
 | Strategy | Signal input | Known online/backtest difference |
 | --- | --- | --- |
 | hma | completed candles; missing expected candle skips | LIVE limits only |
-| ema-hma | newest broker candles as returned at the boundary (+2 s): the window ends with the just-completed candle or, when the broker has already published it, the candle that has just started forming | forming candle, timing-dependent (#11) |
-| multiple-hma | as ema-hma for each timeframe; the long-term vote includes the long-term candle in progress | forming candles, timing-dependent (#11) |
+| ema-hma | completed candles (#11); missing expected candle or short history skips | LIVE limits only |
+| multiple-hma | completed candles of both timeframes (#11); a 4H candle from the boundary at which it completes | broker 4H candles instead of aggregated buckets; no decision after the weekend reopening until the first new 4H candle completes; LIVE limits |
 | sma | newest 21 ask opens at one-minute boundaries | confirmed stop-and-reverse with two separately filled legs; an unconfirmed close or a LIVE limit leaves it flat; opens one candle earlier than the simulation |
 | moving-average | newest 20 ask opens, after the startup wait | as sma; the backtest has no startup wait |
 
-Which candle ends the ema-hma/multiple-hma window depends on when the broker
-publishes the new candle, not only on the boundary. In the DEMO validation
-(`docs/demo-validation-report.md`), the 5-minute window fetched about 4 s after the
-boundary ended with the just-completed candle in 13 of 15 cycles and with the
-just-started candle in 2. Identical boundaries can therefore see different
-inputs. Completed-candle selection (#11) removes this dependence.
+Before #11, which candle ended the ema-hma/multiple-hma window depended on when
+the broker published the new candle, not only on the boundary. In the PR #14 DEMO
+validation (`docs/demo-validation-report.md`), the 5-minute window fetched about
+4 s after the boundary ended with the just-completed candle in 13 of 15 cycles and
+with the just-started candle in 2. Completed-candle selection removes this
+dependence: both responses give the same inputs
+(`docs/completed-candle-validation-report.md`).
 
 ## Adding a single-position strategy
 

@@ -375,8 +375,10 @@ calculated, no orders were sent and no LIVE request was made.
   `/confirms` response shape, not against real DEMO orders.
 * Candle freshness requires the broker's candle for the expected period. A quiet market
   that publishes no candle for a period, or the market being closed, skips the cycle.
-  HMA's signal uses completed candles only; EMA-HMA and Multiple-HMA still read the
-  newest candles, including the forming one (issue #11).
+  HMA, EMA-HMA and Multiple-HMA use completed candles only (EMA-HMA and Multiple-HMA
+  since issue #11, with the same `completed_closes` rule). Multiple-HMA also needs the
+  expected 4H candle, so after the weekend reopening it skips until the first 4H candle
+  of the new session completes.
 * A second strategy process on the same DEMO account is not prevented. It cannot close
   the first one's position (ownership), but each blocks the other's entries on the same
   instrument. The LIVE gate's account lock still applies to LIVE.
