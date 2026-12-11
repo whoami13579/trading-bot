@@ -201,6 +201,8 @@ with sockets blocked and the same cached data, in the configurations of PR #14 a
 | donchian | defaults (study) | 845 | identical | identical | identical | identical | identical |
 | grid | snapshot 2024-01-02..04-01 | — | identical | identical | identical | identical | identical (and `grid_orders.csv`) |
 
+The comparison was repeated on the final source (unchanged since `7ef34b4`) on
+2026-12-11 against a fresh `origin/master` worktree, with the same results.
 With `online_differences` removed, both `report.json` files equal the baseline; the
 terminal reports differ only in the warning lines. The archived Donchian research
 audit (`research/donchian/verify_results.py`, sockets blocked) passes: 201 runs,
@@ -300,7 +302,7 @@ masked; levels are DEMO fills.
 | B1 | `ema-hma --cycles 36` (EURUSD, defaults) | 04:10 → 07:05 | 36 / 0 | 3 entries, 3 exits | scheduled end, flat |
 | B2 | `multiple-hma --symbol GBPUSD --cycles 16` (defaults) | 05:00 → 06:30 | 4 / 0 | 1 entry, 1 exit | SIGTERM after 06:30, flat, exit 143 |
 | B3 | `multiple-hma --symbol AUDUSD --short_term MINUTE_5 --long_term HOUR --cycles 30` (accelerated) | 05:05 → 07:30 | 30 / 0 | 1 entry, 1 exit | scheduled end, flat |
-| B4 | `ema-hma --cycles 4` (EURUSD) after the Friday close | 22:05 → 22:20 | see section 8.5 | | |
+| B4 | `ema-hma --cycles 4` (EURUSD) after the Friday close | planned 22:05 → 22:20 | **NOT TESTED** (section 8.5) | none | cancelled before start |
 
 Broker confirmations (from the runs' own confirmation reads):
 
@@ -351,18 +353,25 @@ signal. B1 and B3 ended by `--cycles`: `Scheduled cycles complete … (strategy_
 ### 8.5 Skipped cycles on DEMO and end state
 
 No cycle skipped naturally in B1–B3 (FX was open, and every expected candle was
-present). The skip path is covered offline (section 5: eight kinds of invalid
-data between an entry and an exit, with no order, no close and no reversal). On
-DEMO, B4 is scheduled for the Friday close (2026-12-11 22:05–22:20 UTC): at every
-boundary the expected candle cannot exist, so each cycle must be skipped with no
-position read and no order.
+present). The skip path is covered offline only (section 5: eight kinds of
+invalid data between an entry and an exit, with no order, no close and no
+reversal; a missing expected candle; delayed publication; insufficient history;
+the weekend reopening, using candle shapes observed on DEMO).
 
-**B4 status: NOT YET RUN** (scheduled for after the 22:00 UTC close). The pull
-request stays a draft until its result is recorded here.
+**B4: NOT TESTED.** B4 was planned as an order-capable ema-hma run on EURUSD
+after the Friday FX close (2026-12-11 22:05–22:20 UTC), to observe natural skipped
+cycles with no orders against the real DEMO API. With the repository owner's
+approval it was cancelled before it started (no request was made), because the
+behavior is already covered by the offline regression tests. **Skipped cycles
+and the market-closure behavior have therefore not been verified against the
+real Capital.com DEMO API.** The multiple-hma weekend-reopening skip (Sunday
+22:30–23:30 UTC) was not run on DEMO either.
 
 **End state.** The cleanup reconciliation over the B1–B3 ledgers reported
 `opened=5 confirmed_closed=5; listed=0 eligible=0 not_ours=0`, so cleanup sent
-nothing. The account showed 0 positions and 0 working orders, as at the start.
+nothing. The account showed 0 positions and 0 working orders, as at the start,
+and again in a final read-only check on 2026-12-11 at 11:08 UTC, after B4 was
+cancelled.
 
 ### 8.6 Post-run verification against later candles
 
@@ -410,7 +419,7 @@ strategies. What still differs:
   forming-candle problem (the candle had ended). Reducing it would change when or
   how often a cycle reads (for example a short settle delay, or a re-read when the
   newest completed candle is not yet final), which belongs to the shared
-  execution, outside this issue. Recommended as a follow-up.
+  execution, outside this issue. Follow-up: issue #17.
 
 The backtest report warnings (`online_differences`) state the execution, LIVE-limit,
 long-term-candle and weekend differences; the data-latency difference is
@@ -421,8 +430,14 @@ documented here only, because it concerns every strategy and is not changed by #
 - **Hedging account**: only a netting DEMO account exists. #11 does not touch
   order execution; hedging stays covered offline (PR #14, #15).
 - **Data latency**: a just-completed candle may lack its final ticks at the read
-  (section 9). Not addressed here; recommended as a follow-up for all
-  strategies.
+  (section 9). Not addressed here; follow-up for all strategies in issue #17.
+- **Weekend reopening (multiple-hma)**: online makes no decision from the
+  reopening until the first 4H candle of the session completes (Sunday
+  22:30–23:30 UTC in winter); the backtest decides there from Friday's last 4H
+  candle (section 9). This difference is intended, because the expected candle
+  does not exist. It is verified offline, not on DEMO.
+- **Not tested on DEMO**: natural skipped cycles (B4, cancelled with approval) and
+  the weekend-reopening skip. Both are covered offline only (section 8.5).
 - **Quiet or closed markets**: a period without a published candle (market
   closed, holiday, feed outage) skips the cycle, as for hma. EMA-HMA with the
   default `--days 7` skips every boundary while the market is closed. This is
