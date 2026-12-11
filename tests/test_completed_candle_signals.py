@@ -452,11 +452,15 @@ class ExecutionSafetyTests(unittest.TestCase):
                     return {"prices": []}
                 elif kind == "error_body":
                     return {"errorCode": "error.invalid.from"}
+                elif kind in ("misaligned_latest", "misaligned_history"):  # Review finding 1.
+                    row = good["prices"][-2 if kind == "misaligned_latest" else 5]
+                    start = datetime.fromisoformat(row["snapshotTimeUTC"]) - step(tf) / 2
+                    row["snapshotTimeUTC"] = start.isoformat()
                 return good
             return serve
 
         kinds = ("malformed", "duplicate", "unordered", "non_finite", "missing", "insufficient",
-                 "empty", "error_body")
+                 "empty", "error_body", "misaligned_latest", "misaligned_history")
         for module in self.MODULES:
             with self.subTest(strategy=module.__name__):
                 boundaries = self.boundaries(module, len(kinds) + 2)
@@ -471,6 +475,7 @@ class ExecutionSafetyTests(unittest.TestCase):
                 self.assertEqual([(k, side) for _, k, side in broker.orders],
                                  [(0, "BUY"), (len(kinds) + 1, "CLOSE")])
                 self.assertEqual(output.count("Scheduled cycle skipped reason="), len(kinds))
+                self.assertEqual(output.count("reason=misaligned_candle_data"), 2)
                 self.assertNotIn("Error in main loop", output)
 
     def test_unavailable_signal_data_never_closes_an_owned_position(self):
@@ -545,6 +550,287 @@ class MultipleHmaRecoveryTests(unittest.TestCase):
         for event in ("Trading paused reason=dns_resolution_failed", "Scheduled trading resumed",
                       "Order confirmed operation=open", "Position ownership recorded"):
             self.assertIn(event, output)
+
+
+def stamped(timeframe, starts, *, forming=None):
+    """Broker rows at arbitrary ``starts`` (oldest first), plus an optional forming row."""
+    starts = list(starts) + ([forming] if forming else [])
+    return {"prices": [{"snapshotTimeUTC": s.replace(tzinfo=None).isoformat(),
+                        "closePrice": {"ask": FORMING_CLOSE if s == forming else tag(s)}}
+                       for s in starts]}
+
+
+def grid(newest, timeframe, count):
+    return [newest - i * step(timeframe) for i in range(count - 1, -1, -1)]
+
+
+class StrictAlignmentTests(unittest.TestCase):
+    """Review finding 1: the fixed-length windows (``aligned=True``) accept only
+    candles on their UTC timeframe grid, and the newest must be the expected one."""
+
+    def select(self, payload, timeframe, boundary, count, *, aligned=True):
+        with self.assertLogs("trading_bot", level="INFO") as logs:
+            logging.getLogger("trading_bot.tests").info("select")
+            closes = completed_closes(payload, timeframe, boundary, count=count, aligned=aligned)
+        return closes, "\n".join(logs.output)
+
+    def test_review_example_at_a_10_30_minute_30_boundary(self):
+        half = step("MINUTE_30")
+        cases = {  # newest completed candle start -> expected outcome at 10:30
+            datetime(2026, 11, 17, 9, 30, tzinfo=UTC): "reason=expected_candle_missing",  # stale
+            datetime(2026, 11, 17, 9, 45, tzinfo=UTC): "reason=misaligned_candle_data",
+            datetime(2026, 11, 17, 10, 0, tzinfo=UTC): None,  # accepted
+        }
+        for newest, outcome in cases.items():
+            with self.subTest(newest=newest.time()):
+                history = grid(newest.replace(minute=0 if newest.minute < 30 else 30) - half, "MINUTE_30", 10)
+                starts = [s for s in history if s < newest] + [newest]
+                payload = stamped("MINUTE_30", starts, forming=B)  # 10:30-11:00 is forming
+                closes, output = self.select(payload, "MINUTE_30", B, 5)
+                if outcome:
+                    self.assertIsNone(closes)
+                    self.assertIn(outcome, output)
+                else:
+                    self.assertEqual(closes[-1], tag(newest))
+                    self.assertNotIn(FORMING_CLOSE, closes)  # forming 10:30 excluded
+                    self.assertIn("forming_excluded=1 used=5", output)
+
+    def test_misaligned_latest_is_accepted_only_without_the_strict_policy(self):
+        # The pre-review rule (hma, unchanged) accepts 09:45-10:15 at 10:30; strict does not.
+        starts = grid(datetime(2026, 11, 17, 9, 0, tzinfo=UTC), "MINUTE_30", 6)
+        payload = stamped("MINUTE_30", starts + [datetime(2026, 11, 17, 9, 45, tzinfo=UTC)])
+        loose, _ = self.select(payload, "MINUTE_30", B, 5, aligned=False)
+        self.assertEqual(loose[-1], tag(datetime(2026, 11, 17, 9, 45, tzinfo=UTC)))
+        strict, output = self.select(payload, "MINUTE_30", B, 5)
+        self.assertIsNone(strict)
+        self.assertIn("reason=misaligned_candle_data timeframe=MINUTE_30 "
+                      "boundary_utc=2026-11-17T10:30:00+00:00 "
+                      "latest_completed_candle_utc=2026-11-17T09:45:00+00:00", output)
+
+    def test_misaligned_candle_inside_the_window_skips_outside_it_does_not_matter(self):
+        starts = grid(datetime(2026, 11, 17, 10, 0, tzinfo=UTC), "MINUTE_30", 12)
+        for index, inside in ((8, True), (0, False)):  # window = newest 10 of 12 completed
+            with self.subTest(index=index):
+                shifted = list(starts)
+                shifted[index] += timedelta(minutes=10)
+                closes, output = self.select(stamped("MINUTE_30", shifted, forming=B), "MINUTE_30", B, 10)
+                if inside:
+                    self.assertIsNone(closes)
+                    self.assertIn("reason=misaligned_candle_data", output)
+                else:
+                    self.assertEqual(closes, [tag(s) for s in starts[2:]])
+
+    def test_sub_second_and_offset_timestamps(self):
+        starts = grid(datetime(2026, 11, 17, 10, 0, tzinfo=UTC), "MINUTE_30", 6)
+        payload = stamped("MINUTE_30", starts, forming=B)
+        payload["prices"][3]["snapshotTimeUTC"] = (starts[3] + timedelta(milliseconds=500)).replace(
+            tzinfo=None).isoformat()
+        closes, output = self.select(payload, "MINUTE_30", B, 5)
+        self.assertIsNone(closes)
+        self.assertIn("reason=misaligned_candle_data", output)
+        # An explicit offset that is on the UTC grid is aligned (10:00Z written as 18:00+08:00).
+        payload = stamped("MINUTE_30", starts, forming=B)
+        payload["prices"][-2]["snapshotTimeUTC"] = "2026-11-17T18:00:00+08:00"
+        closes, _ = self.select(payload, "MINUTE_30", B, 5)
+        self.assertEqual(len(closes), 5)
+        for bad in ("2026-11-17", "not a time", None):
+            with self.subTest(bad=bad):
+                payload = stamped("MINUTE_30", starts, forming=B)
+                payload["prices"][-2]["snapshotTimeUTC"] = bad
+                closes, output = self.select(payload, "MINUTE_30", B, 5)
+                self.assertIsNone(closes)
+                self.assertRegex(output, "reason=(invalid|misaligned)_candle_data")
+
+    def test_exact_higher_timeframe_completion_boundaries(self):
+        noon = datetime(2026, 11, 17, 12, tzinfo=UTC)
+        eight = datetime(2026, 11, 17, 8, tzinfo=UTC)
+        cases = (  # (boundary, newest completed HOUR_4 start, forming start, outcome)
+            (noon, eight, noon, eight),                                  # completes exactly at 12:00
+            (noon, eight - step("HOUR_4"), None, "expected_candle_missing"),  # 08:00 not yet published
+            (noon - timedelta(minutes=30), eight - step("HOUR_4"), eight, eight - step("HOUR_4")),
+            (noon, datetime(2026, 11, 17, 6, tzinfo=UTC), None, "misaligned_candle_data"),
+        )
+        for boundary, newest, forming, outcome in cases:
+            with self.subTest(boundary=boundary.time(), newest=newest.time()):
+                starts = grid(newest, "HOUR_4", 210) if newest.hour % 4 == 0 else (
+                    grid(eight - step("HOUR_4"), "HOUR_4", 209) + [newest])
+                closes, output = self.select(stamped("HOUR_4", starts, forming=forming),
+                                             "HOUR_4", boundary, 210)
+                if isinstance(outcome, str):
+                    self.assertIsNone(closes)
+                    self.assertIn(f"reason={outcome}", output)
+                else:
+                    self.assertEqual(closes[-1], tag(outcome))
+        # DAY candles start at 00:00 UTC.
+        day = datetime(2026, 11, 17, tzinfo=UTC)
+        closes, _ = self.select(stamped("DAY", grid(day - step("DAY"), "DAY", 20), forming=day),
+                                "DAY", day + timedelta(hours=10), 20)
+        self.assertEqual(closes[-1], tag(day - step("DAY")))
+
+    def test_market_closure_gaps_between_aligned_candles_are_legitimate(self):
+        monday = datetime(2026, 11, 23, 0, 30, tzinfo=UTC)  # first boundaries after a weekend
+        for timeframe, count in (("MINUTE_30", 200), ("MINUTE_5", 400), ("HOUR", 100)):
+            with self.subTest(timeframe=timeframe):
+                payload = rows(timeframe, floor(monday, timeframe), count + 1, calendar=True)
+                starts = [datetime.fromisoformat(r["snapshotTimeUTC"]) for r in payload["prices"]]
+                self.assertTrue(any(b - a > timedelta(days=1) for a, b in zip(starts, starts[1:])))
+                closes, output = self.select(payload, timeframe, monday, count)
+                self.assertEqual(len(closes), count)
+                self.assertIn(f"used={count}", output)
+
+    def test_both_strategies_skip_misaligned_inputs_and_accept_aligned_ones(self):
+        for module, timeframes in ((ema_hma, ("MINUTE_5",)), (multiple_hma, ("HOUR_4", "MINUTE_30"))):
+            strategy = build(module)
+            with self.subTest(strategy=module.__name__, case="aligned"):
+                value, output = evaluate(self, strategy, Api(at_boundary(B)), B)
+                self.assertIsNotNone(value)
+                self.assertNotIn("misaligned", output)
+            for timeframe in timeframes:
+                with self.subTest(strategy=module.__name__, case=f"misaligned {timeframe}"):
+                    def serve(tf, n, timeframe=timeframe):
+                        payload = at_boundary(B)(tf, n)
+                        if tf == timeframe:
+                            row = payload["prices"][-2]
+                            row["snapshotTimeUTC"] = (datetime.fromisoformat(row["snapshotTimeUTC"])
+                                                      - step(tf) / 2).isoformat()
+                        return payload
+                    value, output = evaluate(self, strategy, Api(serve), B)
+                    self.assertIsNone(value)
+                    self.assertIn(f"reason=misaligned_candle_data timeframe={timeframe}", output)
+
+    def test_hma_selection_keeps_its_previous_rule(self):
+        # hma calls completed_closes without the strict policy: the result is unchanged,
+        # including a misaligned newest candle that ended within the last period.
+        hma = importlib.import_module("trading_bot.strategies.hma")
+        strategy = build(hma)
+
+        def serve(tf, n):
+            payload = rows(tf, B - step(tf), n - 1, forming=False)
+            payload["prices"].append({"snapshotTimeUTC": "2026-11-17T09:45:00",
+                                      "closePrice": {"ask": tag(B - step(tf))}})
+            payload["prices"].pop(-2)
+            return payload
+        value, output = evaluate(self, strategy, Api(serve), B)
+        self.assertIn(value, ("BUY", "SELL"))
+        self.assertIn("latest_completed_utc=2026-11-17T09:45:00+00:00", output)
+        self.assertNotIn("misaligned", output)
+
+
+class HistoryLimitTests(unittest.TestCase):
+    """Review finding 2: one Capital.com price request returns at most 1000 candles;
+    the completed history (+1 for the forming candle) is checked before login."""
+
+    def rejected(self, module, *argv):
+        """Run the real ``main()``; it must exit with a CLI error before connecting."""
+        err = io.StringIO()
+        with patch("sys.argv", [module.__name__, *argv]), \
+                patch.object(module, "create_trading_api") as connect, \
+                patch("trading_bot.execution.single_position.run") as engine, \
+                redirect_stdout(io.StringIO()), redirect_stderr(err), \
+                self.assertRaises(SystemExit) as raised:
+            module.main()
+        self.assertEqual(raised.exception.code, 2)
+        connect.assert_not_called()  # No authentication, so no broker request or order.
+        engine.assert_not_called()
+        return err.getvalue()
+
+    def test_the_api_limit_is_the_client_limit(self):
+        from trading_bot.api.markets import MAX_HISTORICAL_PRICES, MarketsAPI
+        from trading_bot.strategies.indicators import check_completed_history, completed_history_request
+
+        self.assertEqual(MAX_HISTORICAL_PRICES, 1000)
+        client = MarketsAPI()
+        client._api_call = lambda *a, **k: ({}, 200)
+        client.getHistoricalPrices("EURUSD", "MINUTE_5", 1000)  # exactly the limit: allowed
+        with self.assertRaises(ValueError):
+            client.getHistoricalPrices("EURUSD", "MINUTE_5", 1001)
+        for count, allowed in ((500, True), (998, True), (999, True), (1000, False), (5000, False)):
+            with self.subTest(count=count):
+                self.assertEqual(completed_history_request(count), count + 1)
+                if allowed:
+                    check_completed_history(count, "test")
+                else:
+                    with self.assertRaisesRegex(ValueError, "at most 1000 candles per request"):
+                        check_completed_history(count, "test")
+
+    def test_defaults_and_largest_valid_configurations_are_accepted(self):
+        for module, argv, reads in (
+                (ema_hma, [], {("MINUTE_5", 201)}),
+                (ema_hma, ["--long_period", "999"], {("MINUTE_5", 1000)}),  # exactly 1000
+                (ema_hma, ["--hma_period", "333"], {("MINUTE_5", 1000)}),
+                (multiple_hma, [], {("HOUR_4", 211), ("MINUTE_30", 61)}),
+                (multiple_hma, ["--hma_period", "333"], {("HOUR_4", 211), ("MINUTE_30", 1000)})):
+            with self.subTest(module=module.__name__, argv=argv):
+                strategy = build(module, *argv)
+                self.assertEqual(set(strategy.probes), reads)
+                self.assertTrue(all(n <= 1000 for _, n in strategy.probes))
+
+    def test_excessive_history_is_rejected_before_authentication(self):
+        for module, argv, needed in (
+                (ema_hma, ["--long_period", "1000"], "needs 1000 completed candles, read as 1001"),
+                (ema_hma, ["--long_period", "5000"], "needs 5000 completed candles"),
+                (ema_hma, ["--hma_period", "334"], "needs 1002 completed candles"),
+                (multiple_hma, ["--hma_period", "334"], "needs 1002 completed candles"),
+                (multiple_hma, ["--hma_period", "1000", "--short_term", "MINUTE_5",
+                                "--long_term", "HOUR"], "needs 3000 completed candles")):
+            for mode in ([], ["--read-only"]):
+                with self.subTest(module=module.__name__, argv=argv, mode=mode):
+                    message = self.rejected(module, *argv, *mode)
+                    self.assertIn(needed, message)
+                    self.assertIn("at most 999 completed candles are supported online", message)
+                    self.assertRegex(message, "use a smaller --long_period or --hma_period|"
+                                              "use --hma_period 333 or less")
+
+    def test_invalid_periods_are_rejected_before_authentication(self):
+        for module, argv, message in (
+                (ema_hma, ["--long_period", "0"], "EMA long period must be an integer of at least 2"),
+                (ema_hma, ["--long_period", "-5"], "EMA long period must be an integer of at least 2"),
+                (ema_hma, ["--short_period", "0"], "EMA short period must be an integer of at least 1"),
+                (ema_hma, ["--short_period", "200"], "EMA short period must be shorter than the long"),
+                (ema_hma, ["--hma_period", "1"], "HMA period must be an integer of at least 2"),
+                (ema_hma, ["--hma_period", "0"], "HMA period must be an integer of at least 2"),
+                (multiple_hma, ["--hma_period", "1"], "--hma_period must be an integer of at least 2"),
+                (multiple_hma, ["--hma_period", "0"], "--hma_period must be an integer of at least 2"),
+                (multiple_hma, ["--hma_period", "-3"], "--hma_period must be an integer of at least 2")):
+            with self.subTest(module=module.__name__, argv=argv):
+                self.assertIn(message, self.rejected(module, *argv))
+
+    def test_live_mode_is_rejected_by_the_same_check_before_any_gate_or_login(self):
+        # Parsing only: the error exits before the LIVE gate, credentials or any connection.
+        with patch("trading_bot.config.trading_config.create_trading_api") as connect:
+            for module in (ema_hma, multiple_hma):
+                with self.subTest(module=module.__name__):
+                    message = self.rejected(module, "--hma_period", "400", "--REAL")
+                    self.assertIn("at most 999 completed candles", message)
+        connect.assert_not_called()
+
+
+class TimeframeCompatibilityTests(unittest.TestCase):
+    """Review finding 3: online multiple-hma keeps accepting equal timeframes; the
+    backtest requires a long term of at least twice the signal timeframe."""
+
+    def test_online_and_backtest_timeframe_support(self):
+        for short, long_, backtest in (("MINUTE_5", "HOUR", True), ("MINUTE_30", "HOUR_4", True),
+                                       ("MINUTE_15", "MINUTE_30", True),
+                                       ("MINUTE_30", "MINUTE_30", False), ("MINUTE_5", "MINUTE_5", False)):
+            with self.subTest(short=short, long=long_):
+                strategy = build(multiple_hma, "--short_term", short, "--long_term", long_)
+                self.assertEqual({tf for tf, _ in strategy.probes}, {short, long_})
+                if backtest:
+                    MultipleHmaStrategy(long_term=long_, time_frame=short)
+                else:
+                    with self.assertRaisesRegex(ValueError, "at least twice"):
+                        MultipleHmaStrategy(long_term=long_, time_frame=short)
+
+    def test_equal_timeframes_decide_online_on_completed_candles(self):
+        strategy = build(multiple_hma, "--short_term", "MINUTE_30", "--long_term", "MINUTE_30")
+        api = Api(at_boundary(B))
+        value, output = evaluate(self, strategy, api, B)
+        self.assertEqual(sorted(api.reads), [("EURUSD", "MINUTE_30", 61), ("EURUSD", "MINUTE_30", 211)])
+        self.assertEqual(value, signals.multiple_hma_signals(
+            [tag(B - i * step("MINUTE_30")) for i in range(210, 0, -1)],
+            [tag(B - i * step("MINUTE_30")) for i in range(60, 0, -1)], signals.MULTIPLE_HMA_HMA_PERIOD))
+        self.assertEqual(output.count("forming_excluded=1"), 2)
 
 
 class HmaUnchangedTests(unittest.TestCase):

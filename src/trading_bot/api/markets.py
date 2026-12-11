@@ -2,6 +2,9 @@
 
 from trading_bot.api.validation import RESOLUTIONS, dates, integer, items, segment, text
 
+# Capital.com GET /prices/{epic}: "max ... Default = 10, max = 1000" (docs/api-coverage.md).
+MAX_HISTORICAL_PRICES = 1000
+
 
 class MarketsAPI:
     def getAllTopLevelMarketCategories(self) -> dict:
@@ -43,7 +46,7 @@ class MarketsAPI:
         if resolution is not None and resolution not in RESOLUTIONS:
             raise ValueError("unsupported_price_resolution")
         if max is not None:
-            integer(max, 1, 1000)
+            integer(max, 1, MAX_HISTORICAL_PRICES)
         params = dates(from_, to)
         params.update(resolution=resolution, max=max)
         return self._api_call(

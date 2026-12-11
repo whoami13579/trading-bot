@@ -33,6 +33,21 @@ MULTIPLE_HMA_SHORT_TERM = "MINUTE_30"
 MULTIPLE_HMA_LONG_TERM = "HOUR_4"
 
 
+def check_period(value, name: str, minimum: int) -> None:
+    """Raise ValueError unless ``value`` is an integer of at least ``minimum``."""
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{name} must be an integer of at least {minimum}")
+
+
+def check_ema_hma_periods(long_period, short_period, hma_period) -> None:
+    """ema-hma period rules, shared by the online strategy and its backtest."""
+    check_period(long_period, "EMA long period", 2)
+    check_period(short_period, "EMA short period", 1)
+    check_period(hma_period, "HMA period", 2)
+    if short_period >= long_period:
+        raise ValueError("EMA short period must be shorter than the long period")
+
+
 def price_average(prices: list) -> float:
     """Arithmetic mean of the whole list (moving_average.py's rolling window)."""
     return sum(prices) / len(prices)

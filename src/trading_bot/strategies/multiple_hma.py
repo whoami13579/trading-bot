@@ -20,7 +20,17 @@ The candle still forming in either timeframe is never used. When an expected
 completed candle is missing (including after the weekend reopening, until the first
 long-term candle of the new session completes), the data is malformed, or too few
 candles have completed, the cycle is skipped: no decision and no order, and an open
-position is neither closed nor changed.
+position is neither closed nor changed. Misaligned candle timestamps skip the cycle
+too (strict alignment).
+
+``--hma_period`` must be at least 2 and its history fit one Capital.com price request
+(``3 * hma_period + 1`` <= 1000, so ``hma_period`` <= 333); checked before
+authentication.
+
+Timeframes: ``--long_term`` must be a whole multiple of ``--short_term``. Online,
+equal timeframes are accepted (backward compatible); the backtest requires at least
+twice the signal timeframe, so such configurations cannot be backtested, and
+online/backtest signal equivalence applies only to configurations both support.
 """
 
 from trading_bot.config.trading_config import (
@@ -31,7 +41,9 @@ from trading_bot.config.trading_config import (
     network_policies,
 )
 from trading_bot.backtesting.timeframes import MINUTES
-from trading_bot.strategies.indicators import MULTIPLE_HISTORY, completed_history
+from trading_bot.strategies.indicators import (
+    MULTIPLE_HISTORY, check_completed_history, completed_history, completed_history_request,
+)
 from trading_bot.strategies import signals
 import argparse
 from trading_bot.utils.scheduler import SCHEDULE_TIMEFRAMES, wait_until_targets, timeframe_to_minutes
@@ -56,9 +68,14 @@ def target(value, position):
 def main() -> None:
     parser = argparse.ArgumentParser()
     add_trading_arguments(parser)
-    parser.add_argument("--long_term", type=str)
-    parser.add_argument("--hma_period", type=int)
-    parser.add_argument("--short_term", type=str)
+    parser.add_argument("--long_term", type=str,
+                        help=f"long-term vote timeframe (default {DEFAULT_LONG_TERM}): a whole multiple "
+                             "of --short_term, up to DAY. Equal timeframes run online but cannot be "
+                             "backtested (the backtest needs at least twice --short_term)")
+    parser.add_argument("--hma_period", type=int,
+                        help=f"HMA trigger period, 2 to 333 (default {DEFAULT_HMA_PERIOD})")
+    parser.add_argument("--short_term", type=str,
+                        help=f"trigger and schedule timeframe (default {DEFAULT_SHORT_TERM})")
     parser.add_argument("--days", type=int)
     add_execution_arguments(parser)
 
@@ -72,11 +89,21 @@ def main() -> None:
         parser.error(f"--long_term must be one of {', '.join(MINUTES)}")
     if MINUTES[long_] < MINUTES[short] or MINUTES[long_] % MINUTES[short]:
         parser.error("--long_term must be a whole multiple of --short_term")
+    HMA_PERIOD: int = DEFAULT_HMA_PERIOD if args.hma_period is None else args.hma_period
+    # Before authentication: no broker request is made for an invalid configuration.
+    try:
+        signals.check_period(HMA_PERIOD, "--hma_period", 2)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        check_completed_history(HMA_PERIOD * 3, "the multiple-hma trigger (3 x --hma_period)")
+    except ValueError as error:
+        parser.error(f"{error}; use --hma_period 333 or less")
+    check_completed_history(MULTIPLE_HISTORY, "the multiple-hma long-term vote")  # Fixed: 211.
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
     SYMBOL = args.symbol
 
-    HMA_PERIOD: int = args.hma_period or DEFAULT_HMA_PERIOD
     SHORT_TERM: str = args.short_term or DEFAULT_SHORT_TERM
     DAYS: int = args.days or DEFAULT_DAYS
     LONG_TERM: str = args.long_term or DEFAULT_LONG_TERM
@@ -97,7 +124,8 @@ def main() -> None:
         key="multiple-hma", symbol=SYMBOL, size=QUANTITY,
         schedule=timeframe_to_minutes(SHORT_TERM),
         signal=signal, target=target,
-        probes=((LONG_TERM, MULTIPLE_HISTORY + 1), (SHORT_TERM, HMA_PERIOD * 3 + 1)),
+        probes=((LONG_TERM, completed_history_request(MULTIPLE_HISTORY)),
+                (SHORT_TERM, completed_history_request(HMA_PERIOD * 3))),
         days=DAYS,
     )
     # Module-level names are resolved at call time, so they remain patch points.

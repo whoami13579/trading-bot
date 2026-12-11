@@ -15,6 +15,11 @@ trigger over its newest ``3 * hma_period``, exactly the backtest's windows. When
 the expected completed candle is missing, the data is malformed or fewer than
 ``max(long_period, 3 * hma_period)`` candles have completed, the cycle is skipped:
 no decision and no order, and an open position is neither closed nor changed.
+Misaligned candle timestamps skip the cycle too (strict alignment).
+
+The periods follow the backtest's rules and the history must fit one Capital.com
+price request (``max(long_period, 3 * hma_period) + 1`` <= 1000); both are checked
+before authentication.
 """
 
 from trading_bot.config.trading_config import (
@@ -24,7 +29,9 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.strategies.indicators import completed_history
+from trading_bot.strategies.indicators import (
+    check_completed_history, completed_history, completed_history_request,
+)
 from trading_bot.strategies import signals
 from trading_bot.utils.colors import colors
 import argparse
@@ -51,9 +58,13 @@ def target(value, position):
 def main() -> None:
     parser = argparse.ArgumentParser()
     add_trading_arguments(parser)
-    parser.add_argument("--long_period", type=int)
-    parser.add_argument("--short_period", type=int)
-    parser.add_argument("--hma_period", type=int)
+    parser.add_argument("--long_period", type=int,
+                        help=f"EMA long period (default {DEFAULT_LONG_PERIOD}); "
+                             "max(long_period, 3 x hma_period) must be at most 999")
+    parser.add_argument("--short_period", type=int,
+                        help=f"EMA short period, below --long_period (default {DEFAULT_SHORT_PERIOD})")
+    parser.add_argument("--hma_period", type=int,
+                        help=f"HMA period, at least 2 (default {DEFAULT_HMA_PERIOD})")
     parser.add_argument("--days", type=int)
     parser.add_argument("--time_frame", type=str)
     add_execution_arguments(parser)
@@ -62,17 +73,24 @@ def main() -> None:
     check_execution_arguments(parser, args)
     if args.time_frame and args.time_frame not in SCHEDULE_TIMEFRAMES:
         parser.error(f"--time_frame must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
+    HMA_PERIOD: int = DEFAULT_HMA_PERIOD if args.hma_period is None else args.hma_period
+    LONG_PERIOD: int = DEFAULT_LONG_PERIOD if args.long_period is None else args.long_period
+    SHORT_PERIOD: int = DEFAULT_SHORT_PERIOD if args.short_period is None else args.short_period
+    try:  # Before authentication: no broker request is made for an invalid configuration.
+        signals.check_ema_hma_periods(LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD)
+    except ValueError as error:
+        parser.error(f"invalid --long_period/--short_period/--hma_period: {error}")
+    HISTORY: int = signals.ema_hma_history(LONG_PERIOD, HMA_PERIOD)
+    try:
+        check_completed_history(HISTORY, "ema-hma max(--long_period, 3 x --hma_period)")
+    except ValueError as error:
+        parser.error(f"{error}; use a smaller --long_period or --hma_period")
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
     SYMBOL = args.symbol
 
-    HMA_PERIOD: int = args.hma_period or DEFAULT_HMA_PERIOD
     DAYS: int = args.days or DEFAULT_DAYS
-    LONG_PERIOD: int = args.long_period or DEFAULT_LONG_PERIOD
-    SHORT_PERIOD: int = args.short_period or DEFAULT_SHORT_PERIOD
     TIME_FRAME: str = args.time_frame or DEFAULT_TIME_FRAME
-
-    HISTORY: int = signals.ema_hma_history(LONG_PERIOD, HMA_PERIOD)
 
     from trading_bot.execution.single_position import SinglePositionStrategy, run
 
@@ -90,7 +108,7 @@ def main() -> None:
         key="ema-hma", symbol=SYMBOL, size=QUANTITY,
         schedule=timeframe_to_minutes(TIME_FRAME),
         signal=signal, target=target,
-        probes=((TIME_FRAME, HISTORY + 1),),  # The signal's single history read.
+        probes=((TIME_FRAME, completed_history_request(HISTORY)),),  # The signal's single read.
         days=DAYS,
     )
     # Module-level names are resolved at call time, so they remain patch points.

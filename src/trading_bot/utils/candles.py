@@ -10,7 +10,11 @@ interval start in UTC, every resolution up to ``DAY`` is UTC epoch-aligned (HOUR
 00, 04, ..., 20), and a response read just after a boundary normally ends with the
 candle that has just started forming. A higher-timeframe candle is therefore
 eligible from its own completion boundary on, and the same completed candle is
-reused at every finer boundary until the next one completes.
+reused at every finer boundary until the next one completes. With ``aligned=True``
+(the fixed-length windows of ema-hma and multiple-hma) this is enforced: every
+selected candle must start on its UTC timeframe grid and the newest must be exactly
+the expected one (``expected_start``). Gaps between aligned candles (weekends,
+holidays, session breaks) are legitimate and allowed.
 
 This module must not import broker modules: backtests import the indicators.
 """
@@ -43,7 +47,13 @@ def _skip(reason, timeframe, boundary, latest=None):
     return None
 
 
-def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int | None = None):
+def _aligned(start, seconds):
+    stamp = start.timestamp()
+    return stamp == int(stamp) and int(stamp) % seconds == 0
+
+
+def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int | None = None,
+                     aligned: bool = False):
     """Ask closes of the candles completed by ``boundary``, or None to skip the cycle.
 
     ``timeframe`` is the candle resolution, independent of the polling schedule.
@@ -56,6 +66,13 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
     With ``count``, exactly the newest ``count`` completed closes are returned, and
     the cycle is skipped when fewer have completed: a fixed-length window, as the
     backtests use, never silently shrinks or reaches into the forming candle.
+
+    With ``aligned`` (strict policy), the newest completed candle must start exactly
+    at ``expected_start(timeframe, boundary)``, and every selected candle must start
+    on the UTC grid of ``timeframe``; otherwise the cycle is skipped
+    (``misaligned_candle_data``). A misaligned candle such as 09:45-10:15 at a 10:30
+    MINUTE_30 boundary is never used. Without it (hma, unchanged), the ended-within-
+    one-period rule above applies.
     """
     step = timedelta(minutes=MINUTES[timeframe])
     boundary = boundary.astimezone(timezone.utc)
@@ -74,7 +91,11 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
     completed = [(start, close) for start, close in candles if start + step <= boundary]
     forming = len(candles) - len(completed)  # Not completed by the boundary: never used.
     latest = completed[-1][0] if completed else None
-    if latest is None or latest + step <= boundary - step:
+    seconds = int(step.total_seconds())
+    if aligned and latest is not None and not _aligned(latest, seconds):
+        return _skip("misaligned_candle_data", timeframe, boundary, latest)
+    if latest is None or latest + step <= boundary - step or (
+            aligned and latest != expected_start(timeframe, boundary)):
         return _skip("expected_candle_missing", timeframe, boundary, latest)
     if count is not None:
         if len(completed) < count:
@@ -85,6 +106,8 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
             )
             return None
         completed = completed[-count:]
+    if aligned and not all(_aligned(start, seconds) for start, _ in completed):
+        return _skip("misaligned_candle_data", timeframe, boundary, latest)
     _LOGGER.info(
         "Completed candles selected timeframe=%s boundary_utc=%s latest_received_utc=%s "
         "latest_completed_utc=%s expected_completed_utc=%s forming_excluded=%d used=%d",
@@ -95,12 +118,11 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
 
 
 def expected_start(timeframe: str, boundary: datetime) -> datetime:
-    """Start of the newest UTC-aligned candle completed by ``boundary`` (diagnostic only).
+    """Start of the newest UTC-aligned candle completed by ``boundary``.
 
     With the default 30-minute/4-hour configuration at 10:30 UTC: 10:00 for MINUTE_30
-    and 04:00 for HOUR_4 (the 08:00 candle completes at 12:00). Selection itself uses
-    the alignment-free rule in ``completed_closes``, which for aligned candles is the
-    same candle.
+    and 04:00 for HOUR_4 (the 08:00 candle completes at 12:00). ``completed_closes``
+    requires exactly this candle with ``aligned=True`` and logs it in every case.
     """
     seconds = MINUTES[timeframe] * 60
     stamp = int(boundary.astimezone(timezone.utc).timestamp())

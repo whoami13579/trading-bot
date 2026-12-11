@@ -153,19 +153,41 @@ def calculate_hma_result(tradingApi: TradingApi, symbol: str, time_frame: str, h
     return None if prices is None else hma_signal(prices, hma_period)
 
 
+def completed_history_request(count: int) -> int:
+    """Candles read for ``count`` completed ones: one more than needed, because the
+    broker's newest candle is usually the one that has just started forming."""
+    return count + 1
+
+
+def check_completed_history(count: int, needed_for: str) -> None:
+    """Raise ValueError, before any broker request, when ``count`` completed candles
+    cannot be read in one Capital.com price request (at most 1000 candles)."""
+    from trading_bot.api.markets import MAX_HISTORICAL_PRICES
+
+    requested = completed_history_request(count)
+    if requested > MAX_HISTORICAL_PRICES:
+        raise ValueError(
+            f"{needed_for} needs {count} completed candles, read as {requested} (the newest "
+            f"candle is usually still forming); Capital.com returns at most "
+            f"{MAX_HISTORICAL_PRICES} candles per request, so at most "
+            f"{MAX_HISTORICAL_PRICES - 1} completed candles are supported online"
+        )
+
+
 def completed_history(tradingApi: TradingApi, symbol: str, time_frame: str, count: int,
                       completed_by) -> list[float] | None:
     """The newest ``count`` ask closes of candles completed by ``completed_by`` (the
     UTC cycle boundary), or None when the cycle must be skipped: the expected candle
-    is missing, the data is malformed or fewer than ``count`` candles have completed.
+    is missing or misaligned, the data is malformed or misaligned, or fewer than
+    ``count`` candles have completed.
 
-    One candle more than needed is read, because the broker's newest candle is
-    usually the one that has just started forming and is discarded.
+    The strict alignment policy of ``completed_closes`` applies: every selected candle
+    starts on its UTC timeframe grid and the newest is exactly the expected one.
     """
     from trading_bot.utils.candles import completed_closes
 
-    history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, count + 1)
-    return completed_closes(history, time_frame, completed_by, count=count)
+    history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, completed_history_request(count))
+    return completed_closes(history, time_frame, completed_by, count=count, aligned=True)
 
 
 def two_ema_signal(prices: list[float], long_period: int, short_period: int) -> str:

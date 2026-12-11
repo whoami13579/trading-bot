@@ -14,9 +14,7 @@ from .calendar import completed_groups
 from .timeframes import MINUTES
 
 
-def _period(value, name, minimum):
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"{name} must be an integer of at least {minimum}")
+_period = signals.check_period
 
 
 def _ask_opens(candles):
@@ -110,11 +108,7 @@ class EmaHmaStrategy:
     position_aware = True
 
     def __post_init__(self):
-        _period(self.long_period, "EMA long period", 2)
-        _period(self.short_period, "EMA short period", 1)
-        _period(self.hma_period, "HMA period", 2)
-        if self.short_period >= self.long_period:
-            raise ValueError("EMA short period must be shorter than the long period")
+        signals.check_ema_hma_periods(self.long_period, self.short_period, self.hma_period)
 
     @property
     def warmup(self):
