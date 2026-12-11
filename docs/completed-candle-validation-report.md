@@ -13,6 +13,10 @@ DEMO account: `****0654`, netting (`hedgingMode=false`), USD. Validated commits:
 `b4b59bc` (read-only, Phase A) and `7ef34b4` (order-capable, Phase B; it differs
 from `b4b59bc` only in local names, comments and docstrings).
 
+Sections 1–11 record the validation of the implementation as first reviewed
+(`9f5ff02`). Section 12 records the code review corrections made afterwards and
+the checks run **after** them; the earlier evidence is kept unchanged.
+
 ## 1. Root cause
 
 At each boundary (plus about 2 s), the online strategies called
@@ -447,10 +451,15 @@ documented here only, because it concerns every strategy and is not changed by #
   matters, because the just-completed candle is the expected one either way. If
   the just-completed candle itself is missing, the cycle is skipped and is not
   retried later within the boundary (existing behavior, as for hma).
-- **`--long_period` ≥ 1000** (EMA-HMA) now needs a read of more than the API's
-  1,000-candle maximum, and each cycle then fails without an order. The default
-  is 200. Before #11 the maximum was 1,000. Not addressed here (no validation of
-  periods exists for this strategy).
+- **History size**: one Capital.com request returns at most 1,000 candles and one
+  extra candle is read, so at most 999 completed candles are supported online
+  (ema-hma max(`--long_period`, 3 × `--hma_period`) ≤ 999, multiple-hma
+  `--hma_period` ≤ 333). Resolved by the review corrections: larger values are now
+  refused before login (section 12). Before #11, `--long_period 1000` worked; it is
+  now refused. No pagination is implemented.
+- **multiple-hma equal timeframes**: online accepts `--long_term` equal to
+  `--short_term`, the backtester does not (section 12, finding 3), so such
+  configurations have no backtest and no equivalence claim.
 - **`--long_term HOUR_2`/`WEEK`** are now refused before login. `HOUR_2` used to
   be synthesized from every second HOUR candle (`getHistoricalPricesList`), which
   is not a completed two-hour candle.
@@ -474,3 +483,138 @@ documented here only, because it concerns every strategy and is not changed by #
 - Nothing sensitive is committed: no credentials, tokens, account details beyond
   the masked `****0654`, unmasked deal IDs, raw logs, ledgers or market-data
   caches.
+
+## 12. Code review corrections (after `9f5ff02`)
+
+Three review findings were fixed with minimal changes. Strategy defaults, rules,
+formulas, thresholds, the execution engine, order handling, network recovery,
+LIVE controls, hma and every backtest result are unchanged. Issue #17 (candle
+publication latency) is not implemented, and no delay or repeated read was added.
+
+### 12.1 Finding 1: strict candle timestamp alignment (P2)
+
+**Problem.** `completed_closes()` accepted any completed candle that ended within
+the last period, so at a 10:30 MINUTE_30 boundary a misaligned 09:45–10:15 candle
+was accepted as the newest. `expected_start()` was diagnostic only.
+
+**Resolution.** `completed_closes(..., aligned=True)` is an explicit strict policy,
+which `indicators.completed_history()` (ema-hma and multiple-hma) always uses:
+
+- the newest completed candle must start exactly at `expected_start(timeframe,
+  boundary)`;
+- every candle in the selected window must start on the UTC grid of its timeframe
+  (whole seconds, epoch-aligned);
+- otherwise the cycle is skipped (`misaligned_candle_data`, or
+  `expected_candle_missing` for an aligned but stale candle).
+
+The selection code is shared, not duplicated. Duplicate, unordered, malformed,
+non-finite, stale, forming and insufficient data are handled as before. Gaps
+between aligned candles (weekends, holidays, session breaks) are allowed. Only
+starts are checked, never continuity. No look-ahead was added: only candles
+completed by the boundary are considered. hma calls `completed_closes` without the
+policy and keeps its previous behavior.
+
+| At 10:30 UTC, MINUTE_30 | Before the correction | After |
+| --- | --- | --- |
+| newest completed 09:30–10:00 | skipped (stale) | skipped (`expected_candle_missing`) |
+| newest completed 09:45–10:15 | **accepted** | skipped (`misaligned_candle_data`) |
+| newest completed 10:00–10:30 | accepted | accepted |
+| 10:30–11:00 in the response | excluded (forming) | excluded (forming) |
+
+### 12.2 Finding 2: historical price request limit (P2)
+
+**Problem.** The completed history is read with one extra candle, so 1,000
+completed candles meant a request of 1,001. Capital.com allows at most 1,000
+(`GET /prices/{epic}`: "max … Default = 10, max = 1000", `docs/api-coverage.md`;
+already enforced by `MarketsAPI.getHistoricalPrices`). Such configurations
+started, then failed at every cycle after login.
+
+**Resolution.**
+
+- The limit is named once, `api.markets.MAX_HISTORICAL_PRICES = 1000`, and the
+  client uses it.
+- `indicators.completed_history_request(count)` (= count + 1) is the single place
+  for the extra candle. The reads and the read-only probes use it.
+- `indicators.check_completed_history(count, …)` raises a clear error when the
+  request would exceed the limit. ema-hma checks max(`--long_period`,
+  3 × `--hma_period`); multiple-hma checks 3 × `--hma_period` and its fixed
+  210-candle vote.
+- Periods are checked with the backtest's own rules, now shared as
+  `signals.check_period`/`check_ema_hma_periods`: ema-hma long ≥ 2, short ≥ 1 and
+  below long, HMA ≥ 2; multiple-hma HMA ≥ 2. An explicit `0` no longer silently
+  means the default.
+- All checks run in `main()` before `network_policies()` and before any
+  credential, connection or order, so they apply equally to read-only, DEMO and
+  LIVE. They exit with an actionable CLI error (exit 2).
+- No truncation, pagination or period change. Defaults are unchanged and valid
+  (reads of 201, 211 and 61). `tb-backtest` is not limited.
+
+Example: `tb-trade --strategy ema-hma --long_period 1000` →
+`error: ema-hma max(--long_period, 3 x --hma_period) needs 1000 completed candles,
+read as 1001 (the newest candle is usually still forming); Capital.com returns at
+most 1000 candles per request, so at most 999 completed candles are supported
+online; use a smaller --long_period or --hma_period`.
+
+Backward compatibility: only ema-hma `--long_period 1000` worked before #11 and is
+now refused. Also newly refused, all already broken or meaningless online: an
+explicit `0`, negative periods, `--hma_period` ≥ 334 (already over the limit
+before #11), and an ema-hma short period not below the long one. Documented in
+`docs/cli.md` and `CHANGELOG.md`.
+
+### 12.3 Finding 3: multiple-hma timeframe compatibility (P3)
+
+Online behavior is kept (backward compatible): `--long_term` may equal
+`--short_term` (e.g. `MINUTE_30`/`MINUTE_30`). The backtester requires the
+long-term timeframe to be at least twice the signal timeframe, so such
+configurations cannot be evaluated with the existing multiple-hma backtester.
+Online/backtest signal equivalence applies only to configurations both support.
+
+| Short term | Long term | Online | Backtest |
+| --- | --- | --- | --- |
+| MINUTE_5 | HOUR | supported | supported |
+| MINUTE_30 | HOUR_4 | supported | supported |
+| MINUTE_15 | MINUTE_30 | supported | supported |
+| MINUTE_30 | MINUTE_30 | supported | not supported |
+
+Rejecting equal timeframes online was not chosen. Nothing in the online code
+needs a ratio of 2 (both reads use completed candles of their own timeframe), and
+rejecting it would break existing command lines. The backtest's minimum ratio and
+its results are unchanged. Documented in the `--long_term` help, `docs/cli.md`,
+`docs/strategy-backtesting.md` and the module docstring.
+
+### 12.4 Regression tests added (`tests/test_completed_candle_signals.py`)
+
+| Class | Covers |
+| --- | --- |
+| `StrictAlignmentTests` | the review's 10:30 example (stale, misaligned, accepted, forming); a misaligned latest candle is accepted only without the policy; a misaligned candle inside the window skips, outside it does not matter; sub-second, offset (`+08:00`) and malformed timestamps; exact HOUR_4 completion at 12:00, the 08:00 candle not yet published, a misaligned 06:00 HOUR_4 candle, DAY alignment; weekend gaps for MINUTE_5, MINUTE_30 and HOUR; both strategies skip a misaligned candle in each of their timeframes and accept aligned data; hma keeps its rule |
+| `HistoryLimitTests` | the client limit (1,000 allowed, 1,001 refused); requests of 501, 999, 1,000 (exactly the limit) and above; defaults and the largest valid values (`--long_period 999`, `--hma_period 333` → reads of 1,000); excessive EMA long and HMA periods for both strategies, with and without `--read-only`; invalid periods (0, negative, 1, short ≥ long); `--REAL` refused by the same check; in every case exit 2, no connection and no engine start |
+| `TimeframeCompatibilityTests` | supported combinations online and in the backtest, including equal timeframes (online only); an equal-timeframe online decision on completed candles |
+| `ExecutionSafetyTests` (extended) | two more invalid inputs between an entry and an exit, a misaligned newest candle and a misaligned candle inside the window: no decision, no order, no close, no reversal, with reason `misaligned_candle_data` |
+
+The existing `HmaUnchangedTests` still asserts that hma calls the selection with no
+keyword argument (so no strict policy), the same reads and the same probes.
+
+### 12.5 Validation after the corrections
+
+| Check | Result |
+| --- | --- |
+| Offline suite (`uv run --locked tb-check-offline`) | **907 passed**, 0 failed, 0 skipped (892 before the corrections) |
+| `uv sync --locked`, `tb-check-environment`, `git diff --check` | pass |
+| Seven-strategy backtest regression (fresh `origin/master` worktree against this branch, same cached data) | all `trades.csv`, `trade_details.csv` and `equity.csv` byte-identical to master (moving-average 2,426 trades, sma 1,032, hma 59, ema-hma 382, multiple-hma 56, donchian 845, grid 0); ema-hma and multiple-hma `report.json` and `equity.html` byte-identical to the run before the corrections (only the #11 warning differs from master) |
+| Donchian research audit (`verify_results.py`, network blocked) | PASS, 201 runs, 20,798 trades |
+| Offline replay of the DEMO candles captured on 2026-12-11 (section 6 data) | 0 misaligned of 4,255 candle starts; 39 market-closure gaps; at all 13,028 replayed boundaries (MINUTE_5 × 200, MINUTE_30 × 60, HOUR_4 × 210) the strict policy returned exactly what the previous policy returned |
+| Read-only DEMO check (2026-12-11 11:3x UTC, audited harness, only login and `GET` requests) | EURUSD, GBPUSD, AUDUSD × ema-hma defaults, multiple-hma defaults and multiple-hma MINUTE_5/HOUR: every read (201, 211, 61) returned HTTP 200, 0 misaligned rows of 2,235, every newest completed candle equal to `expected_start`, and a signal at the 11:30 boundary in all 9 configurations |
+| CLI (`tb-trade`, network blocked) | invalid and oversized configurations exit 2 with the messages above, before any connection |
+
+The order-capable DEMO runs (B1–B3) were not repeated. The corrections do not
+change execution or the decisions on well-formed broker data: the replay and the
+read-only check show that the strict policy accepts every real candle the earlier
+runs used. B4 remains NOT TESTED (section 8.5).
+
+### 12.6 Remaining limitations
+
+Unchanged from section 10: completed-candle publication latency (issue #17), the
+multiple-hma weekend-reopening difference, the DEMO gaps (B4, weekend reopening),
+the netting-only DEMO account, and execution differences. New, by design:
+configurations needing more than 999 completed candles are refused online, and
+equal multiple-hma timeframes cannot be backtested.

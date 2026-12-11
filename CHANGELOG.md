@@ -39,6 +39,27 @@ warning, and the multiple-hma warning now describes its remaining difference
 (broker 4H candles, weekend reopening). Validation:
 [completed-candle validation report](docs/completed-candle-validation-report.md).
 
+Review corrections (same issue):
+
+- **Strict candle alignment.** Every candle in the ema-hma and multiple-hma windows
+  must start on its UTC timeframe grid, and the newest must be exactly the
+  expected one (for MINUTE_30 at 10:30: 10:00–10:30). A misaligned candle (for
+  example 09:45–10:15) skips the cycle (`misaligned_candle_data`) instead of being
+  used. Gaps between aligned candles (weekends, holidays) are allowed. hma's
+  selection is unchanged.
+- **History limit checked before login (narrower online range).** A Capital.com
+  price request returns at most 1,000 candles and one extra candle is read, so
+  ema-hma needs max(`--long_period`, 3 × `--hma_period`) ≤ 999 and multiple-hma
+  `--hma_period` ≤ 333. Larger values, and invalid periods (the backtest's rules;
+  an explicit `0` no longer silently means the default), exit with a CLI error
+  before any credential or broker request. Previously ema-hma `--long_period 1000`
+  started and then failed at every cycle. Defaults and `tb-backtest` are
+  unchanged.
+- **multiple-hma timeframes.** Online still accepts `--long_term` equal to
+  `--short_term`; the backtester needs at least twice, so such configurations
+  cannot be backtested and signal equivalence applies only to configurations both
+  support. Now documented and tested.
+
 ### Changed: moving-average and sma reverse with a confirmed close (issue #10)
 
 **Online behavior change.** On a signal change, moving-average and sma no longer

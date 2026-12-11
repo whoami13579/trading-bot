@@ -158,8 +158,8 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `moving-average` | none; newest 20 one-minute ask opens, decided at each one-minute boundary |
 | `sma` | none; newest 21 one-minute ask opens, SMA 9/21, decided at each one-minute boundary |
 | `hma` | `--hma-period`/`--hma_period` (16), `--time-frame`/`--time_frame` (`MINUTE_30`), `--schedule-time-frame`, `--direction` (`BUY`), `--days` (7; 5 waits for market open) |
-| `ema-hma` | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`), `--days` (7) |
-| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20), `--days` (5) |
+| `ema-hma` | `--long_period` (200; at least 2), `--short_period` (20; at least 1 and below `--long_period`), `--hma_period` (16; at least 2), with max(`--long_period`, 3 × `--hma_period`) at most 999; `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`), `--days` (7) |
+| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20; 2 to 333), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
 `--read-only` (DEMO only), `--cycles N`, and the [network recovery](network-recovery.md)
@@ -172,6 +172,40 @@ The spellings are unchanged from the original commands. `ema-hma` and
 `multiple-hma` accept only the underscore forms, as before. An unsupported
 ema-hma `--time_frame` or multiple-hma `--short_term` is now rejected before
 authentication (it previously failed after login).
+
+**History limit and period checks (ema-hma, multiple-hma; issue #11 review).**
+Online, these strategies read one more candle than they use, because the newest
+candle is usually still forming. A Capital.com price request returns at most 1,000
+candles (`api.markets.MAX_HISTORICAL_PRICES`), so at most 999 completed candles
+are supported online:
+
+| Strategy | Completed candles needed | Read | Largest accepted |
+| --- | --- | --- | --- |
+| ema-hma | max(`--long_period`, 3 × `--hma_period`); 200 by default | needed + 1 (201) | `--long_period 999`, `--hma_period 333` |
+| multiple-hma | 3 × `--hma_period` (60 by default) and 210 long-term | needed + 1 (61, 211) | `--hma_period 333` |
+
+A larger value, or an invalid period, exits with a CLI error (exit 2) before any
+credential is read or broker request is made, in every mode (`--read-only`, DEMO,
+LIVE). The periods follow the backtest's rules: ema-hma long ≥ 2, short ≥ 1 and
+below long, HMA ≥ 2; multiple-hma HMA ≥ 2. An explicit `0` is now rejected; before,
+it silently meant the default. Defaults are unchanged.
+
+**Backward compatibility.** The only previously working value that is now refused
+is ema-hma `--long_period 1000`: before issue #11 it read exactly 1,000 candles;
+with the extra forming candle it would need 1,001 (on the #11 branch before this
+check it started and then failed at every cycle after login). `--hma_period` 334
+or more already failed before #11 (a request of more than 1,000 candles) and is
+now refused before login. Also newly refused: an explicit `0`, which silently meant
+the default, and an ema-hma `--short_period` not below `--long_period` (which
+failed or always gave BUY online; the backtest already refused it). `tb-backtest`
+is not limited by the broker request size: it uses its own data sources.
+
+**multiple-hma timeframes.** Online, `--long_term` may equal `--short_term` (for
+example `MINUTE_30`/`MINUTE_30`), as before. `tb-backtest` requires `--long-term`
+to be at least twice `--time-frame`, so such configurations cannot be backtested
+with the existing multiple-hma backtester, and online/backtest signal equivalence
+applies only to configurations both support (for example `MINUTE_5`/`HOUR`,
+`MINUTE_30`/`HOUR_4`).
 
 ### `tb-backtest`
 

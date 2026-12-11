@@ -90,11 +90,11 @@ Dukascopy bid/ask candles and the indicative price for Yahoo data.
 
 | Item | Online (`ema_hma.py`) | Backtest |
 | --- | --- | --- |
-| Input | Close ask of the newest 200 candles **completed** by each 5-minute boundary, from one read of 201 (the newest may be forming and is discarded); missing, malformed or short history skips the cycle | Close ask of completed candles |
+| Input | Close ask of the newest 200 candles **completed** by each 5-minute boundary, from one read of 201 (the newest may be forming and is discarded); missing, malformed, misaligned or short history skips the cycle | Close ask of completed candles |
 | Trend | EMA(20) < EMA(200) over exactly 200 closes → SELL, else BUY | Same function (`signals.ema_hma_signals` → `two_ema_signal`) over the same window |
 | Trigger | HMA(16) slope over the newest 48 of those closes: rising → BUY, else SELL | Same function (`hma_signal`) |
 | Position | Disagreement → close; agreement → open the agreed side only when flat; an existing position is held, even an opposite one | Same rule (`agreement_target`) |
-| Parameters | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`), `--days` | `--long-period`/`--long_period`, `--short-period`/`--short_period` (must be shorter), `--hma-period`/`--hma_period`, `--time-frame`/`--time_frame` |
+| Parameters | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`), `--days`; same period rules as the backtest, and max(long, 3 × HMA) ≤ 999 (one Capital.com request of at most 1,000 candles), checked before login | `--long-period`/`--long_period`, `--short-period`/`--short_period` (must be shorter), `--hma-period`/`--hma_period`, `--time-frame`/`--time_frame`; no request limit |
 | Warm-up | max(long, 3 × HMA) = 200 completed candles, or the cycle is skipped | max(long, 3 × HMA) = 200 completed candles |
 
 As in the online code, EMA(200) over exactly 200 closes equals its SMA seed.
@@ -106,7 +106,7 @@ As in the online code, EMA(200) over exactly 200 closes equals its SMA seed.
 | Signal timeframe | `--short_term` (`MINUTE_30`): HMA(20) slope over the newest 60 **completed** closes (read 61) | `--time-frame` (`MINUTE_30`), same `hma_signal` |
 | Long-term vote | the newest 210 `--long_term` (`HOUR_4`) broker candles **completed** by the boundary (read 211): six SMAs and six EMAs (10/20/30/50/100/200) against the latest close, plus an HMA(27) slope. Sum > 1 → BUY, < −1 → SELL, otherwise "Neutral" | Same function (`multiple_signal`) over the last 210 **completed** long-term candles |
 | Position | Same agreement rule as ema-hma; "Neutral" never agrees, so it closes | Same rule (`agreement_target`) |
-| Parameters | `--hma_period` (20), `--short_term`, `--long_term` (a candle timeframe up to `DAY` and a whole multiple of `--short_term`, checked before login), `--days` | `--hma-period`/`--hma_period`, `--long-term`/`--long_term` (a whole multiple ≥ 2 of `--time-frame`), `--time-frame` |
+| Parameters | `--hma_period` (20; 2 to 333, so 3 × HMA + 1 fits one 1,000-candle request), `--short_term`, `--long_term` (a candle timeframe up to `DAY` and a whole multiple of `--short_term`, **equal allowed**), all checked before login, `--days` | `--hma-period`/`--hma_period`, `--long-term`/`--long_term` (a whole multiple **≥ 2** of `--time-frame`), `--time-frame` |
 | Warm-up | 210 completed long-term and 60 completed signal candles, or the cycle is skipped | max(3 × HMA, ratio × 212) signal candles: 1,696 30-minute candles for 4H (about 7 calendar weeks) |
 
 **Multi-timeframe alignment.** Long-term candles are aggregated from the
@@ -205,8 +205,20 @@ Remaining multiple-hma differences (its report warning):
   the defaults, from 21:30 in summer), because the candle it expects does not
   exist. The simulation already decides from Friday's last long-term candle.
 
+Timeframe compatibility: online accepts `--long_term` equal to `--short_term`
+(backward compatible); the backtester requires at least twice the signal
+timeframe and refuses equal timeframes. Such online configurations cannot be
+evaluated with the existing multiple-hma backtester, and signal equivalence is
+claimed only for configurations both support.
+
+Strict alignment (ema-hma and multiple-hma, online): every selected candle must
+start on its UTC timeframe grid and the newest completed one must be exactly the
+expected candle for the boundary; a misaligned timestamp skips the cycle
+(`misaligned_candle_data`). Gaps between aligned candles (weekends, holidays) are
+allowed. hma keeps its previous selection rule.
+
 A completed candle's close is the broker's at the time of the read (+2 s); a tick
-published later for that interval is not seen, as for hma.
+published later for that interval is not seen, as for hma (follow-up: issue #17).
 
 ### 3. Not simulated (all order-capable strategies)
 
