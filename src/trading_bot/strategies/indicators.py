@@ -125,6 +125,8 @@ def multiple_signal(prices: list[float]) -> str:
 
 
 def calculate_multiple(tradingApi: TradingApi, symbol: str, time_frame: str)->str:
+    """Legacy helper: the vote over the newest broker candles, the one still forming
+    included. The online strategies use ``completed_history`` instead (issue #11)."""
     prices = tradingApi.getHistoricalPricesList(symbol, time_frame, MULTIPLE_HISTORY)
     return multiple_signal(prices)
 
@@ -181,5 +183,7 @@ def two_ema_signal(prices: list[float], long_period: int, short_period: int) -> 
 
 
 def calculate_two_ema_result(tradingApi: TradingApi, symbol: str, time_frame: str, long_period: int, short_period: int)->str:
+    """Legacy helper: the trend over the newest broker candles, the one still forming
+    included. The online strategies use ``completed_history`` instead (issue #11)."""
     prices = tradingApi.getHistoricalPricesList(symbol, time_frame, long_period)
     return two_ema_signal(prices, long_period, short_period)

@@ -66,11 +66,11 @@ def main() -> None:
     check_execution_arguments(parser, args)
     if args.short_term and args.short_term not in SCHEDULE_TIMEFRAMES:
         parser.error(f"--short_term must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
-    short_term, long_term = args.short_term or DEFAULT_SHORT_TERM, args.long_term or DEFAULT_LONG_TERM
     # Completion needs a known candle duration, aligned with the short-term boundaries.
-    if long_term not in MINUTES:
+    short, long_ = args.short_term or DEFAULT_SHORT_TERM, args.long_term or DEFAULT_LONG_TERM
+    if long_ not in MINUTES:
         parser.error(f"--long_term must be one of {', '.join(MINUTES)}")
-    if MINUTES[long_term] < MINUTES[short_term] or MINUTES[long_term] % MINUTES[short_term]:
+    if MINUTES[long_] < MINUTES[short] or MINUTES[long_] % MINUTES[short]:
         parser.error("--long_term must be a whole multiple of --short_term")
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
@@ -85,13 +85,13 @@ def main() -> None:
 
     def signal(api, boundary):
         # Only candles completed by this boundary; None skips the cycle (issue #11).
-        long_term = completed_history(api, SYMBOL, LONG_TERM, MULTIPLE_HISTORY, boundary)
-        if long_term is None:
+        long_closes = completed_history(api, SYMBOL, LONG_TERM, MULTIPLE_HISTORY, boundary)
+        if long_closes is None:
             return None
-        short_term = completed_history(api, SYMBOL, SHORT_TERM, HMA_PERIOD * 3, boundary)
-        if short_term is None:
+        short_closes = completed_history(api, SYMBOL, SHORT_TERM, HMA_PERIOD * 3, boundary)
+        if short_closes is None:
             return None
-        return signals.multiple_hma_signals(long_term, short_term, HMA_PERIOD)
+        return signals.multiple_hma_signals(long_closes, short_closes, HMA_PERIOD)
 
     strategy = SinglePositionStrategy(
         key="multiple-hma", symbol=SYMBOL, size=QUANTITY,

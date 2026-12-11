@@ -179,7 +179,7 @@ class MultipleHmaStrategy:
             raise ValueError("Candles do not match the configured signal timeframe")
         closes = self.long_term_closes(candles)
         if len(closes) < MULTIPLE_HISTORY:
-            return position  # Online: the indicator raises; the cycle does nothing.
+            return position  # Online: insufficient_completed_history skips the cycle.
         trend, trigger = signals.multiple_hma_signals(
             closes, _ask_closes(candles[-3 * self.hma_period:]), self.hma_period)
         return signals.agreement_target(trend, trigger, position)
