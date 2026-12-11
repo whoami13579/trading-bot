@@ -79,11 +79,16 @@ class StrategyEnvironmentTests(unittest.TestCase):
                     stack.enter_context(patch.object(module, "wait_until_targets", side_effect=[None, StartupReached]))
                 if name in ("hma", "multiple_hma", "ema_hma"):
                     stack.enter_context(patch.object(module, "wait_until_targets", side_effect=[None, StartupReached]))
+                if name == "hma":
                     stack.enter_context(patch.object(module, "calculate_hma_result", return_value="BUY"))
-                    if name == "multiple_hma":
-                        stack.enter_context(patch.object(module, "calculate_multiple", return_value="BUY"))
-                    if name == "ema_hma":
-                        stack.enter_context(patch.object(module, "calculate_two_ema_result", return_value="BUY"))
+                if name in ("multiple_hma", "ema_hma"):
+                    # Issue #11: the symbol still reaches the broker read; the pair is BUY.
+                    def completed(client, symbol, tf, count, boundary):
+                        client.getHistoricalPrices(symbol, tf, count + 1)
+                        return [1.0] * count
+                    stack.enter_context(patch.object(module, "completed_history", side_effect=completed))
+                    pair = "ema_hma_signals" if name == "ema_hma" else "multiple_hma_signals"
+                    stack.enter_context(patch.object(module.signals, pair, return_value=("BUY", "BUY")))
                 if name == "test":
                     module.main()
                 else:
@@ -91,6 +96,8 @@ class StrategyEnvironmentTests(unittest.TestCase):
                 api.createPosition.assert_called_once_with("AUDUSD", "SELL" if name == "test" else "BUY", 200)
                 for call in api.getHistoricalPrices.call_args_list:
                     self.assertEqual(call.args[0], "AUDUSD")
+                if name in ("multiple_hma", "ema_hma"):
+                    self.assertTrue(api.getHistoricalPrices.call_args_list)
 
     def test_invalid_sizes_are_rejected_instead_of_silently_using_default(self):
         for value in ("0", "-1", "nan", "inf", "garbage"):

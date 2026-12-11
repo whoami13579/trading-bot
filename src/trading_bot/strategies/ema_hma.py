@@ -6,10 +6,15 @@ inputs and the pure decision shared with the backtest (``signals.agreement_targe
 when trend and trigger agree, hold that side (opening only when flat); when they
 disagree, be flat.
 
-Signal input is unchanged by the shared execution: the newest broker candles as
-returned at the boundary. They end with the just-completed candle or, when the
-broker has already published it, the candle still forming (DEMO validation: both
-observed). The completed-candle selection HMA uses is issue #11.
+Signal input (issue #11): one read of the broker's newest candles at each boundary,
+of which only the candles completed by that boundary are used, as HMA does
+(``utils.candles.completed_closes``). The candle still forming is never used. Both
+indicators are calculated from that one completed series, so they are aligned to
+the same boundary: the EMA trend over its newest ``long_period`` closes and the HMA
+trigger over its newest ``3 * hma_period``, exactly the backtest's windows. When
+the expected completed candle is missing, the data is malformed or fewer than
+``max(long_period, 3 * hma_period)`` candles have completed, the cycle is skipped:
+no decision and no order, and an open position is neither closed nor changed.
 """
 
 from trading_bot.config.trading_config import (
@@ -19,7 +24,7 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.strategies.indicators import calculate_hma_result, calculate_two_ema_result
+from trading_bot.strategies.indicators import completed_history
 from trading_bot.strategies import signals
 from trading_bot.utils.colors import colors
 import argparse
@@ -67,13 +72,17 @@ def main() -> None:
     SHORT_PERIOD: int = args.short_period or DEFAULT_SHORT_PERIOD
     TIME_FRAME: str = args.time_frame or DEFAULT_TIME_FRAME
 
+    HISTORY: int = signals.ema_hma_history(LONG_PERIOD, HMA_PERIOD)
+
     from trading_bot.execution.single_position import SinglePositionStrategy, run
 
     def signal(api, boundary):
-        # The newest broker candles, including the one still forming (issue #11).
-        ema_result = calculate_two_ema_result(api, SYMBOL, TIME_FRAME, LONG_PERIOD, SHORT_PERIOD)
+        # Only candles completed by this boundary; None skips the cycle (issue #11).
+        closes = completed_history(api, SYMBOL, TIME_FRAME, HISTORY, boundary)
+        if closes is None:
+            return None
+        ema_result, hma_result = signals.ema_hma_signals(closes, LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD)
         print(f"{colors.YELLOW}ema_result: {ema_result}{colors.ENDC}")
-        hma_result = calculate_hma_result(api, SYMBOL, TIME_FRAME, HMA_PERIOD)
         print(f"{colors.YELLOW}hma_result: {hma_result}{colors.ENDC}")
         return ema_result, hma_result
 
@@ -81,7 +90,7 @@ def main() -> None:
         key="ema-hma", symbol=SYMBOL, size=QUANTITY,
         schedule=timeframe_to_minutes(TIME_FRAME),
         signal=signal, target=target,
-        probes=((TIME_FRAME, LONG_PERIOD), (TIME_FRAME, HMA_PERIOD * 3)),
+        probes=((TIME_FRAME, HISTORY + 1),),  # The signal's single history read.
         days=DAYS,
     )
     # Module-level names are resolved at call time, so they remain patch points.

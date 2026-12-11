@@ -9,12 +9,7 @@ receive the current simulated direction. Nothing here touches a broker.
 
 from dataclasses import dataclass
 from trading_bot.strategies import signals
-from trading_bot.strategies.indicators import (
-    MULTIPLE_HISTORY,
-    hma_signal,
-    multiple_signal,
-    two_ema_signal,
-)
+from trading_bot.strategies.indicators import MULTIPLE_HISTORY, hma_signal
 from .calendar import completed_groups
 from .timeframes import MINUTES
 
@@ -31,7 +26,7 @@ def _ask_opens(candles):
 
 
 def _ask_closes(candles):
-    # getHistoricalPricesList reads closePrice.ask.
+    # The online strategies read closePrice.ask of completed broker candles.
     return [float(c.prices.close) for c in candles]
 
 
@@ -104,7 +99,9 @@ class SmaCrossoverStrategy:
 @dataclass(frozen=True)
 class EmaHmaStrategy:
     """ema_hma.py: EMA(short)/EMA(long) trend over exactly ``long_period`` ask
-    closes and the HMA slope over the last ``3 * hma_period`` closes."""
+    closes and the HMA slope over the last ``3 * hma_period`` closes, through
+    ``signals.ema_hma_signals``, which the online strategy also calls with the
+    completed broker candles of its boundary (issue #11)."""
 
     long_period: int = signals.EMA_HMA_LONG_PERIOD
     short_period: int = signals.EMA_HMA_SHORT_PERIOD
@@ -121,12 +118,11 @@ class EmaHmaStrategy:
 
     @property
     def warmup(self):
-        return max(self.long_period, 3 * self.hma_period)
+        return signals.ema_hma_history(self.long_period, self.hma_period)
 
     def target(self, candles, position):
-        closes = _ask_closes(candles)
-        trend = two_ema_signal(closes[-self.long_period:], self.long_period, self.short_period)
-        trigger = hma_signal(closes[-3 * self.hma_period:], self.hma_period)
+        trend, trigger = signals.ema_hma_signals(
+            _ask_closes(candles), self.long_period, self.short_period, self.hma_period)
         return signals.agreement_target(trend, trigger, position)
 
 
@@ -138,8 +134,11 @@ class MultipleHmaStrategy:
     The long-term candles are aggregated from the completed signal-timeframe
     candles in the window. Only buckets that had fully closed by the decision
     time, with no missing constituent, are used. Until 210 such buckets exist,
-    no decision is made and the current position is held, as the online loop
-    does when the indicator raises for lack of history.
+    no decision is made and the current position is held, as the online strategy
+    skips a cycle with fewer than 210 completed long-term broker candles.
+    Online, the broker's own long-term candles are used once completed; on
+    Capital.com DEMO they were verified to be this UTC-aligned aggregation of
+    the signal-timeframe ask candles (issue #11).
     """
 
     hma_period: int = signals.MULTIPLE_HMA_HMA_PERIOD
@@ -181,6 +180,6 @@ class MultipleHmaStrategy:
         closes = self.long_term_closes(candles)
         if len(closes) < MULTIPLE_HISTORY:
             return position  # Online: the indicator raises; the cycle does nothing.
-        trend = multiple_signal(closes)
-        trigger = hma_signal(_ask_closes(candles[-3 * self.hma_period:]), self.hma_period)
+        trend, trigger = signals.multiple_hma_signals(
+            closes, _ask_closes(candles[-3 * self.hma_period:]), self.hma_period)
         return signals.agreement_target(trend, trigger, position)

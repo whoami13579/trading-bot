@@ -14,12 +14,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_strategy_backtests import (
-    PIP, TUESDAY, FakeBroker, FakeProvider, StopLoop, candle, consecutive, sequential_targets,
-    session_series, thirty, walk,
+    PIP, TUESDAY, FakeBroker, FakeProvider, StopLoop, broker_payload, candle, consecutive,
+    forming_after, forming_aggregate, sequential_targets, session_series, thirty, walk,
 )
 import test_strategy_environments as environments
 from test_strategy_environments import StartupReached
 from trading_bot.backtesting import adapters, cli
+from trading_bot.backtesting.calendar import completed_aggregates
 from trading_bot.backtesting.cli import SIMULATION_OPTIONS, option_names
 from trading_bot.backtesting.strategy import EmaHmaStrategy, MultipleHmaStrategy, SmaCrossoverStrategy
 from trading_bot.execution.single_position import ExecutionHalted
@@ -27,6 +28,7 @@ from trading_bot.risk import live_execution
 from trading_bot.strategies import registry, signals
 from trading_bot.strategies.indicators import MULTIPLE_HISTORY
 from trading_bot.tools import trade
+from trading_bot.utils.candles import completed_closes
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 17, tzinfo=timezone.utc)
@@ -241,24 +243,26 @@ class LiveGateCase(unittest.TestCase):
 
 
 class FormingCandleTests(unittest.TestCase):
-    """Online ema-hma/multiple-hma windows end with the forming candle; backtests don't."""
+    """Issue #11: the broker's window ends with the forming candle, but online
+    ema-hma/multiple-hma decide on completed candles only, as the backtests do.
 
-    def test_ema_hma_online_decisions_follow_the_forming_candle_window(self):
+    PR #8 pinned the opposite (online decisions followed the forming-candle window).
+    These tests keep the same construction and prove both that the forming candle
+    would change real decisions and that online no longer uses it."""
+
+    def test_ema_hma_online_decisions_ignore_the_forming_candle(self):
         candles = consecutive(walk(260, 31), "MINUTE_5")
         strategy = EmaHmaStrategy(long_period=40, short_period=8, hma_period=6)
 
         def forming(k):
             # At boundary k + 1 (+2 s) the broker also returns the just-started candle,
             # whose close is still its opening price.
-            nxt = candles[k + 1] if k + 1 < len(candles) else candles[k]
-            start = candles[k].timestamp + timedelta(minutes=5)
-            return candles[:k + 1] + (candle(start, round(nxt.prices.open / PIP),
-                                             round(nxt.prices.open / PIP), "MINUTE_5"),)
+            return forming_after(candles, k, "MINUTE_5")
 
         first = strategy.warmup - 1
         clock = {"k": first - 1}
         broker = FakeBroker({"MINUTE_5": forming}, clock)
-        before, after = [], []
+        before, after, now = [], [], [candles[first - 1].end]
 
         def wait(*args, **kwargs):
             if clock["k"] >= first:
@@ -267,25 +271,29 @@ class FormingCandleTests(unittest.TestCase):
                 raise StopLoop
             clock["k"] += 1
             before.append(broker.side())
+            now[0] = candles[clock["k"]].end + timedelta(seconds=2)
+            return candles[clock["k"]].end
 
         module = importlib.import_module("trading_bot.strategies.ema_hma")
         with patch("sys.argv", ["ema_hma", "--long_period", "40", "--short_period", "8",
                                 "--hma_period", "6", "--time_frame", "MINUTE_5"]), \
                 patch.object(module, "create_trading_api", return_value=broker), \
                 patch.object(module, "wait_until_targets", side_effect=wait), \
-                redirect_stdout(io.StringIO()), self.assertRaises(StopLoop):
+                patch("trading_bot.utils.network_recovery._utc_now", side_effect=lambda: now[0]), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+                self.assertRaises(StopLoop):
             module.main()
         differs = 0
         for i, (prior, posterior) in enumerate(zip(before, after)):
             k = first + i
-            online_window = forming(k)[-strategy.warmup:]
+            forming_window = forming(k)[-strategy.warmup:]
             completed_window = candles[k + 1 - strategy.warmup:k + 1]
-            self.assertEqual(strategy.target(online_window, prior), posterior, k)
-            differs += strategy.target(completed_window, prior) != posterior
+            self.assertEqual(strategy.target(completed_window, prior), posterior, k)
+            differs += strategy.target(forming_window, prior) != posterior
         self.assertGreater(len(after), 150)
-        self.assertGreater(differs, 0)  # The forming candle changes real decisions.
+        self.assertGreater(differs, 0)  # The forming candle would have changed real decisions.
 
-    def test_multiple_hma_online_vote_includes_the_long_term_candle_in_progress(self):
+    def test_multiple_hma_online_vote_excludes_the_long_term_candle_in_progress(self):
         strategy = MultipleHmaStrategy(hma_period=6, long_term="HOUR", time_frame="MINUTE_30")
         history = thirty(TUESDAY - timedelta(days=21), strategy.warmup + 3)
         # The newest 30m candle opens an hour: that hour is in progress at this boundary.
@@ -293,14 +301,26 @@ class FormingCandleTests(unittest.TestCase):
         window = history[end - strategy.warmup:end]
         completed = strategy.long_term_closes(window)
         self.assertEqual(len(completed), MULTIPLE_HISTORY)
-        newest = window[-1]
-        self.assertNotIn(float(newest.prices.close), completed[-1:])
-        # A broker without the completed-candle filter returns the hour in progress last.
-        online = completed[1:] + [float(newest.prices.close)]
-        self.assertNotEqual(online, completed)
-        # At the following boundary that hour has closed and the backtest includes it.
+        boundary = window[-1].end  # hh:30: the hour that started at hh:00 is in progress.
+        in_progress = forming_aggregate(history, end - 1, "HOUR")
+        self.assertEqual(in_progress.timestamp, window[-1].timestamp)
+        hourly = completed_aggregates(history[:end], "HOUR", as_of=boundary)
+        served = broker_payload(hourly + (in_progress,))
+        # The backtest's long-term series excludes the hour in progress ...
+        self.assertNotEqual(completed[1:] + [float(in_progress.prices.close)], completed)
+        # ... and so does the online selection from the broker's response.
+        with self.assertLogs("trading_bot", level="INFO") as logs:
+            online = completed_closes(served, "HOUR", boundary, count=MULTIPLE_HISTORY)
+        self.assertEqual(online, completed)
+        self.assertIn("forming_excluded=1 used=210", logs.output[-1])
+        # At the following boundary that hour has closed and both include it.
         later = history[end - strategy.warmup + 1:end + 1]
         self.assertEqual(strategy.long_term_closes(later)[-1], float(history[end].prices.close))
+        hourly = completed_aggregates(history[:end + 1], "HOUR", as_of=history[end].end)
+        with self.assertLogs("trading_bot", level="INFO"):
+            online = completed_closes(broker_payload(hourly), "HOUR", history[end].end,
+                                      count=MULTIPLE_HISTORY)
+        self.assertEqual(online, strategy.long_term_closes(later))
 
 
 class ReportWarningTests(unittest.TestCase):
@@ -312,11 +332,14 @@ class ReportWarningTests(unittest.TestCase):
         self.assertEqual(a["sma"].online_differences,
                          (adapters.REVERSAL, adapters.POLLED_OPENS, adapters.LIVE_LIMITS))
         self.assertEqual(a["moving-average"].online_differences, a["sma"].online_differences)
-        self.assertEqual(a["ema-hma"].online_differences,
-                         (adapters.FORMING_CANDLES, adapters.LIVE_LIMITS))
+        # Issue #11: ema-hma decides on completed candles online, like hma; multiple-hma
+        # keeps only the documented long-term candle source and weekend-reopening difference.
+        self.assertEqual(a["ema-hma"].online_differences, (adapters.LIVE_LIMITS,))
         self.assertEqual(a["multiple-hma"].online_differences,
-                         (adapters.FORMING_CANDLES, adapters.FORMING_LONG_TERM, adapters.LIVE_LIMITS))
+                         (adapters.LONG_TERM_CANDLES, adapters.LIVE_LIMITS))
         self.assertEqual(a["hma"].online_differences, (adapters.LIVE_LIMITS,))
+        for key in ("ema-hma", "multiple-hma"):
+            self.assertNotIn("forming", " ".join(a[key].online_differences), key)
         self.assertEqual((a["donchian"].online_differences, a["grid"].online_differences), ((), ()))
         for key, adapter in a.items():  # Only order-capable strategies have online runs.
             self.assertEqual(bool(adapter.online_differences), registry.get(key).tradable, key)

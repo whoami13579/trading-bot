@@ -151,6 +151,21 @@ def calculate_hma_result(tradingApi: TradingApi, symbol: str, time_frame: str, h
     return None if prices is None else hma_signal(prices, hma_period)
 
 
+def completed_history(tradingApi: TradingApi, symbol: str, time_frame: str, count: int,
+                      completed_by) -> list[float] | None:
+    """The newest ``count`` ask closes of candles completed by ``completed_by`` (the
+    UTC cycle boundary), or None when the cycle must be skipped: the expected candle
+    is missing, the data is malformed or fewer than ``count`` candles have completed.
+
+    One candle more than needed is read, because the broker's newest candle is
+    usually the one that has just started forming and is discarded.
+    """
+    from trading_bot.utils.candles import completed_closes
+
+    history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, count + 1)
+    return completed_closes(history, time_frame, completed_by, count=count)
+
+
 def two_ema_signal(prices: list[float], long_period: int, short_period: int) -> str:
     """EMA trend rule: SELL when EMA(short) < EMA(long) over exactly these prices, else BUY."""
     long_period_ema_values = calculate_ema(prices, long_period)
