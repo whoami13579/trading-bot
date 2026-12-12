@@ -115,16 +115,14 @@ POLLED_OPENS = (
     "opens of completed candles, decides at the candle's close and fills at the next "
     "open, one candle later."
 )
-FORMING_CANDLES = (
-    "Candle selection differs from the online strategy: online reads the newest broker "
-    "candles at each boundary, which end with the candle still forming. This simulation "
-    "uses completed candles only, so online windows are one candle later and end with an "
-    "unfinished close. Signals can differ."
-)
-FORMING_LONG_TERM = (
-    "Higher timeframe: online, the long-term vote also includes the long-term candle "
-    "still in progress. This simulation uses a long-term candle only after it has fully "
-    "closed and none of its constituents is missing."
+LONG_TERM_CANDLES = (
+    "Higher timeframe: both use a long-term candle only once it has fully closed (online "
+    "since issue #11). Online reads the broker's own long-term candles; this simulation "
+    "aggregates completed signal-timeframe candles into UTC-aligned buckets and skips a "
+    "bucket with a missing constituent, which a broker candle cannot reveal. After the "
+    "weekend reopening, online makes no decision until the first long-term candle of the "
+    "new session has completed (the candle it expects does not exist before then); this "
+    "simulation already decides from the last long-term candle before the weekend."
 )
 
 def _hma(hma_period, direction):
@@ -289,7 +287,7 @@ EMA_HMA = StrategyAdapter(
         _hma_period(signals.EMA_HMA_HMA_PERIOD),
     ),
     factory=EmaHmaStrategy,
-    online_differences=(FORMING_CANDLES, LIVE_LIMITS),
+    online_differences=(LIVE_LIMITS,),
     describe=lambda s: (f"EMA {s.short_period}/{s.long_period} trend with HMA "
                         f"{s.hma_period} confirmation"),
     signal_price=ASK_CLOSE,
@@ -308,7 +306,7 @@ MULTIPLE_HMA = StrategyAdapter(
                   f"--time-frame (default {signals.MULTIPLE_HMA_LONG_TERM})"),
     ),
     factory=MultipleHmaStrategy,
-    online_differences=(FORMING_CANDLES, FORMING_LONG_TERM, LIVE_LIMITS),
+    online_differences=(LONG_TERM_CANDLES, LIVE_LIMITS),
     describe=lambda s: (f"Multiple HMA: {s.long_term} 13-indicator vote with "
                         f"{s.time_frame} HMA {s.hma_period} confirmation"),
     signal_price=ASK_CLOSE + "; long-term candles aggregated from completed signal candles",

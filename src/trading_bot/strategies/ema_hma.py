@@ -6,10 +6,20 @@ inputs and the pure decision shared with the backtest (``signals.agreement_targe
 when trend and trigger agree, hold that side (opening only when flat); when they
 disagree, be flat.
 
-Signal input is unchanged by the shared execution: the newest broker candles as
-returned at the boundary. They end with the just-completed candle or, when the
-broker has already published it, the candle still forming (DEMO validation: both
-observed). The completed-candle selection HMA uses is issue #11.
+Signal input (issue #11): one read of the broker's newest candles at each boundary,
+of which only the candles completed by that boundary are used, as HMA does
+(``utils.candles.completed_closes``). The candle still forming is never used. Both
+indicators are calculated from that one completed series, so they are aligned to
+the same boundary: the EMA trend over its newest ``long_period`` closes and the HMA
+trigger over its newest ``3 * hma_period``, exactly the backtest's windows. When
+the expected completed candle is missing, the data is malformed or fewer than
+``max(long_period, 3 * hma_period)`` candles have completed, the cycle is skipped:
+no decision and no order, and an open position is neither closed nor changed.
+Misaligned candle timestamps skip the cycle too (strict alignment).
+
+The periods follow the backtest's rules and the history must fit one Capital.com
+price request (``max(long_period, 3 * hma_period) + 1`` <= 1000); both are checked
+before authentication.
 """
 
 from trading_bot.config.trading_config import (
@@ -19,7 +29,9 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.strategies.indicators import calculate_hma_result, calculate_two_ema_result
+from trading_bot.strategies.indicators import (
+    check_completed_history, completed_history, completed_history_request,
+)
 from trading_bot.strategies import signals
 from trading_bot.utils.colors import colors
 import argparse
@@ -46,9 +58,13 @@ def target(value, position):
 def main() -> None:
     parser = argparse.ArgumentParser()
     add_trading_arguments(parser)
-    parser.add_argument("--long_period", type=int)
-    parser.add_argument("--short_period", type=int)
-    parser.add_argument("--hma_period", type=int)
+    parser.add_argument("--long_period", type=int,
+                        help=f"EMA long period (default {DEFAULT_LONG_PERIOD}); "
+                             "max(long_period, 3 x hma_period) must be at most 999")
+    parser.add_argument("--short_period", type=int,
+                        help=f"EMA short period, below --long_period (default {DEFAULT_SHORT_PERIOD})")
+    parser.add_argument("--hma_period", type=int,
+                        help=f"HMA period, at least 2 (default {DEFAULT_HMA_PERIOD})")
     parser.add_argument("--days", type=int)
     parser.add_argument("--time_frame", type=str)
     add_execution_arguments(parser)
@@ -57,23 +73,34 @@ def main() -> None:
     check_execution_arguments(parser, args)
     if args.time_frame and args.time_frame not in SCHEDULE_TIMEFRAMES:
         parser.error(f"--time_frame must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
+    HMA_PERIOD: int = DEFAULT_HMA_PERIOD if args.hma_period is None else args.hma_period
+    LONG_PERIOD: int = DEFAULT_LONG_PERIOD if args.long_period is None else args.long_period
+    SHORT_PERIOD: int = DEFAULT_SHORT_PERIOD if args.short_period is None else args.short_period
+    try:  # Before authentication: no broker request is made for an invalid configuration.
+        signals.check_ema_hma_periods(LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD)
+    except ValueError as error:
+        parser.error(f"invalid --long_period/--short_period/--hma_period: {error}")
+    HISTORY: int = signals.ema_hma_history(LONG_PERIOD, HMA_PERIOD)
+    try:
+        check_completed_history(HISTORY, "ema-hma max(--long_period, 3 x --hma_period)")
+    except ValueError as error:
+        parser.error(f"{error}; use a smaller --long_period or --hma_period")
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
     SYMBOL = args.symbol
 
-    HMA_PERIOD: int = args.hma_period or DEFAULT_HMA_PERIOD
     DAYS: int = args.days or DEFAULT_DAYS
-    LONG_PERIOD: int = args.long_period or DEFAULT_LONG_PERIOD
-    SHORT_PERIOD: int = args.short_period or DEFAULT_SHORT_PERIOD
     TIME_FRAME: str = args.time_frame or DEFAULT_TIME_FRAME
 
     from trading_bot.execution.single_position import SinglePositionStrategy, run
 
     def signal(api, boundary):
-        # The newest broker candles, including the one still forming (issue #11).
-        ema_result = calculate_two_ema_result(api, SYMBOL, TIME_FRAME, LONG_PERIOD, SHORT_PERIOD)
+        # Only candles completed by this boundary; None skips the cycle (issue #11).
+        closes = completed_history(api, SYMBOL, TIME_FRAME, HISTORY, boundary)
+        if closes is None:
+            return None
+        ema_result, hma_result = signals.ema_hma_signals(closes, LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD)
         print(f"{colors.YELLOW}ema_result: {ema_result}{colors.ENDC}")
-        hma_result = calculate_hma_result(api, SYMBOL, TIME_FRAME, HMA_PERIOD)
         print(f"{colors.YELLOW}hma_result: {hma_result}{colors.ENDC}")
         return ema_result, hma_result
 
@@ -81,7 +108,7 @@ def main() -> None:
         key="ema-hma", symbol=SYMBOL, size=QUANTITY,
         schedule=timeframe_to_minutes(TIME_FRAME),
         signal=signal, target=target,
-        probes=((TIME_FRAME, LONG_PERIOD), (TIME_FRAME, HMA_PERIOD * 3)),
+        probes=((TIME_FRAME, completed_history_request(HISTORY)),),  # The signal's single read.
         days=DAYS,
     )
     # Module-level names are resolved at call time, so they remain patch points.

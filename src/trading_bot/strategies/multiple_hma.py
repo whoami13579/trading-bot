@@ -6,10 +6,31 @@ inputs and the pure decision shared with the backtest (``signals.agreement_targe
 when the long-term vote and the trigger agree, hold that side (opening only when
 flat); when they disagree (including a Neutral vote), be flat.
 
-Signal inputs are unchanged by the shared execution: the newest broker candles of
-each timeframe as returned at the boundary (ending with the just-completed or the
-just-started candle, depending on broker publication timing), and a long-term vote
-that includes the long-term candle in progress. Completed-candle inputs are issue #11.
+Signal inputs (issue #11): only candles completed by the cycle boundary, as HMA uses
+(``utils.candles.completed_closes``), for both timeframes:
+
+* the long-term vote reads the newest 210 completed long-term candles. A long-term
+  candle is eligible only from its own completion boundary on: with the defaults, at
+  10:30 UTC the 04:00-08:00 HOUR_4 candle is the newest eligible one, and the
+  08:00-12:00 candle is used from the 12:00 boundary on. Between long-term
+  boundaries the same completed candle is reused at every short-term boundary;
+* the trigger reads the newest ``3 * hma_period`` completed short-term candles.
+
+The candle still forming in either timeframe is never used. When an expected
+completed candle is missing (including after the weekend reopening, until the first
+long-term candle of the new session completes), the data is malformed, or too few
+candles have completed, the cycle is skipped: no decision and no order, and an open
+position is neither closed nor changed. Misaligned candle timestamps skip the cycle
+too (strict alignment).
+
+``--hma_period`` must be at least 2 and its history fit one Capital.com price request
+(``3 * hma_period + 1`` <= 1000, so ``hma_period`` <= 333); checked before
+authentication.
+
+Timeframes: ``--long_term`` must be a whole multiple of ``--short_term``. Online,
+equal timeframes are accepted (backward compatible); the backtest requires at least
+twice the signal timeframe, so such configurations cannot be backtested, and
+online/backtest signal equivalence applies only to configurations both support.
 """
 
 from trading_bot.config.trading_config import (
@@ -19,7 +40,10 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.strategies.indicators import MULTIPLE_HISTORY, calculate_multiple, calculate_hma_result
+from trading_bot.backtesting.timeframes import MINUTES
+from trading_bot.strategies.indicators import (
+    MULTIPLE_HISTORY, check_completed_history, completed_history, completed_history_request,
+)
 from trading_bot.strategies import signals
 import argparse
 from trading_bot.utils.scheduler import SCHEDULE_TIMEFRAMES, wait_until_targets, timeframe_to_minutes
@@ -44,9 +68,14 @@ def target(value, position):
 def main() -> None:
     parser = argparse.ArgumentParser()
     add_trading_arguments(parser)
-    parser.add_argument("--long_term", type=str)
-    parser.add_argument("--hma_period", type=int)
-    parser.add_argument("--short_term", type=str)
+    parser.add_argument("--long_term", type=str,
+                        help=f"long-term vote timeframe (default {DEFAULT_LONG_TERM}): a whole multiple "
+                             "of --short_term, up to DAY. Equal timeframes run online but cannot be "
+                             "backtested (the backtest needs at least twice --short_term)")
+    parser.add_argument("--hma_period", type=int,
+                        help=f"HMA trigger period, 2 to 333 (default {DEFAULT_HMA_PERIOD})")
+    parser.add_argument("--short_term", type=str,
+                        help=f"trigger and schedule timeframe (default {DEFAULT_SHORT_TERM})")
     parser.add_argument("--days", type=int)
     add_execution_arguments(parser)
 
@@ -54,11 +83,27 @@ def main() -> None:
     check_execution_arguments(parser, args)
     if args.short_term and args.short_term not in SCHEDULE_TIMEFRAMES:
         parser.error(f"--short_term must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
+    # Completion needs a known candle duration, aligned with the short-term boundaries.
+    short, long_ = args.short_term or DEFAULT_SHORT_TERM, args.long_term or DEFAULT_LONG_TERM
+    if long_ not in MINUTES:
+        parser.error(f"--long_term must be one of {', '.join(MINUTES)}")
+    if MINUTES[long_] < MINUTES[short] or MINUTES[long_] % MINUTES[short]:
+        parser.error("--long_term must be a whole multiple of --short_term")
+    HMA_PERIOD: int = DEFAULT_HMA_PERIOD if args.hma_period is None else args.hma_period
+    # Before authentication: no broker request is made for an invalid configuration.
+    try:
+        signals.check_period(HMA_PERIOD, "--hma_period", 2)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
+        check_completed_history(HMA_PERIOD * 3, "the multiple-hma trigger (3 x --hma_period)")
+    except ValueError as error:
+        parser.error(f"{error}; use --hma_period 333 or less")
+    check_completed_history(MULTIPLE_HISTORY, "the multiple-hma long-term vote")  # Fixed: 211.
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
     SYMBOL = args.symbol
 
-    HMA_PERIOD: int = args.hma_period or DEFAULT_HMA_PERIOD
     SHORT_TERM: str = args.short_term or DEFAULT_SHORT_TERM
     DAYS: int = args.days or DEFAULT_DAYS
     LONG_TERM: str = args.long_term or DEFAULT_LONG_TERM
@@ -66,16 +111,21 @@ def main() -> None:
     from trading_bot.execution.single_position import SinglePositionStrategy, run
 
     def signal(api, boundary):
-        # The newest broker candles, including those still forming (issue #11).
-        long_term_result = calculate_multiple(api, SYMBOL, LONG_TERM)
-        short_term_result = calculate_hma_result(api, SYMBOL, SHORT_TERM, HMA_PERIOD)
-        return long_term_result, short_term_result
+        # Only candles completed by this boundary; None skips the cycle (issue #11).
+        long_closes = completed_history(api, SYMBOL, LONG_TERM, MULTIPLE_HISTORY, boundary)
+        if long_closes is None:
+            return None
+        short_closes = completed_history(api, SYMBOL, SHORT_TERM, HMA_PERIOD * 3, boundary)
+        if short_closes is None:
+            return None
+        return signals.multiple_hma_signals(long_closes, short_closes, HMA_PERIOD)
 
     strategy = SinglePositionStrategy(
         key="multiple-hma", symbol=SYMBOL, size=QUANTITY,
         schedule=timeframe_to_minutes(SHORT_TERM),
         signal=signal, target=target,
-        probes=((LONG_TERM, MULTIPLE_HISTORY), (SHORT_TERM, HMA_PERIOD * 3)),
+        probes=((LONG_TERM, completed_history_request(MULTIPLE_HISTORY)),
+                (SHORT_TERM, completed_history_request(HMA_PERIOD * 3))),
         days=DAYS,
     )
     # Module-level names are resolved at call time, so they remain patch points.

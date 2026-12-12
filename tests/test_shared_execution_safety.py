@@ -27,8 +27,9 @@ EXPECTED = {
     "moving-average": (list(range(60)), (("MINUTE", 20),), 7),
     "sma": (list(range(60)), (("MINUTE", 21),), 7),
     "hma": ([0, 30], (("MINUTE_30", 48),), 7),
-    "ema-hma": (list(range(0, 60, 5)), (("MINUTE_5", 200), ("MINUTE_5", 48)), 7),
-    "multiple-hma": ([0, 30], (("HOUR_4", 210), ("MINUTE_30", 60)), 5),
+    # Issue #11: the signal's completed-candle reads, each with one candle that may be forming.
+    "ema-hma": (list(range(0, 60, 5)), (("MINUTE_5", 201),), 7),
+    "multiple-hma": ([0, 30], (("HOUR_4", 211), ("MINUTE_30", 61)), 5),
 }
 
 

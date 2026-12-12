@@ -173,22 +173,26 @@ class ScheduledStrategyTests(unittest.TestCase):
                 stack.enter_context(
                     patch.object(module, "wait_until_targets", side_effect=wait)
                 )
-                stack.enter_context(
-                    patch.object(
-                        module,
-                        "calculate_hma_result",
-                        side_effect=lambda *args: events.append("signal") or "BUY",
-                    )
-                )
-                if name == "ema_hma":
+                if name == "hma":
                     stack.enter_context(
                         patch.object(
-                            module, "calculate_two_ema_result", return_value="BUY"
+                            module,
+                            "calculate_hma_result",
+                            side_effect=lambda *args: events.append("signal") or "BUY",
                         )
                     )
-                if name == "multiple_hma":
+                else:
+                    # Issue #11: completed-candle reads, then the shared signal pair.
                     stack.enter_context(
-                        patch.object(module, "calculate_multiple", return_value="BUY")
+                        patch.object(
+                            module,
+                            "completed_history",
+                            side_effect=lambda *args: events.append("signal") or [1.0] * args[3],
+                        )
+                    )
+                    pair = "ema_hma_signals" if name == "ema_hma" else "multiple_hma_signals"
+                    stack.enter_context(
+                        patch.object(module.signals, pair, return_value=("BUY", "BUY"))
                     )
                 stack.enter_context(redirect_stdout(io.StringIO()))
                 with self.assertRaises(EndCycle):

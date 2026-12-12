@@ -27,8 +27,8 @@ Three levels must be kept apart:
 
 | Level | moving-average, sma | ema-hma, multiple-hma | hma |
 | --- | --- | --- | --- |
-| **Signal rule** (same prices in, same BUY/SELL/flat decision out) | equivalent: same functions | equivalent: same functions | equivalent |
-| **Candle selection** (which prices go in, and when) | differs: one candle later | differs: online windows end with the forming candle | equivalent: completed candles both ways |
+| **Signal rule** (same prices in, same BUY/SELL/flat decision out) | equivalent: same functions | equivalent: same functions (`signals.ema_hma_signals`, `signals.multiple_hma_signals`) | equivalent |
+| **Candle selection** (which prices go in, and when) | differs: one candle later | equivalent: completed candles both ways (online since #11). multiple-hma: online makes no decision after the weekend reopening until the first new long-term candle completes | equivalent: completed candles both ways |
 | **Position and execution** (what the account holds afterwards) | same intended positions (stop-and-reverse both ways); **fills differ**: online uses two confirmed orders, and can end flat when a close is unconfirmed in time or a LIVE limit forbids the entry | equivalent position rule | equivalent position rule |
 | **LIVE limits** (`--max-orders`, risk limits, broker stop) | not simulated | not simulated | not simulated |
 
@@ -90,12 +90,12 @@ Dukascopy bid/ask candles and the indicative price for Yahoo data.
 
 | Item | Online (`ema_hma.py`) | Backtest |
 | --- | --- | --- |
-| Input | Close ask of the latest 200 (trend) and 48 (HMA) candles at each 5-minute boundary | Close ask of completed candles |
-| Trend | EMA(20) < EMA(200) over exactly 200 closes → SELL, else BUY | Same function (`two_ema_signal`) over the same window |
-| Trigger | HMA(16) slope over 48 closes: rising → BUY, else SELL | Same function (`hma_signal`) |
+| Input | Close ask of the newest 200 candles **completed** by each 5-minute boundary, from one read of 201 (the newest may be forming and is discarded); missing, malformed, misaligned or short history skips the cycle | Close ask of completed candles |
+| Trend | EMA(20) < EMA(200) over exactly 200 closes → SELL, else BUY | Same function (`signals.ema_hma_signals` → `two_ema_signal`) over the same window |
+| Trigger | HMA(16) slope over the newest 48 of those closes: rising → BUY, else SELL | Same function (`hma_signal`) |
 | Position | Disagreement → close; agreement → open the agreed side only when flat; an existing position is held, even an opposite one | Same rule (`agreement_target`) |
-| Parameters | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`), `--days` | `--long-period`/`--long_period`, `--short-period`/`--short_period` (must be shorter), `--hma-period`/`--hma_period`, `--time-frame`/`--time_frame` |
-| Warm-up | — | max(long, 3 × HMA) = 200 completed candles |
+| Parameters | `--long_period` (200), `--short_period` (20), `--hma_period` (16), `--time_frame` (`MINUTE_5`), `--days`; same period rules as the backtest, and max(long, 3 × HMA) ≤ 999 (one Capital.com request of at most 1,000 candles), checked before login | `--long-period`/`--long_period`, `--short-period`/`--short_period` (must be shorter), `--hma-period`/`--hma_period`, `--time-frame`/`--time_frame`; no request limit |
+| Warm-up | max(long, 3 × HMA) = 200 completed candles, or the cycle is skipped | max(long, 3 × HMA) = 200 completed candles |
 
 As in the online code, EMA(200) over exactly 200 closes equals its SMA seed.
 
@@ -103,11 +103,11 @@ As in the online code, EMA(200) over exactly 200 closes equals its SMA seed.
 
 | Item | Online (`multiple_hma.py`) | Backtest |
 | --- | --- | --- |
-| Signal timeframe | `--short_term` (`MINUTE_30`): HMA(20) slope over 60 closes | `--time-frame` (`MINUTE_30`), same `hma_signal` |
-| Long-term vote | 210 `--long_term` (`HOUR_4`) closes: six SMAs and six EMAs (10/20/30/50/100/200) against the latest close, plus an HMA(27) slope. Sum > 1 → BUY, < −1 → SELL, otherwise "Neutral" | Same function (`multiple_signal`) over the last 210 **completed** long-term candles |
+| Signal timeframe | `--short_term` (`MINUTE_30`): HMA(20) slope over the newest 60 **completed** closes (read 61) | `--time-frame` (`MINUTE_30`), same `hma_signal` |
+| Long-term vote | the newest 210 `--long_term` (`HOUR_4`) broker candles **completed** by the boundary (read 211): six SMAs and six EMAs (10/20/30/50/100/200) against the latest close, plus an HMA(27) slope. Sum > 1 → BUY, < −1 → SELL, otherwise "Neutral" | Same function (`multiple_signal`) over the last 210 **completed** long-term candles |
 | Position | Same agreement rule as ema-hma; "Neutral" never agrees, so it closes | Same rule (`agreement_target`) |
-| Parameters | `--hma_period` (20), `--short_term`, `--long_term`, `--days` | `--hma-period`/`--hma_period`, `--long-term`/`--long_term` (a whole multiple ≥ 2 of `--time-frame`), `--time-frame` |
-| Warm-up | — | max(3 × HMA, ratio × 212) signal candles: 1,696 30-minute candles for 4H (about 7 calendar weeks) |
+| Parameters | `--hma_period` (20; 2 to 333, so 3 × HMA + 1 fits one 1,000-candle request), `--short_term`, `--long_term` (a candle timeframe up to `DAY` and a whole multiple of `--short_term`, **equal allowed**), all checked before login, `--days` | `--hma-period`/`--hma_period`, `--long-term`/`--long_term` (a whole multiple **≥ 2** of `--time-frame`), `--time-frame` |
+| Warm-up | 210 completed long-term and 60 completed signal candles, or the cycle is skipped | max(3 × HMA, ratio × 212) signal candles: 1,696 30-minute candles for 4H (about 7 calendar weeks) |
 
 **Multi-timeframe alignment.** Long-term candles are aggregated from the
 completed signal-timeframe candles already in the decision window. They use the
@@ -122,8 +122,16 @@ long-term candle is used only if:
   candles count as complete when only their closed-market slots are absent.
 
 If fewer than 210 such candles exist, no decision is made and the position is
-held. This matches the online loop, where the indicator raises for lack of
-history and the cycle does nothing.
+held. This matches the online strategy, which skips the cycle when fewer than
+210 long-term candles have completed.
+
+Online (#11), the broker's own long-term candles are used, and only those
+completed by the cycle boundary: with the defaults, at 10:30 UTC the newest
+eligible HOUR_4 candle is 04:00–08:00, reused at 11:00 and 11:30, and 08:00–12:00
+is first used at 12:00. On Capital.com DEMO (read-only, 2026-12-11), HOUR_4
+candles were UTC-aligned (00, 04, …, 20) and equal to this aggregation of the
+30-minute ask candles, open and close, including the partial Friday 20:00 and
+Sunday 20:00 candles.
 
 ## Execution assumptions and known differences
 
@@ -171,20 +179,46 @@ Remaining differences, which the report warning still states:
 - **P&L:** realized and unrealized P&L follow the simulated fills. They are not
   an estimate of any account's result.
 
-### 2. Candle selection (all four): timing differs
+### 2. Candle selection: timing differs for moving-average and sma only
 
 | Strategy | Online input at a decision | Backtest input |
 | --- | --- | --- |
 | moving-average, sma | at each one-minute boundary (+2 s): the open ask of the candle that has just started (previously polled every 60 s, drifting) | the same opens of **completed** candles; decides at that candle's close, fills at the next open, one candle later |
-| ema-hma | at each 5-minute boundary (+2 s): the newest 200 and 48 candles, **ending with the candle still forming** (its close is its first quote) | the newest 200 and 48 **completed** candles |
-| multiple-hma | at each 30-minute boundary: 60 signal candles and 210 4H candles, both **ending with the candle in progress** | completed 30-minute candles, and only 4H candles that had fully closed with no missing constituent |
+| ema-hma | at each 5-minute boundary (+2 s): the newest 200 and 48 **completed** candles (`completed_closes`), stale and missing candles skipped (#11) | the newest 200 and 48 **completed** candles |
+| multiple-hma | at each 30-minute boundary (+2 s): the newest 60 completed 30-minute candles and the newest 210 broker 4H candles **completed by the boundary** (#11) | completed 30-minute candles, and only 4H candles that had fully closed with no missing constituent |
 | hma | completed candles (`completed_closes`), with stale and missing candles skipped | completed candles |
 
 The backtest never uses a candle, or a higher-timeframe candle, before it has
-closed. Look-ahead is not introduced to imitate the online timing. Switching
-ema-hma and multiple-hma to completed candles online is tracked in #11.
-`FormingCandleTests` shows that with a forming candle in the broker window, real
-EMA-HMA decisions differ.
+closed. Look-ahead is not introduced to imitate the online timing. Since #11 the
+online ema-hma and multiple-hma use completed candles too, so given the same
+completed candles they decide identically (`OnlineEquivalenceTests`,
+`test_completed_candle_signals.py`). `FormingCandleTests` keeps showing that the
+forming candle the broker returns would have changed real EMA-HMA decisions.
+
+Remaining multiple-hma differences (its report warning):
+
+- online reads the broker's long-term candles, the simulation aggregates
+  signal-timeframe candles and drops a bucket with a missing constituent. A
+  broker candle cannot reveal a missing constituent;
+- after the weekend reopening, online makes no decision until the first long-term
+  candle of the new session has completed (Sunday 22:30–23:30 UTC in winter with
+  the defaults, from 21:30 in summer), because the candle it expects does not
+  exist. The simulation already decides from Friday's last long-term candle.
+
+Timeframe compatibility: online accepts `--long_term` equal to `--short_term`
+(backward compatible); the backtester requires at least twice the signal
+timeframe and refuses equal timeframes. Such online configurations cannot be
+evaluated with the existing multiple-hma backtester, and signal equivalence is
+claimed only for configurations both support.
+
+Strict alignment (ema-hma and multiple-hma, online): every selected candle must
+start on its UTC timeframe grid and the newest completed one must be exactly the
+expected candle for the boundary; a misaligned timestamp skips the cycle
+(`misaligned_candle_data`). Gaps between aligned candles (weekends, holidays) are
+allowed. hma keeps its previous selection rule.
+
+A completed candle's close is the broker's at the time of the read (+2 s); a tick
+published later for that interval is not seen, as for hma (follow-up: issue #17).
 
 ### 3. Not simulated (all order-capable strategies)
 
@@ -289,5 +323,7 @@ explanatory `online_differences` section; it is not part of any hash.
 - The differences listed above (reversal semantics, startup artifacts,
   completed-candle timing) are modeling choices. Change them only together with
   their tests and the report warnings (`online_differences` on each adapter).
-- Follow-up: #11 (completed candles online). #9 (shared online execution) and #10
-  (confirmed online reversals) changed online behavior only, never a simulation.
+- #9 (shared online execution), #10 (confirmed online reversals) and #11
+  (completed candles online) changed online behavior only, never a simulation.
+  #11 moved the indicator windows into shared functions that both call; the
+  backtest outputs are byte-identical.

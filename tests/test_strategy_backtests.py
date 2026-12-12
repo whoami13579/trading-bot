@@ -417,6 +417,34 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(outcomes, {True, False})  # Both agreement and disagreement occur.
 
 
+def broker_payload(candles):
+    """Capital.com price rows: ``snapshotTimeUTC`` is the naive UTC interval start."""
+    return {"prices": [{"snapshotTimeUTC": c.timestamp.replace(tzinfo=None).isoformat(),
+                        "openPrice": {"ask": float(c.prices.open)},
+                        "closePrice": {"ask": float(c.prices.close)}} for c in candles]}
+
+
+def forming_after(candles, k, timeframe):
+    """``candles[:k + 1]`` plus the candle that has just started at their end: its close
+    is still its first quote (the next candle's open), as Capital.com returns it just
+    after a boundary."""
+    nxt = candles[k + 1] if k + 1 < len(candles) else candles[k]
+    start = candles[k].timestamp + duration(timeframe)
+    first = round(nxt.prices.open / PIP)
+    return candles[:k + 1] + (candle(start, first, first, timeframe),)
+
+
+def forming_aggregate(history, k, timeframe):
+    """The ``timeframe`` candle in progress just after ``history[k]`` completed, as the
+    broker shows it: built from its constituents so far plus the new forming candle."""
+    constituents = forming_after(history, k, history[0].timeframe)
+    bucket = floor_time(constituents[-1].timestamp, timeframe)
+    members = [c for c in constituents if c.timestamp >= bucket]
+    prices = OHLC(members[0].prices.open, max(c.prices.high for c in members),
+                  min(c.prices.low for c in members), members[-1].prices.close)
+    return Candle(bucket, prices, "EURUSD", timeframe, "dukascopy")
+
+
 class FakeBroker:
     """Mocked online API serving prices as of a test-controlled clock. No network.
 
@@ -428,7 +456,7 @@ class FakeBroker:
     def __init__(self, frames, clock):
         self.frames, self.clock = frames, clock
         self.positions, self.orders, self.calls = [], [], 0
-        self.confirmations = {}
+        self.confirmations, self.reads = {}, []
 
     def candles(self, timeframe, count):
         series = self.frames[timeframe](self.clock["k"])
@@ -436,9 +464,8 @@ class FakeBroker:
 
     def getHistoricalPrices(self, symbol, timeframe, count):
         self.calls += 1
-        rows = self.candles(timeframe, count)
-        return {"prices": [{"openPrice": {"ask": float(c.prices.open)},
-                            "closePrice": {"ask": float(c.prices.close)}} for c in rows]}, 200
+        self.reads.append((timeframe, count))
+        return broker_payload(self.candles(timeframe, count)), 200
 
     def getHistoricalPricesList(self, symbol, timeframe, count):
         return [float(c.prices.close) for c in self.candles(timeframe, count)]
@@ -584,10 +611,13 @@ class OnlineEquivalenceTests(unittest.TestCase):
         # The startup wait: the first windows decided nothing (no order before the crossing).
         self.assertGreater(broker.orders[0][1], 20)
 
-    def run_scheduled(self, module_name, frames, argv, cycles, first):
+    def run_scheduled(self, module_name, frames, argv, cycles, first, boundary):
+        """Drive the real strategy through the shared engine: cycle k runs at the UTC
+        boundary ``boundary(k)`` plus 2 s, for k = first .. first + cycles - 1. Returns
+        the broker-verified side after each cycle."""
         clock = {"k": first - 1}
         broker = FakeBroker(frames, clock)
-        after = []
+        after, now = [], [boundary(first - 1)]
 
         def wait(*args, **kwargs):
             if clock["k"] >= first:
@@ -595,42 +625,82 @@ class OnlineEquivalenceTests(unittest.TestCase):
             if clock["k"] - first + 1 >= cycles:
                 raise StopLoop
             clock["k"] += 1
+            now[0] = boundary(clock["k"]) + timedelta(seconds=2)
+            return boundary(clock["k"])
 
-        self.drive(module_name, broker, argv, None, wait_until_targets=wait)
+        with patch("trading_bot.utils.network_recovery._utc_now", side_effect=lambda: now[0]), \
+                redirect_stderr(io.StringIO()):
+            self.drive(module_name, broker, argv, None, wait_until_targets=wait)
         return after, broker
 
     def test_ema_hma_loop(self):
+        """Issue #11: whether the broker's response ends with the just-completed candle or
+        with the one still forming, every online decision is the completed-candle
+        backtest's decision, from one read per boundary."""
         candles = consecutive(walk(260, 21), "MINUTE_5")
         strategy = EmaHmaStrategy(long_period=40, short_period=8, hma_period=6)
         first = strategy.warmup - 1
         cycles = len(candles) - first
-        online, broker = self.run_scheduled(
-            "ema_hma", {"MINUTE_5": lambda k: candles[:k + 1]},
-            ["--long_period", "40", "--short_period", "8", "--hma_period", "6",
-             "--time_frame", "MINUTE_5"], cycles, first)
         expected = [t for _, t in sequential_targets(strategy, candles)]
-        self.assertEqual(online, expected[:len(online)])
-        self.assertEqual(len(online), cycles)
-        self.assertGreater(sum(1 for _, _, side in broker.orders if side == "CLOSE"), 2)
+        for label, frame in (("completed only", lambda k: candles[:k + 1]),
+                             ("forming served", lambda k: forming_after(candles, k, "MINUTE_5"))):
+            with self.subTest(broker=label):
+                online, broker = self.run_scheduled(
+                    "ema_hma", {"MINUTE_5": frame},
+                    ["--long_period", "40", "--short_period", "8", "--hma_period", "6",
+                     "--time_frame", "MINUTE_5"], cycles, first, lambda k: candles[k].end)
+                self.assertEqual(online, expected)
+                self.assertEqual(len(online), cycles)
+                # One history read per boundary: the 40-candle warm-up plus the forming one.
+                self.assertEqual(broker.reads, [("MINUTE_5", 41)] * cycles)
+                self.assertGreater(sum(1 for _, _, side in broker.orders if side == "CLOSE"), 2)
 
     def test_multiple_hma_loop_with_completed_long_term_candles(self):
+        """Issue #11: online uses the broker's own 4H candles once completed and the
+        completed 30m candles, with or without the forming ones in the response. At every
+        boundary where it decides, the decision is the backtest's on the same completed
+        candles. The only boundaries where it does not decide are those after the weekend
+        reopening before the first 4H candle of the new session completes (the expected
+        4H candle does not exist); the position is then unchanged."""
         strategy = MultipleHmaStrategy(hma_period=6, long_term="HOUR_4", time_frame="MINUTE_30")
         history = thirty(TUESDAY - timedelta(days=60), strategy.warmup + 120)
+        four = timedelta(hours=4)
 
-        def long_term(k):
-            # What a broker serving only completed 4H candles would return at this cycle.
-            groups = completed_groups(history[:k + 1], "HOUR_4", as_of=history[k].end)
-            return [Mock(prices=Mock(close=g[-1].prices.close)) for g in groups]
+        def completed_4h(k):
+            # What the broker's HOUR_4 history holds once history[k] has completed.
+            return completed_aggregates(history[:k + 1], "HOUR_4", as_of=history[k].end)
 
+        brokers = {
+            "completed only": {"MINUTE_30": lambda k: history[:k + 1], "HOUR_4": completed_4h},
+            "forming served": {
+                "MINUTE_30": lambda k: forming_after(history, k, "MINUTE_30"),
+                "HOUR_4": lambda k: completed_4h(k) + (forming_aggregate(history, k, "HOUR_4"),)},
+        }
         first = strategy.warmup - 1
         cycles = len(history) - first
-        online, broker = self.run_scheduled(
-            "multiple_hma", {"MINUTE_30": lambda k: history[:k + 1], "HOUR_4": long_term},
-            ["--hma_period", "6", "--short_term", "MINUTE_30", "--long_term", "HOUR_4"], cycles, first)
-        expected = [t for _, t in sequential_targets(strategy, history)]
-        self.assertEqual(online, expected[:len(online)])
-        self.assertGreater(len(set(online)), 1)
-        self.assertTrue(any(side == "CLOSE" for _, _, side in broker.orders))
+        for label, frames in brokers.items():
+            with self.subTest(broker=label):
+                online, broker = self.run_scheduled(
+                    "multiple_hma", frames,
+                    ["--hma_period", "6", "--short_term", "MINUTE_30", "--long_term", "HOUR_4"],
+                    cycles, first, lambda k: history[k].end)
+                self.assertEqual(len(online), cycles)
+                skipped = []
+                for i, (before, after) in enumerate(zip([None] + online[:-1], online)):
+                    k = first + i
+                    if completed_4h(k)[-1].end <= history[k].end - four:
+                        skipped.append(history[k].end)
+                        self.assertEqual(after, before, k)  # No decision: nothing changes.
+                    else:
+                        window = history[k + 1 - strategy.warmup:k + 1]
+                        self.assertEqual(after, strategy.target(window, before), k)
+                # Only Sunday boundaries before the Sunday 20:00 4H candle completes at 00:00.
+                self.assertTrue(skipped)
+                self.assertEqual({b.weekday() for b in skipped}, {6})
+                self.assertTrue(all(b.hour >= 21 for b in skipped))
+                self.assertGreater(len(set(online)), 1)
+                self.assertTrue(any(side == "CLOSE" for _, _, side in broker.orders))
+                self.assertEqual(set(broker.reads), {("HOUR_4", MULTIPLE_HISTORY + 1), ("MINUTE_30", 19)})
 
 
 class FakeProvider:

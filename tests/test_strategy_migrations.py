@@ -18,6 +18,7 @@ from trading_bot.risk import live_execution
 from trading_bot.strategies import ema_hma, moving_average, multiple_hma, registry, sma
 from trading_bot.api.models import TradingPosition
 from trading_bot.strategies.signals import price_average
+from datetime import datetime, timedelta, timezone
 
 
 class StartupReached(BaseException):
@@ -37,7 +38,9 @@ def run_main(module, argv, api, waits, **patches):
         factory = stack.enter_context(patch.object(module, "create_trading_api", return_value=api))
         stack.enter_context(patch.object(module, "wait_until_targets", side_effect=waits))
         for name, value in patches.items():
-            stack.enter_context(patch.object(module, name, value))
+            owner, _, attribute = name.rpartition(".")  # "signals.x" patches module.signals.x.
+            stack.enter_context(patch.object(getattr(module, owner) if owner else module,
+                                             attribute, value))
         stdout = stack.enter_context(redirect_stdout(io.StringIO()))
         stack.enter_context(redirect_stderr(io.StringIO()))
         try:
@@ -279,9 +282,15 @@ class AgreementStrategyTests(unittest.TestCase):
             case.doCleanups()
 
 
+def signal_patches(signal_function, value):
+    """Completed-candle reads and their (trend, trigger) pair, without broker data."""
+    return {"completed_history": Mock(side_effect=lambda api, symbol, tf, count, boundary:
+                                      [1.0] * count),
+            f"signals.{signal_function}": Mock(return_value=value)}
+
+
 class EmaHmaMigrationTests(AgreementStrategyTests):
-    AGREE = {"calculate_two_ema_result": Mock(return_value="BUY"),
-             "calculate_hma_result": Mock(return_value="BUY")}
+    AGREE = signal_patches("ema_hma_signals", ("BUY", "BUY"))
 
     def test_decision_is_the_backtest_agreement_rule(self):
         self.assertEqual(ema_hma.target(("BUY", "BUY"), None), "BUY")
@@ -294,32 +303,34 @@ class EmaHmaMigrationTests(AgreementStrategyTests):
         self.assertEqual(raised.code, 2)
         factory.assert_not_called()
 
-    def test_read_only_reads_both_signal_windows_and_never_orders(self):
+    def test_read_only_reads_the_signal_window_and_never_orders(self):
         api = Mock()
-        api.getHistoricalPrices.return_value = ({"prices": [{}] * 200}, 200)
+        api.getHistoricalPrices.return_value = ({"prices": [{}] * 201}, 200)
         raised, _, _ = run_main(ema_hma, ["--read-only", "--cycles", "1"], api, [None])
         self.assertIsNone(raised)
+        # Issue #11: one read serves both indicators: the 200-candle warm-up plus the
+        # candle that may still be forming (previously two reads, of 200 and 48).
         self.assertEqual([c.args for c in api.getHistoricalPrices.call_args_list],
-                         [("EURUSD", "MINUTE_5", 200), ("EURUSD", "MINUTE_5", 48)])
+                         [("EURUSD", "MINUTE_5", 201)])
         for method in ("createPosition", "closePosition", "getAllPositionsList"):
             getattr(api, method).assert_not_called()
 
-    def test_signal_inputs_still_end_with_the_forming_candle(self):
+    def test_signal_inputs_are_the_completed_candles_of_the_boundary(self):
         api = Mock()
-        api.getHistoricalPricesList.return_value = [1.0] * 200
         api.getAllPositionsList.return_value = []
         api.createPosition.return_value = ({"dealReference": "r1"}, 200)
-        raised, _, _ = run_main(ema_hma, ["--cycles", "1"], api, [None])
+        history = Mock(return_value=[1.0] * 200)
+        raised, _, _ = run_main(ema_hma, ["--cycles", "1"], api, [None], completed_history=history)
         self.assertIsNone(raised)
-        # getHistoricalPricesList (newest candles, forming one included), never the
-        # completed-candle selection with a boundary (issue #11).
-        self.assertEqual([c.args for c in api.getHistoricalPricesList.call_args_list],
-                         [("EURUSD", "MINUTE_5", 200), ("EURUSD", "MINUTE_5", 48)])
-        api.getHistoricalPrices.assert_not_called()
+        # The completed-candle selection bound to this cycle's boundary (issue #11), one
+        # read for both indicators; never the newest candles including the forming one.
+        (client, symbol, timeframe, count, boundary), = [c.args for c in history.call_args_list]
+        self.assertEqual((client, symbol, timeframe, count), (api, "EURUSD", "MINUTE_5", 200))
+        self.assertIsNotNone(boundary.tzinfo)
+        api.getHistoricalPricesList.assert_not_called()
 
     def test_disagreement_closes_only_owned_positions(self):
-        self.assert_owned_only(ema_hma, {"calculate_two_ema_result": Mock(return_value="BUY"),
-                                         "calculate_hma_result": Mock(return_value="SELL")})
+        self.assert_owned_only(ema_hma, signal_patches("ema_hma_signals", ("BUY", "SELL")))
         self.assert_owned_only(ema_hma, self.AGREE)
 
     def test_live_entry_goes_through_the_gate(self):
@@ -327,8 +338,7 @@ class EmaHmaMigrationTests(AgreementStrategyTests):
 
 
 class MultipleHmaMigrationTests(AgreementStrategyTests):
-    AGREE = {"calculate_multiple": Mock(return_value="BUY"),
-             "calculate_hma_result": Mock(return_value="BUY")}
+    AGREE = signal_patches("multiple_hma_signals", ("BUY", "BUY"))
 
     def test_decision_is_the_backtest_agreement_rule(self):
         self.assertEqual(multiple_hma.target(("BUY", "BUY"), None), "BUY")
@@ -341,8 +351,9 @@ class MultipleHmaMigrationTests(AgreementStrategyTests):
         api.getHistoricalPrices.return_value = ({"prices": [{}] * 210}, 200)
         raised, _, _ = run_main(multiple_hma, ["--read-only", "--cycles", "1"], api, [None])
         self.assertIsNone(raised)
+        # Each window plus the candle that may still be forming (issue #11).
         self.assertEqual([c.args for c in api.getHistoricalPrices.call_args_list],
-                         [("EURUSD", "HOUR_4", 210), ("EURUSD", "MINUTE_30", 60)])
+                         [("EURUSD", "HOUR_4", 211), ("EURUSD", "MINUTE_30", 61)])
         api.is_market_open.assert_called_once_with()  # Five trading days by default.
         with patch.object(multiple_hma, "wait_until_targets") as wait, \
                 patch.object(multiple_hma, "create_trading_api", return_value=api), \
@@ -356,29 +367,51 @@ class MultipleHmaMigrationTests(AgreementStrategyTests):
         self.assertEqual(raised.code, 2)
         factory.assert_not_called()
 
-    def test_long_term_vote_still_reads_the_newest_long_term_candles(self):
+    def test_long_term_vote_reads_completed_long_term_candles_of_the_boundary(self):
         api = Mock()
-        api.getHistoricalPricesList.side_effect = lambda symbol, tf, count: [1.0] * count
         api.getAllPositionsList.return_value = []
         api.createPosition.return_value = ({"dealReference": "r1"}, 200)
-        raised, _, _ = run_main(multiple_hma, ["--cycles", "1", "--days", "7"], api, [None])
+        history = Mock(side_effect=lambda client, symbol, tf, count, boundary: [1.0] * count)
+        raised, _, _ = run_main(multiple_hma, ["--cycles", "1", "--days", "7"], api, [None],
+                                completed_history=history)
         self.assertIsNone(raised)
-        self.assertEqual([c.args for c in api.getHistoricalPricesList.call_args_list],
-                         [("EURUSD", "HOUR_4", 210), ("EURUSD", "MINUTE_30", 60)])
+        # Both timeframes through the completed-candle selection, bound to the same
+        # boundary (issue #11); never the newest candles including the forming ones.
+        calls = [c.args for c in history.call_args_list]
+        self.assertEqual([c[1:4] for c in calls], [("EURUSD", "HOUR_4", 210), ("EURUSD", "MINUTE_30", 60)])
+        self.assertIs(calls[0][4], calls[1][4])
+        api.getHistoricalPricesList.assert_not_called()
 
     def test_insufficient_long_term_history_makes_no_decision(self):
         api = Mock()
-        api.getHistoricalPricesList.side_effect = lambda symbol, tf, count: [1.0] * 50
-        raised, _, out = run_main(multiple_hma, ["--cycles", "1", "--days", "7"], api, [None])
+        boundary = datetime(2026, 11, 17, 10, 30, tzinfo=timezone.utc)
+        step = timedelta(hours=4)
+        api.getHistoricalPrices.side_effect = lambda symbol, tf, count: ({"prices": [
+            {"snapshotTimeUTC": (datetime(2026, 11, 17, 4) - (49 - i) * step).isoformat(),
+             "closePrice": {"ask": 1.0}} for i in range(50)]}, 200)
+        with patch("trading_bot.utils.network_recovery._utc_now",
+                   return_value=boundary + timedelta(seconds=2)), \
+                self.assertLogs("trading_bot", level="WARNING") as logs:
+            raised, _, out = run_main(multiple_hma, ["--cycles", "1", "--days", "7"], api, [boundary])
         self.assertIsNone(raised)
-        self.assertIn("Error in main loop", out)  # As before: the cycle does nothing.
+        self.assertNotIn("Error in main loop", out)  # A clean skip, not an indicator error.
+        self.assertIn("reason=insufficient_completed_history timeframe=HOUR_4", "\n".join(logs.output))
+        self.assertIn("completed_candles=50 required=210", "\n".join(logs.output))
         api.getAllPositionsList.assert_not_called()
         api.createPosition.assert_not_called()
 
     def test_disagreement_closes_only_owned_positions(self):
-        self.assert_owned_only(multiple_hma, {"calculate_multiple": Mock(return_value="Neutral"),
-                                              "calculate_hma_result": Mock(return_value="SELL")})
+        self.assert_owned_only(multiple_hma, signal_patches("multiple_hma_signals", ("Neutral", "SELL")))
         self.assert_owned_only(multiple_hma, self.AGREE)
+
+    def test_long_term_timeframe_is_validated_before_authentication(self):
+        # Completion needs a known duration that is a whole multiple of the short term.
+        for argv in (["--long_term", "HOUR_2"], ["--long_term", "WEEK"],
+                     ["--long_term", "MINUTE_5"], ["--long_term", "MINUTE_15", "--short_term", "MINUTE_30"]):
+            with self.subTest(argv=argv):
+                raised, factory, _ = run_main(multiple_hma, argv, Mock(), [])
+                self.assertEqual(raised.code, 2)
+                factory.assert_not_called()
 
     def test_live_entry_goes_through_the_gate(self):
         case = LiveGateCase("setUp")

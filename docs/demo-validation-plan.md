@@ -97,7 +97,9 @@ happen within the run), default `--hma-period 16` and `--direction BUY`.
 
 Options: `--time_frame MINUTE_5`. Signal inputs are still the newest broker
 candles, which end with the just-completed or the forming candle depending on
-broker timing (#11); record decisions for comparison only.
+broker timing (#11); record decisions for comparison only. (Superseded by #11:
+both strategies now use completed candles; see the
+[completed-candle validation report](completed-candle-validation-report.md).)
 
 | Step | Action | Pass |
 | --- | --- | --- |
@@ -110,7 +112,7 @@ broker timing (#11); record decisions for comparison only.
 ### 3. multiple-hma
 
 Options: `--short_term MINUTE_30 --long_term HOUR_4 --days 7`. The 4H vote still
-includes the 4H candle in progress (#11).
+includes the 4H candle in progress (#11; superseded, see above).
 
 | Step | Action | Pass |
 | --- | --- | --- |

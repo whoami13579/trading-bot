@@ -90,7 +90,7 @@ Strategy-specific:
 | | HMA | EMA-HMA | Multiple-HMA | SMA | Moving average |
 | --- | --- | --- | --- | --- | --- |
 | Schedule | `--time-frame` (30 min) or `--schedule-time-frame` | `--time_frame` (5 min) | `--short_term` (30 min) | 1 min | 1 min |
-| Signal input | completed candles only; a missing expected candle skips the cycle | newest broker candles as returned at the boundary: they end with the just-completed or the just-started candle, depending on broker publication timing (#11) | as EMA-HMA per timeframe; the 4H vote includes the 4H candle in progress (#11) | newest 21 ask opens (the just-started candle's open is a known price) | newest 20 ask opens, after a startup wait |
+| Signal input | completed candles only; a missing expected candle skips the cycle | completed candles only (#11): one read serves the EMA trend and the HMA trigger; a missing expected candle or short history skips the cycle | completed candles of each timeframe (#11); a 4H candle only from the boundary at which it completes; a missing expected candle in either skips the cycle | newest 21 ask opens (the just-started candle's open is a known price) | newest 20 ask opens, after a startup wait |
 | Decision | configured side / flat | agreement holds that side; disagreement is flat | agreement holds that side; disagreement or Neutral is flat | stop-and-reverse | as SMA |
 | Reversal policy | `REFUSE_REVERSAL` (never requested) | `REFUSE_REVERSAL` (never requested) | `REFUSE_REVERSAL` (never requested) | `STOP_AND_REVERSE`: confirmed close, then open (#10) | as SMA |
 | Market hours | `--days` (7) | `--days` (7) | `--days` (5: waits while closed) | always | always |
@@ -194,8 +194,10 @@ reconciliation, and LIVE never resumes automatically. A DEMO order acknowledged 
 reflects it. The confirmation is polled between boundaries, and trading stops for manual
 reconciliation if the order is unresolved 300 seconds after it was acknowledged. This
 holds across reconnection but not across a process restart. Every exit with such an order
-warns to reconcile before restarting. HMA signals use only the completed candle expected
-for each boundary (EMA-HMA and Multiple-HMA: issue #11). The LIVE gate rechecks
+warns to reconcile before restarting. HMA, EMA-HMA and Multiple-HMA signals use only
+candles completed by the boundary and require the completed candle expected for it
+(EMA-HMA and Multiple-HMA since issue #11); an unavailable signal makes no decision, so
+an open position is never closed for lack of data. The LIVE gate rechecks
 `--max-signal-delay` after its broker reads, immediately before sending. An expired cycle sends nothing, leaves no pending intent and
 uses no order or charge allowance. See [network recovery](network-recovery.md).
 

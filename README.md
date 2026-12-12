@@ -57,8 +57,9 @@ necessarily its online candle timing, order execution or LIVE limits:
   closure, then opens the other side (#10). The two legs fill separately, and an
   unconfirmed close or a LIVE limit can leave the online run flat. With the LIVE
   default `--max-orders 1`, the first LIVE reversal only closes and stops;
-- ema-hma and multiple-hma use completed candles, while online they read the
-  forming candle (#11).
+- ema-hma and multiple-hma use completed candles both in backtests and online
+  (#11). Online, multiple-hma uses the broker's own 4H candles, and after the
+  weekend reopening it makes no decision until the first new 4H candle completes.
 
 Every affected report states these differences. All five order-capable
 strategies share one online lifecycle, the
