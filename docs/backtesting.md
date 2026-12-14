@@ -29,9 +29,11 @@ uv run tb-backtest --strategy hma --end 2026-11-12
 ```
 
 The original spellings remain supported with the same defaults and numbers:
-`uv run hma.py --backtest [options]`, `uv run scripts/backtest.py [options]` and
-`trading-bot-backtest [options]`. `tb-trade` refuses `--backtest` and the other
-simulation options, so a historical simulation can never start a trading session.
+`uv run trading-bot-hma --backtest [options]`, `uv run scripts/backtest.py [options]`
+and `trading-bot-backtest [options]`. The root `hma.py` wrapper was removed; its
+`uv run hma.py --backtest` is now `uv run tb-backtest --strategy hma`. `tb-trade`
+refuses `--backtest` and the other simulation options, so a historical simulation
+can never start a trading session.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -205,7 +207,7 @@ src/trading_bot/backtesting/
   runner.py         plan -> data -> simulate -> report pipeline used by every CLI
   evaluation.py     Walk-forward windows, frozen holdouts, stage registry, hashes
   reporting.py      Standard report, JSON/CSV and interactive equity chart
-  cli.py            Unified historical-only CLI (and hma.py --backtest options)
+  cli.py            Unified historical-only CLI (and trading-bot-hma --backtest options)
   study_data.py     Donchian snapshot acquisition/verification
   study_engine.py   Research cost cases, rollover financing, snapshot frames
   donchian_study.py Preregistered staged Donchian study
@@ -218,8 +220,9 @@ Data acquisition and portfolio accounting remain reusable.
 `strategies/backtest.py` preserves old supplied-price functions over this same
 engine/ledger. That deprecated one-unit quote-buffer interface intentionally retains
 its old optimistic same-observation fills and two-sided reversal semantics; it is
-not the new historical HMA mode. `test_strategy.py` still maps to the authenticated
-read-only `tools/history_probe.py`; `test.py` is unchanged.
+not the new historical HMA mode. The authenticated read-only diagnostic formerly
+run as root `test_strategy.py` runs as `uv run python -m trading_bot.tools.history_probe`
+(`tools/history_probe.py`); `test.py` is unchanged.
 
 The only added direct runtime dependency is `yfinance>=0.2.66,<2` (locked at 1.8.0),
 with its locked transitive dependencies. Dukascopy reuses requests. Python >=3.12
@@ -257,6 +260,9 @@ omits unknown spread. Both passed strict target-interval checks. Dukascopy repor
 77 absent source-minute slots inside used aggregate candles without inventing
 quotes. Additional real Dukascopy runs covered MINUTE_5 (6,324 performance candles,
 395 closed trades, final balance/equity $999.0020), SELL mode and custom capital/size.
+
+Recorded commands (the root `hma.py` was removed later; `uv run trading-bot-hma --backtest …`
+runs the same code with the same options today):
 
 ```bash
 uv run hma.py --backtest --end 2026-11-12

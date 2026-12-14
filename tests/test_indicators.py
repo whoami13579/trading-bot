@@ -3,8 +3,8 @@ from statistics import fmean
 import unittest
 from unittest.mock import Mock, patch
 
-import indicators
-from sma import calculate_sma as strategy_sma
+from trading_bot.strategies import indicators
+from trading_bot.strategies.sma import calculate_sma as strategy_sma
 from reference_indicators import ema, hma_tail, multiple_signal, wma
 
 

@@ -71,7 +71,7 @@ execution. The CLI never changes an unsupported size or instrument silently.
 
 ### Network retry and recovery (HMA)
 
-`tb-trade --strategy hma` (and the legacy `hma.py`/`trading-bot-hma`) accepts
+`tb-trade --strategy hma` (and the legacy `trading-bot-hma`) accepts
 `--network-retries` (default 3), `--network-retry-delay` (2s),
 `--network-retry-max-delay` (30s), `--network-retry-jitter` (0.2),
 `--recovery-interval` (60s), `--max-outage` (0 = unlimited), `--max-signal-delay`

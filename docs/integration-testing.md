@@ -9,28 +9,30 @@
 | DEMO read-only | `uv run tb-demo-roundtrip --read-only`, `uv run tb-demo-readonly`, `uv run tb-trade --strategy hma --read-only` | Authenticated DEMO reads, no orders |
 | LIVE read-only | `uv run tb-live-preflight --REAL` | Authenticated LIVE preflight, no orders |
 | Historical simulation | `uv run tb-backtest --strategy NAME` (all seven strategies) | Public Dukascopy/Yahoo history or a local snapshot only; no broker access or orders |
-| Legacy history diagnostic | `uv run test_strategy.py` | Authenticated read-only broker history, then legacy quote simulation |
+| Legacy history diagnostic | `uv run python -m trading_bot.tools.history_probe` | Authenticated read-only broker history, then legacy quote simulation |
 | DEMO order execution | `uv run tb-demo-roundtrip`; `uv run tb-trade --strategy NAME` without `--REAL`; `test.py` | Orders; separate authorization required during maintenance |
 | LIVE order execution | `tb-trade --strategy NAME --REAL`; `tb-demo-roundtrip --REAL`; explicit legacy LIVE execution flags below | Real-money orders subject to existing gates; never run during refactoring |
 
 Each `tb-*` command has an original equivalent that still works: the
-`trading-bot-*` console command, the `scripts/*.py` wrapper, or the root script.
-For example, `scripts/check_offline.py`, `scripts/demo_roundtrip.py` and
-`test_api_key.py`, `scripts/live_preflight.py` and `test_live_api.py`,
-`hma.py --backtest` and `scripts/backtest.py`, and `hma.py` and
-`trading-bot-hma` for `tb-trade --strategy hma`. See the
+`trading-bot-*` console command or the `scripts/*.py` wrapper. For example,
+`scripts/check_offline.py`, `scripts/demo_roundtrip.py`, `scripts/live_preflight.py`,
+`scripts/backtest.py`, and `trading-bot-hma` for `tb-trade --strategy hma`. See the
 [CLI migration table](cli.md#backward-compatible-commands-and-migration).
-The procedures below keep the original spellings in which they were recorded.
+The former root scripts were removed: `test_api_key.py` is now `tb-demo-roundtrip`,
+`test_live_api.py` is `tb-live-preflight` and `test_strategy.py` is
+`python -m trading_bot.tools.history_probe`, each the same code with the same
+arguments ([removed root-level modules](cli.md#removed-root-level-modules)). The
+procedures below use the supported spellings.
 
 The ping command is a repeating service loop; `--help` alone is used in offline
-validation. `test.py` and `test_api_key.py` are executable integration tools, not
+validation. `test.py` and `tb-demo-roundtrip` are executable integration tools, not
 unit tests. Never discover `test*.py` across the repository root.
 
 Paths `scripts/demo_roundtrip.py`, `scripts/live_preflight.py`, and
 `scripts/ping_service.py` retain the old argument and environment selection
 behavior. `scripts/backtest.py` now runs the isolated historical provider CLI and
-rejects broker environment/account options. The old root `test_strategy.py`
-diagnostic remains available through `trading_bot.tools.history_probe`.
+rejects broker environment/account options. The removed root `test_strategy.py`
+diagnostic remains available as `uv run python -m trading_bot.tools.history_probe`.
 See [historical backtesting](backtesting.md) for deterministic tests and real-data results.
 
 ## DNS failures and safe connectivity checks
@@ -49,11 +51,11 @@ curl --noproxy '*' --connect-timeout 5 --max-time 20 --fail --silent --show-erro
   https://demo-api-capital.backend-capital.com/api/v1/time
 ```
 
-`test_api_key.py` remains order-capable by default. To authenticate and preflight
+`tb-demo-roundtrip` remains order-capable by default. To authenticate and preflight
 without any orders, use **only** its DEMO read-only mode:
 
 ```bash
-uv run test_api_key.py --read-only
+uv run tb-demo-roundtrip --read-only
 ```
 
 `test.py` submits a SELL after successful authentication; do not use it to test
@@ -144,7 +146,7 @@ succeeded after DEMO account creation.
 
 ## BUY and SELL integration test
 
-`test_api_key.py` is an order-executing integration test. It defaults to **EURUSD,
+`tb-demo-roundtrip` is an order-executing integration test. It defaults to **EURUSD,
 size 100, DEMO**. It authenticates and verifies the active account and instrument,
 opens one BUY, confirms acceptance and the exact resulting position, closes that
 position, and verifies closure. Only after that cycle succeeds does it perform
@@ -154,13 +156,13 @@ identifies affected positions separately from the order ID.
 
 ```bash
 # DEMO: submits one BUY/close and one SELL/close
-.venv/bin/python test_api_key.py
+uv run tb-demo-roundtrip
 
 # LIVE: real money; one terminal confirmation after risk preflight
-.venv/bin/python test_api_key.py --REAL
+uv run tb-demo-roundtrip --REAL
 
 # Read-only credential/account/market checks; no orders
-.venv/bin/python test_api_key.py --read-only
+uv run tb-demo-roundtrip --read-only
 ```
 
 `--real` remains an alias, and the legacy `--environment live` explicit selector
@@ -257,7 +259,7 @@ the correct opposite direction and size; an echoed reference alone is insufficie
 Safely display the saved result without credentials, network requests or orders:
 
 ```bash
-uv run test_api_key.py --report-only
+uv run tb-demo-roundtrip --report-only
 ```
 
 Saved position data is historical, and this command does not fetch new financial
@@ -283,17 +285,17 @@ submitted while implementing this workflow.
 
 ## LIVE preflight and user-run test
 
-`test_live_api.py` and `test_api_key.py` use the same permission-600 `.env`.
-`test_live_api.py` defaults to DEMO read-only checks, and `--REAL` or `--real`
-selects its read-only LIVE checker. `test_api_key.py` defaults to the BUY/SELL
+`tb-live-preflight` and `tb-demo-roundtrip` use the same permission-600 `.env`.
+`tb-live-preflight` defaults to DEMO read-only checks, and `--REAL` or `--real`
+selects its read-only LIVE checker. `tb-demo-roundtrip` defaults to the BUY/SELL
 trading workflow above; add `--read-only` for diagnostic use. The legacy `--environment live` explicit selector remains supported.
 Conflicting selectors are rejected, and authentication failures never reroute. The following commands perform authentication and reads only:
 
 ```bash
 # Explicit DEMO read-only checks
-.venv/bin/python test_api_key.py --read-only
+uv run tb-demo-roundtrip --read-only
 # Explicit LIVE selection; orders remain disabled.
-.venv/bin/python test_live_api.py --REAL
+uv run tb-live-preflight --REAL
 ```
 
 The LIVE preflight checks authentication tokens, ping, session/account identity,
@@ -319,7 +321,7 @@ LIVE results/state are under Git-ignored `.live-integration/`; DEMO uses
 `.demo-integration/`.
 Successful read-only API checks are reported separately from trade readiness.
 
-The older single-BUY `test_live_api.py` execution path still requires `--REAL` (or the legacy
+The older single-BUY `tb-live-preflight` execution path still requires `--REAL` (or the legacy
 `--environment live`), `--execute-live-trade`,
 user-chosen `--max-margin`, `--max-exposure`, and `--max-charges` in USD (USD accounts only), a verified private fee profile,
 explicit account selection when needed, and an exact fresh phrase typed in a TTY.

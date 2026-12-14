@@ -8,11 +8,11 @@ implementations as the original commands:
 
 | Strategy | Preferred command | Original commands |
 | --- | --- | --- |
-| Moving average | `tb-trade --strategy moving-average` | `trading-bot-moving-average`, `main.py` |
-| SMA | `tb-trade --strategy sma` | `trading-bot-sma`, `sma.py` |
-| HMA | `tb-trade --strategy hma` | `trading-bot-hma`, `hma.py` |
-| EMA/HMA | `tb-trade --strategy ema-hma` | `trading-bot-ema-hma`, `ema_hma.py` |
-| Multiple HMA | `tb-trade --strategy multiple-hma` | `trading-bot-multiple-hma`, `multiple_hma.py` |
+| Moving average | `tb-trade --strategy moving-average` | `trading-bot-moving-average` |
+| SMA | `tb-trade --strategy sma` | `trading-bot-sma` |
+| HMA | `tb-trade --strategy hma` | `trading-bot-hma` |
+| EMA/HMA | `tb-trade --strategy ema-hma` | `trading-bot-ema-hma` |
+| Multiple HMA | `tb-trade --strategy multiple-hma` | `trading-bot-multiple-hma` |
 | Single SELL order | — (not a strategy) | `test.py` |
 
 **`test.py` submits an order; it is not an offline test.** Existing SMA, EMA, HMA,
@@ -30,7 +30,8 @@ uv run tb-trade --strategy hma --REAL
 ```
 
 The same invocation works with the other strategies and the original commands
-(`.venv/bin/python hma.py --REAL` remains equivalent). `--real` remains an alias
+(`uv run trading-bot-hma --REAL` remains equivalent; the root `hma.py` and the
+other root strategy wrappers were removed). `--real` remains an alias
 for `--REAL`. All accept optional instrument and size overrides:
 
 ```bash
@@ -208,16 +209,16 @@ or holding costs can exceed estimates. Entry-time risk limits do not guarantee a
 maximum loss or run a background liquidation service. A broker stop that closes a
 position can leave a journal requiring manual reconciliation before a new entry.
 
-`ping_service.py` and `test_strategy.py` remain read-only despite supporting the
-environment selectors. The latter simulates historical signals and never arms an
+`tb-ping` and `python -m trading_bot.tools.history_probe` (formerly `ping_service.py`
+and `test_strategy.py`) remain read-only despite supporting the environment selectors. The latter simulates historical signals and never arms an
 execution gate. DEMO-specific diagnostics, utility modules and `tests/` remain
-nontrading. The separate `test_live_api.py --execute-live-trade` integration test
+nontrading. The separate `tb-live-preflight --execute-live-trade` integration test
 retains its deliberate one-off limits and terminal confirmation; it is not the
 normal automated strategy path described here.
 
 ## LIVE fee review and transaction-charge limit
 
-The older `test_live_api.py` checker requires an explicit `--max-charges` cap, including estimated
+The older `tb-live-preflight` checker (formerly `test_live_api.py`) requires an explicit `--max-charges` cap, including estimated
 roundtrip spread, commissions, conversion and other applicable transaction charges.
 It checks all three limits before terminal confirmation and again after refreshing
 the market/account snapshot. A missing cap, unknown fee, non-USD account, exceeded
@@ -235,7 +236,7 @@ mode 600 and specify legal entity, client classification and EURUSD scope.
 Safe refresh with the requested USD limits (no orders):
 
 ```bash
-.venv/bin/python test_live_api.py --environment live --max-margin 5 --max-exposure 120 --max-charges 1
+uv run tb-live-preflight --environment live --max-margin 5 --max-exposure 120 --max-charges 1
 ```
 
 After full fee verification, the account holder can run the same command with

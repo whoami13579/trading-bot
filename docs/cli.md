@@ -110,8 +110,8 @@ Rules:
   `--snapshot`, `--execution-model`, …) and parameters of other strategies (for
   example `--hma-period` for sma). When only the spelling differs, the message names
   the trading spelling: ema-hma trades with `--long_period`, not `--long-period`.
-- `tb-trade --strategy hma --help` omits `hma.py`'s `--backtest` options, which
-  tb-trade refuses; `trading-bot-hma --help` and `hma.py --help` still list them.
+- `tb-trade --strategy hma --help` omits `trading-bot-hma`'s `--backtest` options,
+  which tb-trade refuses; `trading-bot-hma --help` still lists them.
 - Exit status is the strategy's own: argparse errors exit with 2, and strategies
   keep their documented stop codes.
 
@@ -251,27 +251,58 @@ See [historical backtesting](backtesting.md), the
 
 ## Backward-compatible commands and migration
 
-Every earlier command still works with its original arguments, defaults and
-behavior. No legacy command was removed.
+Every `trading-bot-*` console command and `scripts/` wrapper still works with its
+original arguments, defaults and behavior. The root-level compatibility modules
+were removed (see [below](#removed-root-level-modules)).
 
 | Earlier command | Preferred command |
 | --- | --- |
-| `trading-bot-hma`, `uv run hma.py` | `tb-trade --strategy hma` |
-| `trading-bot-sma`, `uv run sma.py` | `tb-trade --strategy sma` |
-| `trading-bot-ema-hma`, `uv run ema_hma.py` | `tb-trade --strategy ema-hma` |
-| `trading-bot-multiple-hma`, `uv run multiple_hma.py` | `tb-trade --strategy multiple-hma` |
-| `trading-bot-moving-average`, `uv run main.py` | `tb-trade --strategy moving-average` |
+| `trading-bot-hma` | `tb-trade --strategy hma` |
+| `trading-bot-sma` | `tb-trade --strategy sma` |
+| `trading-bot-ema-hma` | `tb-trade --strategy ema-hma` |
+| `trading-bot-multiple-hma` | `tb-trade --strategy multiple-hma` |
+| `trading-bot-moving-average` | `tb-trade --strategy moving-average` |
 | `… --REAL` / `… --real` on any of the above | `tb-trade --strategy NAME --REAL` |
 | `trading-bot-backtest`, `uv run scripts/backtest.py` | `tb-backtest` |
-| `uv run hma.py --backtest …` | `tb-backtest --strategy hma …` |
+| `trading-bot-hma --backtest …` | `tb-backtest --strategy hma …` |
 | `uv run src/trading_bot/strategies/donchian.py --backtest` | `tb-backtest --strategy donchian` (same numbers; also saves report files) |
 | `trading-bot-check-offline`, `uv run scripts/check_offline.py` | `tb-check-offline` |
 | `trading-bot-check-environment`, `uv run scripts/check_environment.py` | `tb-check-environment` |
 | `trading-bot-demo-readonly`, `uv run scripts/demo_readonly.py` | `tb-demo-readonly` |
 | `trading-bot-diagnose-demo-auth`, `uv run scripts/diagnose_demo_auth.py` | `tb-diagnose-demo-auth` |
-| `trading-bot-demo-roundtrip`, `uv run scripts/demo_roundtrip.py`, `uv run test_api_key.py` | `tb-demo-roundtrip` |
-| `trading-bot-live-preflight`, `uv run scripts/live_preflight.py`, `uv run test_live_api.py` | `tb-live-preflight` |
-| `trading-bot-ping`, `uv run scripts/ping_service.py`, `uv run ping_service.py` | `tb-ping` |
+| `trading-bot-demo-roundtrip`, `uv run scripts/demo_roundtrip.py` | `tb-demo-roundtrip` |
+| `trading-bot-live-preflight`, `uv run scripts/live_preflight.py` | `tb-live-preflight` |
+| `trading-bot-ping`, `uv run scripts/ping_service.py` | `tb-ping` |
+
+### Removed root-level modules
+
+The 14 root-level compatibility modules were removed (issue #18). They only
+re-exported `trading_bot` modules, so the replacements below run the same code with
+the same arguments and defaults. Running or importing the old files is no longer
+supported. `test.py` remains in the root, unchanged.
+
+| Removed command | Supported replacement |
+| --- | --- |
+| `uv run main.py` | `uv run tb-trade --strategy moving-average` |
+| `uv run sma.py` | `uv run tb-trade --strategy sma` |
+| `uv run hma.py` | `uv run tb-trade --strategy hma` |
+| `uv run ema_hma.py` | `uv run tb-trade --strategy ema-hma` |
+| `uv run multiple_hma.py` | `uv run tb-trade --strategy multiple-hma` |
+| `uv run hma.py --backtest` | `uv run tb-backtest --strategy hma` |
+| `uv run ping_service.py` | `uv run tb-ping` |
+| `uv run test_api_key.py` | `uv run tb-demo-roundtrip` |
+| `uv run test_live_api.py` | `uv run tb-live-preflight` |
+| `uv run test_strategy.py` | `uv run python -m trading_bot.tools.history_probe` |
+
+| Removed import | Canonical import |
+| --- | --- |
+| `from TradingApi import TradingApi` | `from trading_bot.api.client import TradingApi` |
+| `tradingPosition` | `trading_bot.api.models` |
+| `colors`, `scheduler` | `trading_bot.utils.colors`, `trading_bot.utils.scheduler` |
+| `import indicators` | `from trading_bot.strategies import indicators` |
+| `from sma import calculate_sma` | `from trading_bot.strategies.sma import calculate_sma` |
+| `main`, `hma`, `ema_hma`, `multiple_hma` | `trading_bot.strategies.moving_average`, `.hma`, `.ema_hma`, `.multiple_hma` |
+| `ping_service`, `test_api_key`, `test_live_api`, `test_strategy` | `trading_bot.tools.ping_service`, `.demo_roundtrip`, `.live_preflight`, `.history_probe` |
 
 `tb-trade` adds no new strategy behavior. A strategy's legacy command and
 `tb-trade --strategy NAME` pass identical parsed arguments to the identical
