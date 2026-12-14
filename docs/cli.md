@@ -279,7 +279,8 @@ were removed (see [below](#removed-root-level-modules)).
 The 14 root-level compatibility modules were removed (issue #18). They only
 re-exported `trading_bot` modules, so the replacements below run the same code with
 the same arguments and defaults. Running or importing the old files is no longer
-supported. `test.py` remains in the root, unchanged.
+supported. `test.py` remains in the root; since issue #20 it is the DEMO-only
+[order test](integration-testing.md#demo-order-test-testpy).
 
 | Removed command | Supported replacement |
 | --- | --- |
@@ -307,8 +308,9 @@ supported. `test.py` remains in the root, unchanged.
 `tb-trade` adds no new strategy behavior. A strategy's legacy command and
 `tb-trade --strategy NAME` pass identical parsed arguments to the identical
 startup function. Offline tests check this for every strategy through the
-installed console scripts. `test.py` is unchanged and remains an order-capable
-SELL script, not a test.
+installed console scripts. `test.py` is not a strategy or a unit test: it places one
+real DEMO BUY 100 EURUSD order and verifies it. Its former options (`--REAL`/`--real`,
+`--symbol`, `--size`, `--account`, the LIVE limits) were removed in issue #20.
 
 ## Architecture
 

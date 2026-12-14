@@ -10,7 +10,7 @@
 | LIVE read-only | `uv run tb-live-preflight --REAL` | Authenticated LIVE preflight, no orders |
 | Historical simulation | `uv run tb-backtest --strategy NAME` (all seven strategies) | Public Dukascopy/Yahoo history or a local snapshot only; no broker access or orders |
 | Legacy history diagnostic | `uv run python -m trading_bot.tools.history_probe` | Authenticated read-only broker history, then legacy quote simulation |
-| DEMO order execution | `uv run tb-demo-roundtrip`; `uv run tb-trade --strategy NAME` without `--REAL`; `test.py` | Orders; separate authorization required during maintenance |
+| DEMO order execution | `uv run test.py` (one BUY 100 EURUSD, left open); `uv run tb-demo-roundtrip`; `uv run tb-trade --strategy NAME` without `--REAL` | Orders; separate authorization required during maintenance |
 | LIVE order execution | `tb-trade --strategy NAME --REAL`; `tb-demo-roundtrip --REAL`; explicit legacy LIVE execution flags below | Real-money orders subject to existing gates; never run during refactoring |
 
 Each `tb-*` command has an original equivalent that still works: the
@@ -35,6 +35,131 @@ rejects broker environment/account options. The removed root `test_strategy.py`
 diagnostic remains available as `uv run python -m trading_bot.tools.history_probe`.
 See [historical backtesting](backtesting.md) for deterministic tests and real-data results.
 
+## DEMO order test (`test.py`)
+
+`test.py` checks, with one real DEMO trade, that your computer, network connection,
+Capital.com DEMO account, API credentials and trading permissions work together:
+
+```bash
+uv run test.py
+```
+
+**It places a real market order on your Capital.com DEMO account** (demo funds, no
+real money). It is not an offline unit test and not a read-only connectivity check;
+for those, use `uv run tb-check-offline` and `uv run tb-demo-roundtrip --read-only`.
+
+Its configuration is fixed (issue #20):
+
+| Setting | Value |
+| --- | --- |
+| Environment | DEMO only |
+| Instrument | EURUSD |
+| Direction and size | BUY 100 |
+| Order type | Market order |
+| Orders per run | At most one; never resubmitted |
+| Position closure | Never: a successful run leaves the position open |
+
+It accepts no options except `--help`. `--REAL`, `--real`, `--symbol`, `--size`,
+`--account`, the LIVE risk limits and every other argument are rejected (exit code
+1) before `.env` is read. DEMO is enforced in the code, not chosen by default:
+the client is always built for the DEMO endpoint, and every request passes through
+`DemoTransport`, which refuses any host but `demo-api-capital.backend-capital.com`,
+does not follow redirects, ignores proxy and `.netrc` environment settings, permits
+one login and exactly one `POST /positions` with the fixed BUY payload, and blocks
+every close, amendment and other trade-changing request. No argument, environment
+variable or `.env` setting can select LIVE.
+
+### What a run does
+
+1. Reads `X-CAP-API-KEY`, `identifier` and `password` from the project's `.env`
+   (mode 600), logs in to DEMO once, and verifies that the active account is an
+   enabled DEMO CFD account. It never switches accounts or changes settings.
+2. Reads the EURUSD market: it must be tradeable and accept size 100.
+3. Reads open positions and working orders. Any EURUSD position or working order
+   stops the test before an order is sent, so the BUY cannot close, reduce or join
+   existing exposure. If they cannot be read, the test also stops.
+4. Submits one BUY 100 EURUSD market order and checks its `dealReference`.
+5. Polls the order confirmation at most 5 times, about 1.1 s apart. A reference or
+   HTTP 200 alone is not proof of execution: the confirmation must be `ACCEPTED`
+   for EURUSD, BUY, size 100, and report exactly one newly `OPENED` deal that was
+   not among the positions read before the order.
+6. Reads that position by its `dealId` and checks that it is open on the same DEMO
+   account, for EURUSD, BUY and size 100.
+
+### Results and exit codes
+
+| Result | Exit code | Meaning |
+| --- | --- | --- |
+| `SUCCESS` | 0 | The purchase and the open position were verified |
+| `FAILED` | 1 | A confirmed failure. Either no order was sent, or Capital.com rejected it |
+| `UNKNOWN` | 2 | The order may have been executed, but this could not be confirmed |
+
+```text
+SUCCESS: Successfully bought 100 EURUSD.
+Environment: DEMO
+Account: ****4821
+Position: OPEN (left open for you to inspect; close it in Capital.com when done)
+```
+
+On any failure, a diagnosis is printed automatically; no other command is needed.
+It explains the evidence that was received: a broker error code, an HTTP status,
+a network error category, the confirmation status, or a market or exposure check.
+It never claims a cause that the evidence does not show. For example, HTTP 401
+without the broker's `error.invalid.api.key` code is reported as an authentication
+rejection whose exact cause could not be determined, not as an invalid API key.
+
+```text
+FAILED: Authentication rejected.
+Reason: Invalid API key.
+Suggestion: Check X-CAP-API-KEY in .env.
+No order was submitted.
+```
+
+```text
+FAILED: EURUSD market is closed.
+Reason: Capital.com reports the market status as CLOSED.
+Suggestion: Try again when the market opens.
+No order was submitted.
+```
+
+`UNKNOWN` means Capital.com may have executed the order even though the test could
+not confirm it: for example, the connection failed after the order was sent, the
+confirmation was still pending after 5 checks, or the confirmation and position did
+not match. The test never resubmits the order and never closes anything.
+
+```text
+UNKNOWN: Order execution could not be confirmed.
+Reason: The connection to Capital.com failed.
+The order may have been executed.
+Check your DEMO account before running this test again.
+```
+
+**After `UNKNOWN`, check your DEMO account before running the test again.** If a
+EURUSD position from the test is open, the next run refuses to start until it is
+closed.
+
+The diagnosis is printed by `src/trading_bot/tools/order_diagnostics.py`. It only
+interprets what the test already received and makes no request, so it cannot send,
+change or close anything, or contact LIVE. If it fails, the result and exit code
+still stand.
+
+### Inspecting and closing the DEMO position
+
+A successful run leaves a BUY 100 EURUSD position open in your DEMO account. To
+inspect or close it, log in to Capital.com, switch to your DEMO account, and open
+the positions list on the web platform or in the app. Close the EURUSD position
+there when you are done; `test.py` does not close it, and refuses to run again while
+it is open.
+
+### Errors before `test.py` starts
+
+The diagnosis covers failures after `test.py` starts. If Python, `uv` or a
+dependency fails first, `test.py` cannot run, and the error comes from that tool.
+Typical signs are `uv: command not found`, a Python version error, or a
+`ModuleNotFoundError` traceback. Run `uv sync --locked` and then
+`uv run tb-check-environment`, which checks Python 3.12 and the locked dependencies
+without contacting Capital.com.
+
 ## DNS failures and safe connectivity checks
 
 During the 2026-11-11 investigation, the DEMO hostname resolved and guarded DEMO
@@ -58,8 +183,8 @@ without any orders, use **only** its DEMO read-only mode:
 uv run tb-demo-roundtrip --read-only
 ```
 
-`test.py` submits a SELL after successful authentication; do not use it to test
-connectivity. Network failures stop the API client with sanitized DNS, timeout,
+`test.py` places a real DEMO order after successful authentication; do not use it
+as a read-only connectivity check. Network failures stop the API client with sanitized DNS, timeout,
 proxy, TLS or connection diagnostics, distinct from HTTP 401. Requests use a
 5-second connection timeout and 20-second read inactivity timeout; libc DNS
 resolution is governed by the system resolver, not an absolute 5-second deadline.
@@ -123,7 +248,8 @@ Session fixes keep fresh tokens in memory, explicitly mark plaintext API-passwor
 authentication, validate both response token headers, and standardize ping returns.
 Two-hour history sampling now returns its computed samples. Indicator guards reject
 invalid periods and inadequate history; valid-data formulas and signal rules are
-unchanged. `test.py` remains unsuitable for testing and must not be executed.
+unchanged. `test.py` was then an order-capable SELL script and was not executed; it
+is now the [DEMO order test](#demo-order-test-testpy) (issue #20).
 
 Offline tests verify the session request contract. Checker preflight flags
 parsing hazards without exposing values, and response diagnostics distinguish
@@ -265,8 +391,8 @@ uv run tb-demo-roundtrip --report-only
 Saved position data is historical, and this command does not fetch new financial
 records or overwrite the original report. Account-specific investigation reports
 and recovered cashflow records remain private and are excluded from Git.
-`test.py` still submits one SELL when run; its output now distinguishes submission
-from fill confirmation and explicitly states that it does not close the position.
+`test.py` is now the [DEMO order test](#demo-order-test-testpy): one BUY 100 EURUSD
+with confirmed execution and position verification. It does not close the position.
 
 A lock and durable intent journal under `.demo-integration/` or
 `.live-integration/` prevent concurrent integration tests and retries after

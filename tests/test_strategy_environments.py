@@ -7,7 +7,6 @@ import io
 import json
 import logging
 from pathlib import Path
-import runpy
 import tempfile
 import time
 import unittest
@@ -22,16 +21,15 @@ from scripts.strategy_costs import available_costs
 from scripts.live_risk import IntegrationError, fingerprint
 
 
-# Order-capable entry points (canonical strategies and the root test.py SELL script),
-# read-only tools, and the module each name loads. test.py remains a root script.
-STRATEGIES = ("moving_average", "sma", "hma", "multiple_hma", "ema_hma", "test")
+# Order-capable strategy entry points, read-only tools, and the module each name loads.
+# The root test.py is a fixed DEMO-only order test without these options (issue #20);
+# tests/test_demo_order_test.py covers it.
+STRATEGIES = ("moving_average", "sma", "hma", "multiple_hma", "ema_hma")
 READERS = ("ping_service", "history_probe")
 MODULES = {
-    **{name: f"trading_bot.strategies.{name}" for name in STRATEGIES if name != "test"},
+    **{name: f"trading_bot.strategies.{name}" for name in STRATEGIES},
     **{name: f"trading_bot.tools.{name}" for name in (*READERS, "demo_roundtrip", "live_preflight")},
-    "test": "test",
 }
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def arguments(flags=()):
@@ -96,11 +94,8 @@ class StrategyEnvironmentTests(unittest.TestCase):
                     stack.enter_context(patch.object(module, "completed_history", side_effect=completed))
                     pair = "ema_hma_signals" if name == "ema_hma" else "multiple_hma_signals"
                     stack.enter_context(patch.object(module.signals, pair, return_value=("BUY", "BUY")))
-                if name == "test":
-                    module.main()
-                else:
-                    with self.assertRaises(StartupReached): module.main()
-                api.createPosition.assert_called_once_with("AUDUSD", "SELL" if name == "test" else "BUY", 200)
+                with self.assertRaises(StartupReached): module.main()
+                api.createPosition.assert_called_once_with("AUDUSD", "BUY", 200)
                 for call in api.getHistoricalPrices.call_args_list:
                     self.assertEqual(call.args[0], "AUDUSD")
                 if name in ("multiple_hma", "ema_hma"):
@@ -145,10 +140,8 @@ class StrategyEnvironmentTests(unittest.TestCase):
                  patch.object(TradingApi, "__init__", side_effect=AssertionError("authentication forbidden")), \
                  redirect_stdout(io.StringIO()) as output:
                 with self.assertRaises(SystemExit) as result:
-                    if module == "test":
-                        runpy.run_path(str(ROOT / "test.py"), run_name="__main__")
-                    else:  # What the removed root wrappers ran: the canonical main().
-                        importlib.import_module(MODULES[module]).main()
+                    # What the removed root wrappers ran: the canonical main().
+                    importlib.import_module(MODULES[module]).main()
                 self.assertEqual(result.exception.code, 0)
                 self.assertIn("--REAL", output.getvalue())
                 self.assertIn("--real", output.getvalue())

@@ -5,6 +5,32 @@ unless stated.
 
 ## Unreleased
 
+### Changed: `test.py` is a DEMO-only BUY order test with automatic diagnosis (issue #20)
+
+**Backward-incompatible for `test.py`.** `uv run test.py` now places one BUY 100
+EURUSD market order on Capital.com **DEMO**, confirms its execution, verifies the
+resulting position by its `dealId`, and leaves that position open. Before, it
+submitted a SELL and did not check whether it was executed.
+
+- DEMO is enforced: the client is built for DEMO only, and `DemoTransport` refuses
+  every other host, allows exactly one order with the fixed payload and blocks
+  every close or other trade change.
+- Removed options: `--REAL`, `--real`, `--symbol`, `--size`, `--account`,
+  `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss`, `--max-orders`,
+  `--stop-distance` and `--fee-profile`. Only `--help` remains; other arguments
+  exit with code 1 before `.env` is read.
+- Before ordering, it verifies the active DEMO account and the EURUSD market, and
+  refuses to run while any EURUSD position or working order exists.
+- Results: `SUCCESS` (exit 0), `FAILED` (exit 1, confirmed failure) or `UNKNOWN`
+  (exit 2, the order may have been executed: check the DEMO account before running
+  it again). It never resubmits or closes anything.
+- Failures are explained automatically from the evidence received, by the new
+  `trading_bot.tools.order_diagnostics`, which makes no requests.
+
+Strategies, `tb-*` and `trading-bot-*` commands, LIVE behavior, risk limits and
+backtesting are unchanged. See the
+[DEMO order test guide](docs/integration-testing.md#demo-order-test-testpy).
+
 ### Removed: legacy root-level compatibility modules (issue #18)
 
 **Backward-incompatible for the removed files.** The 14 root-level compatibility

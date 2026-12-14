@@ -11,7 +11,7 @@ import unittest
 
 from trading_bot.config.paths import ROOT
 
-# Every retained scripts/ import path remains importable, including test.py's imports.
+# Every retained scripts/ import path remains importable (test.py now imports trading_bot.*).
 LEGACY = {
     **{f"scripts.{name}": f"risk.{name}" for name in (
         "live_risk", "live_execution", "strategy_costs", "trade_reconciliation")},

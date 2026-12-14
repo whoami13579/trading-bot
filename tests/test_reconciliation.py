@@ -145,14 +145,26 @@ class IndependentReportingTests(unittest.TestCase):
         self.assertIn("do not subtract it again", output.getvalue())
 
     def test_submission_script_does_not_claim_a_fill_or_closure_or_print_arbitrary_body(self):
+        # Issue #20: test.py buys and confirms; an acknowledged but unconfirmed order is UNKNOWN.
         import test as entry
-        api = Mock()
+        api = Mock(environment="demo", BASE_URL=entry.DEMO_URL)
+        api.createNewSession.return_value = {}
+        api.verify_account_environment.return_value = {"accountId": "fixture-account"}
+        api.getSessionDetails.return_value = {"accountId": "fixture-account"}
+        api.getSingleMarketDetails.return_value = {
+            "instrument": {"epic": "EURUSD", "type": "CURRENCIES"},
+            "snapshot": {"marketStatus": "TRADEABLE", "marketModes": ["REGULAR"]},
+            "dealingRules": {"minDealSize": {"value": 1, "unit": "AMOUNT"}, "maxDealSize": {"value": 1000, "unit": "AMOUNT"},
+                             "minSizeIncrement": {"value": 1, "unit": "AMOUNT"}, "marketOrderPreference": "AVAILABLE_DEFAULT_OFF"}}
+        api.getAllPositions.return_value = ({"positions": []}, 200)
+        api.getAllWorkingOrders.return_value = {"workingOrders": []}
         api.createPosition.return_value = ({"dealReference": "o_fixture", "private": "secret-marker"}, 200)
+        api.getPositionOrderConfirmation.return_value = None  # Never confirmed.
         output = io.StringIO()
-        with patch("sys.argv", ["test.py"]), patch.object(entry, "create_trading_api", return_value=api), redirect_stdout(output):
-            self.assertEqual(entry.main(), 0)
-        api.createPosition.assert_called_once_with("EURUSD", "SELL", 100)
+        with patch.object(entry, "TradingApi", return_value=api), patch("time.sleep"), redirect_stdout(output):
+            self.assertEqual(entry.main([]), 2)
+        api.createPosition.assert_called_once_with("EURUSD", "BUY", 100)
         api.closePosition.assert_not_called()
-        self.assertIn("Execution confirmation: NOT CHECKED", output.getvalue())
-        self.assertIn("Position closure: NOT REQUESTED", output.getvalue())
+        self.assertTrue(output.getvalue().startswith("UNKNOWN: Order execution could not be confirmed."))
+        self.assertNotIn("SUCCESS", output.getvalue())
         self.assertNotIn("secret-marker", output.getvalue())

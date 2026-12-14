@@ -240,12 +240,13 @@ class NetworkFailureTests(unittest.TestCase):
              patch("trading_bot.api.client.load_credentials", return_value={"X-CAP-API-KEY": "fixture-key",
                                                                  "identifier": "fixture-login", "password": "fixture-password"}), \
              patch("trading_bot.api.client.requests.post", side_effect=dns_error()) as post, \
-             patch.object(TradingApi, "createPosition") as order, redirect_stderr(output), \
+             patch.object(TradingApi, "createPosition") as order, redirect_stdout(output), redirect_stderr(output), \
              self.assertRaises(SystemExit) as stopped:
             runpy.run_path(str(Path(__file__).resolve().parents[1] / "test.py"), run_name="__main__")
         self.assertEqual(stopped.exception.code, 1)
-        self.assertIn("DNS resolution failed", output.getvalue())
+        self.assertIn("FAILED: The Capital.com DEMO address could not be resolved (DNS).", output.getvalue())
+        self.assertIn("No order was submitted.", output.getvalue())
         self.assertNotIn("Traceback", output.getvalue())
-        self.assertNotIn("private-", output.getvalue())
+        self.assertNotIn("fixture-", output.getvalue())
         post.assert_called_once()
         order.assert_not_called()
