@@ -5,8 +5,8 @@ from statistics import fmean
 import unittest
 from unittest.mock import Mock
 
-from indicators import calculate_ema, calculate_hma, calculate_hma_result, calculate_multiple, calculate_two_ema_result
-from sma import calculate_sma
+from trading_bot.strategies.indicators import calculate_ema, calculate_hma, calculate_hma_result, calculate_multiple, calculate_two_ema_result
+from trading_bot.strategies.sma import calculate_sma
 from reference_indicators import ema, hma_tail, multiple_signal
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

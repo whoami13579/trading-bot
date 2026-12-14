@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-import test_api_key as integration
+from trading_bot.tools import demo_roundtrip as integration
 
 
 def market():

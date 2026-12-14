@@ -25,7 +25,7 @@ DEFAULT_DIRECTION = "BUY"
 
 
 def main(*, simulation_help: bool = True) -> None:
-    """``hma.py``/``trading-bot-hma``: DEMO/LIVE trading, or ``--backtest``.
+    """``trading-bot-hma``: DEMO/LIVE trading, or ``--backtest``.
 
     ``simulation_help=False`` only hides the ``--backtest`` options from --help;
     parsing and behavior are unchanged.

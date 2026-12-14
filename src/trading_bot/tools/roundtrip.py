@@ -1,4 +1,4 @@
-"""Bounded BUY/close, SELL/close workflow for test_api_key.py. No import-time I/O."""
+"""Bounded BUY/close, SELL/close workflow for tb-demo-roundtrip. No import-time I/O."""
 
 from contextlib import nullcontext
 from datetime import datetime, timezone

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import requests
 from urllib3.exceptions import MaxRetryError, NameResolutionError, ReadTimeoutError
 
-from TradingApi import TradingApi
+from trading_bot.api.client import TradingApi
 from scripts.network_errors import TradingUnavailable, network_failure_reason
 from scripts import trading_config
 from trading_bot.api.network_errors import endpoint_template
@@ -63,8 +63,8 @@ class NetworkFailureTests(unittest.TestCase):
         api._login_account_id = "private-account-id"
         with (
             patch("trading_bot.api.rate_limits.throttle"),
-            patch("TradingApi.time.monotonic", side_effect=[10, 10.125]),
-            patch("TradingApi.requests.get", side_effect=dns_error()) as get,
+            patch("trading_bot.api.client.time.monotonic", side_effect=[10, 10.125]),
+            patch("trading_bot.api.client.requests.get", side_effect=dns_error()) as get,
             self.assertLogs("trading_bot.api.client", level="WARNING") as captured,
             self.assertRaises(TradingUnavailable) as stopped,
         ):
@@ -92,8 +92,8 @@ class NetworkFailureTests(unittest.TestCase):
                 api._login_account_id = "private-account-id"
                 with (
                     patch("trading_bot.api.rate_limits.throttle"),
-                    patch("TradingApi.time.monotonic", side_effect=[10, 10.125]),
-                    patch(f"TradingApi.requests.{method}", side_effect=requests.ReadTimeout("private-exception")) as send,
+                    patch("trading_bot.api.client.time.monotonic", side_effect=[10, 10.125]),
+                    patch(f"trading_bot.api.client.requests.{method}", side_effect=requests.ReadTimeout("private-exception")) as send,
                     self.assertLogs("trading_bot.api.client", level="WARNING") as captured,
                 ):
                     with self.assertRaises(TradingUnavailable) as stopped:
@@ -142,7 +142,7 @@ class NetworkFailureTests(unittest.TestCase):
 
     def test_login_dns_failure_is_one_attempt_and_never_discloses_details(self):
         api = self.client()
-        with patch("TradingApi.requests.post", side_effect=dns_error()) as post, \
+        with patch("trading_bot.api.client.requests.post", side_effect=dns_error()) as post, \
              self.assertRaises(TradingUnavailable) as stopped:
             api.createNewSession()
         post.assert_called_once()
@@ -156,7 +156,7 @@ class NetworkFailureTests(unittest.TestCase):
         for error in (dns_error(), requests.ReadTimeout("secret"), requests.ConnectionError("secret")):
             with self.subTest(error=type(error).__name__):
                 api = self.client()
-                with patch("TradingApi.requests.get", side_effect=error) as get, \
+                with patch("trading_bot.api.client.requests.get", side_effect=error) as get, \
                      self.assertRaises(TradingUnavailable):
                     api.getHistoricalPricesList("EURUSD", "MINUTE_30", 210)
                 get.assert_called_once()
@@ -171,7 +171,7 @@ class NetworkFailureTests(unittest.TestCase):
     def test_legacy_exception_handler_cannot_swallow_network_stop(self):
         api = self.client()
         recovered = Mock()
-        with patch("TradingApi.requests.get", side_effect=dns_error()), self.assertRaises(TradingUnavailable):
+        with patch("trading_bot.api.client.requests.get", side_effect=dns_error()), self.assertRaises(TradingUnavailable):
             try:
                 api.getHistoricalPricesList("EURUSD", "MINUTE", 210)
             except Exception:
@@ -183,7 +183,7 @@ class NetworkFailureTests(unittest.TestCase):
                                   ("delete", lambda api: api.closePosition("fixture-id"))):
             with self.subTest(method=method):
                 api = self.client()
-                with patch(f"TradingApi.requests.{method}", side_effect=requests.ReadTimeout("private-token")) as send:
+                with patch(f"trading_bot.api.client.requests.{method}", side_effect=requests.ReadTimeout("private-token")) as send:
                     with self.assertRaises(TradingUnavailable) as stopped:
                         operation(api)
                     self.assertIn("outcome may be uncertain", str(stopped.exception))
@@ -201,7 +201,7 @@ class NetworkFailureTests(unittest.TestCase):
 
     def test_http_auth_failure_differs_from_dns_and_blocks_orders(self):
         api = self.client()
-        with patch("TradingApi.requests.post", return_value=response(401)) as post, redirect_stdout(io.StringIO()):
+        with patch("trading_bot.api.client.requests.post", return_value=response(401)) as post, redirect_stdout(io.StringIO()):
             self.assertIsNone(api.createNewSession())
         post.assert_called_once()
         with patch.object(requests.sessions.Session, "send") as send, self.assertRaises(TradingUnavailable) as stopped:
@@ -218,7 +218,7 @@ class NetworkFailureTests(unittest.TestCase):
                                        (200, b'private-password', "invalid_api_response")):
             with self.subTest(status=status):
                 api = self.client()
-                with patch("TradingApi.requests.get", return_value=response(status, body)), self.assertRaises(TradingUnavailable) as stopped:
+                with patch("trading_bot.api.client.requests.get", return_value=response(status, body)), self.assertRaises(TradingUnavailable) as stopped:
                     api.getHistoricalPricesList("EURUSD", "MINUTE", 210)
                 self.assertEqual(stopped.exception.reason, category)
                 self.assertNotIn("private-password", str(stopped.exception))
@@ -226,8 +226,8 @@ class NetworkFailureTests(unittest.TestCase):
     def test_shared_factory_stops_with_a_sanitized_auth_failure(self):
         args = Mock(real=False, account=None)
         api = self.client()
-        with patch("TradingApi.TradingApi", return_value=api), \
-             patch("TradingApi.requests.post", return_value=response(401)), \
+        with patch("trading_bot.api.client.TradingApi", return_value=api), \
+             patch("trading_bot.api.client.requests.post", return_value=response(401)), \
              patch.object(api, "verify_account_environment") as verify, \
              redirect_stdout(io.StringIO()), self.assertRaises(TradingUnavailable) as stopped:
             trading_config.create_trading_api(args)
@@ -237,9 +237,9 @@ class NetworkFailureTests(unittest.TestCase):
     def test_order_script_exits_one_without_traceback_or_order_on_dns_failure(self):
         output = io.StringIO()
         with patch("sys.argv", ["test.py"]), \
-             patch("TradingApi.load_credentials", return_value={"X-CAP-API-KEY": "fixture-key",
+             patch("trading_bot.api.client.load_credentials", return_value={"X-CAP-API-KEY": "fixture-key",
                                                                  "identifier": "fixture-login", "password": "fixture-password"}), \
-             patch("TradingApi.requests.post", side_effect=dns_error()) as post, \
+             patch("trading_bot.api.client.requests.post", side_effect=dns_error()) as post, \
              patch.object(TradingApi, "createPosition") as order, redirect_stderr(output), \
              self.assertRaises(SystemExit) as stopped:
             runpy.run_path(str(Path(__file__).resolve().parents[1] / "test.py"), run_name="__main__")

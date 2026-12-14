@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-import test_live_api as live
+from trading_bot.tools import live_preflight as live
 
 CONFIG = {"X-CAP-API-KEY": "private-shared-key", "identifier": "private-shared-login",
           "password": "private-shared-password"}
@@ -199,7 +199,7 @@ class LiveSafetyTests(unittest.TestCase):
             self.assertIsInstance(live.manual_confirmation(ctx, 10, 200, 1), float)
 
     def test_no_explicit_live_selection_blocks_before_credentials_or_network(self):
-        import test_api_key as demo
+        from trading_bot.tools import demo_roundtrip as demo
         with patch.object(live, "load_live_configuration") as load, patch.object(live, "LiveClient") as factory, \
              redirect_stdout(io.StringIO()), patch("sys.stderr", io.StringIO()):
             with patch.object(demo, "main", return_value=0) as checker:

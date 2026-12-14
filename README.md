@@ -107,12 +107,14 @@ docs/           CLI, setup, configuration, safety, integration and migration not
 test.py         Original SELL integration entry point, preserved byte-for-byte
 ```
 
-Legacy root modules remain as small compatibility aliases to the package; they
-contain no duplicate strategy/API implementation. `main.py` remains the moving
-average strategy entry point. `test_strategy.py` retains the legacy authenticated,
-read-only broker-history diagnostic. Historical backtesting uses independent market
-data providers and never loads Capital.com credentials. The fee template remains
-in the repository root.
+`test.py` is the only Python module left in the repository root. The former root
+compatibility modules (`main.py`, `hma.py`, `TradingApi.py`, `test_strategy.py` and
+others) were removed; use the installed commands below and `trading_bot.*` imports
+(see the [migration table](docs/cli.md#removed-root-level-modules)). The legacy
+authenticated, read-only broker-history diagnostic runs as
+`uv run python -m trading_bot.tools.history_probe`. Historical backtesting uses
+independent market data providers and never loads Capital.com credentials. The fee
+template remains in the repository root.
 
 ## Common commands and imports
 
@@ -121,18 +123,18 @@ in the repository root.
 | Offline suite | `uv run tb-check-offline` | `uv run scripts/check_offline.py`, `trading-bot-check-offline`, `uv run scripts/test_offline.py` |
 | Environment check | `uv run tb-check-environment` | `uv run scripts/check_environment.py`, `trading-bot-check-environment` |
 | Strategy list / help | `uv run tb-trade --list-strategies`, `uv run tb-trade --strategy hma --help` | `uv run trading-bot-hma --help` |
-| DEMO strategy | `uv run tb-trade --strategy hma` | `uv run trading-bot-hma`, `uv run hma.py` |
-| LIVE strategy | `uv run tb-trade --strategy hma --REAL` | `uv run trading-bot-hma --REAL`, `uv run hma.py --REAL` |
-| DEMO read-only strategy diagnostics (any order-capable strategy) | `uv run tb-trade --strategy hma --read-only --cycles 1` | `uv run hma.py --read-only --cycles 1` |
-| DEMO read-only preflight | `uv run tb-demo-roundtrip --read-only` | `uv run scripts/demo_roundtrip.py --read-only`, `uv run test_api_key.py --read-only` |
-| LIVE read-only preflight | `uv run tb-live-preflight --REAL` | `uv run scripts/live_preflight.py --REAL`, `uv run test_live_api.py --REAL` |
-| Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run hma.py --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
-| Legacy read-only broker-history diagnostic | `uv run test_strategy.py` | — |
+| DEMO strategy | `uv run tb-trade --strategy hma` | `uv run trading-bot-hma` |
+| LIVE strategy | `uv run tb-trade --strategy hma --REAL` | `uv run trading-bot-hma --REAL` |
+| DEMO read-only strategy diagnostics (any order-capable strategy) | `uv run tb-trade --strategy hma --read-only --cycles 1` | `uv run trading-bot-hma --read-only --cycles 1` |
+| DEMO read-only preflight | `uv run tb-demo-roundtrip --read-only` | `uv run scripts/demo_roundtrip.py --read-only`, `trading-bot-demo-roundtrip --read-only` |
+| LIVE read-only preflight | `uv run tb-live-preflight --REAL` | `uv run scripts/live_preflight.py --REAL`, `trading-bot-live-preflight --REAL` |
+| Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run trading-bot-hma --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
+| Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
 
 The account-access commands above are documentation, not part of offline validation.
 Every `tb-*` and `trading-bot-*` console command works from an installed
-environment without checkout-relative import tricks; all legacy commands keep
-their arguments and behavior (see the [migration table](docs/cli.md#backward-compatible-commands-and-migration)).
+environment without checkout-relative import tricks; all `trading-bot-*` and
+`scripts/` commands keep their arguments and behavior (see the [migration table](docs/cli.md#backward-compatible-commands-and-migration)).
 Arguments such as `--REAL`/`--real`, `--account`, and existing risk limits retain
 their prior meanings. A roundtrip without `--read-only` is order-capable by default.
 
@@ -179,15 +181,16 @@ Omitted options use each strategy's preserved defaults: HMA uses Dukascopy,
 30-minute candles, the last 30 complete UTC days and continuous execution;
 Donchian uses the verified study snapshot, 1H candles, 2023-11-01 to 2026-11-01
 and the research window with base costs. The existing commands keep working with
-their previous defaults and numbers:
+their previous defaults and numbers (`uv run hma.py --backtest …`, removed with the
+root modules, is now `uv run tb-backtest --strategy hma …`):
 
 ```bash
 uv run src/trading_bot/strategies/donchian.py --backtest
-uv run hma.py --backtest
-uv run hma.py --backtest --time-frame MINUTE_5
-uv run hma.py --backtest --data-source yfinance
-uv run hma.py --backtest --initial-balance 5000 --size 200
-uv run hma.py --backtest --data-source dukascopy --lookback-days 30 \
+uv run trading-bot-hma --backtest
+uv run trading-bot-hma --backtest --time-frame MINUTE_5
+uv run trading-bot-hma --backtest --data-source yfinance
+uv run trading-bot-hma --backtest --initial-balance 5000 --size 200
+uv run trading-bot-hma --backtest --data-source dukascopy --lookback-days 30 \
   --initial-balance 1000 --size 100 --time-frame MINUTE_30 --symbol EURUSD
 ```
 
@@ -205,9 +208,9 @@ Commission, financing and slippage remain explicitly **unmodeled** unless config
 
 Each run saves JSON, trade/equity CSVs and an interactive `equity.html` in ignored
 `backtests/`; public price caches live in ignored `.cache/backtests/`. Backtest mode
-rejects `--REAL` and account/risk/scheduling options. Without `--backtest`, `hma.py`
-retains DEMO trading and `hma.py --REAL` retains guarded LIVE trading;
-`tb-trade --strategy hma` is the preferred spelling of both.
+rejects `--REAL` and account/risk/scheduling options. Without `--backtest`,
+`trading-bot-hma` retains DEMO trading and `trading-bot-hma --REAL` retains guarded
+LIVE trading; `tb-trade --strategy hma` is the preferred spelling of both.
 
 See [backtesting architecture, parameters, provider limits and verified results](docs/backtesting.md)
 and [the unified framework, compatibility notes and strategy integration guide](docs/backtesting-framework.md).

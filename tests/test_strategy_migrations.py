@@ -7,6 +7,7 @@ mocked brokers, the real LIVE gate fixture of test_strategy_environments.
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import importlib
+from importlib.metadata import distribution
 import io
 import random
 import unittest
@@ -23,6 +24,12 @@ from datetime import datetime, timedelta, timezone
 
 class StartupReached(BaseException):
     pass
+
+
+def console_target(name):
+    """The installed console command's ``module:function`` target."""
+    return next(e.value for e in distribution("trading-bot").entry_points
+                if e.group == "console_scripts" and e.name == name)
 
 
 def opens_history(values):
@@ -209,7 +216,9 @@ class MovingAverageMigrationTests(unittest.TestCase):
         strategy = registry.get("moving-average")
         self.assertEqual(strategy.trading_entry, "trading_bot.strategies.moving_average:main")
         self.assertEqual(strategy.trading_options, frozenset())
-        self.assertIs(importlib.import_module("main"), moving_average)
+        self.assertIs(strategy.load_trading_entry(), moving_average.main)
+        self.assertEqual(console_target("trading-bot-moving-average"),
+                         "trading_bot.strategies.moving_average:main")
 
 
 class SmaMigrationTests(unittest.TestCase):
@@ -246,7 +255,8 @@ class SmaMigrationTests(unittest.TestCase):
         strategy = registry.get("sma")
         self.assertEqual(strategy.trading_entry, "trading_bot.strategies.sma:main")
         self.assertEqual(strategy.trading_options, frozenset())
-        self.assertIs(importlib.import_module("sma"), sma)
+        self.assertIs(strategy.load_trading_entry(), sma.main)
+        self.assertEqual(console_target("trading-bot-sma"), "trading_bot.strategies.sma:main")
 
 
 def gated_entry(case, module, argv, **patches):

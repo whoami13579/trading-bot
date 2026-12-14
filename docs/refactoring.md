@@ -142,6 +142,10 @@ trading-bot/
 
 ## Implementation relocations and retained legacy paths
 
+> The root-level aliases and wrappers listed below were later removed in issue #18;
+> see [Issue #18](#issue-18-removal-of-the-legacy-root-level-modules). This section
+> records the state at the time of the refactor.
+
 `git mv` was used for the implementations. Each old path was recreated as a
 lightweight alias/wrapper; hence the final unstaged Git view shows modifications
 to old files and new package files rather than deleted legacy paths. The index
@@ -472,6 +476,9 @@ or from the legacy console-script targets.
 
 ## Legacy root-level file inventory
 
+> Superseded by [Issue #18](#issue-18-removal-of-the-legacy-root-level-modules), which
+> removed every root module below except `test.py`. Kept as a record of issue #7.
+
 Each file was checked for its role, its callers and its compatibility contract.
 None were removed. Every root module is part of the compatibility contract that
 `tests/test_package_layout.py` (`LEGACY`) enforces. Most are documented commands,
@@ -659,3 +666,41 @@ Tests: `tests/test_confirmed_reversal.py` (new); `ReversalExecutionTests`, the
 moving-average LIVE migration test and the sma/moving-average
 `OnlineEquivalenceTests` now pin the completed reversals instead of the stop.
 Validation: [reversal validation report](reversal-validation-report.md).
+
+## Issue #18: removal of the legacy root-level modules
+
+The 14 root-level compatibility modules were removed: `TradingApi.py`, `colors.py`,
+`ema_hma.py`, `hma.py`, `indicators.py`, `main.py`, `multiple_hma.py`,
+`ping_service.py`, `scheduler.py`, `sma.py`, `test_api_key.py`, `test_live_api.py`,
+`test_strategy.py` and `tradingPosition.py`. Each only replaced itself in
+`sys.modules` with a `trading_bot` module or called its `main()`, so no
+implementation moved or changed. `test.py` is the only remaining root module and is
+byte-for-byte unchanged; its `scripts.*` imports are unaffected. `scripts/` and every
+`tb-*` and `trading-bot-*` command are unchanged. Replacements are listed in the
+[CLI migration table](cli.md#removed-root-level-modules).
+
+Dependencies migrated:
+
+- tests imported or patched the aliases (`from TradingApi import TradingApi`,
+  `patch("TradingApi.requests.post")`, `import test_api_key`, `import indicators`,
+  …); they now use the canonical modules, which are the same objects, so every
+  mock reaches the same code;
+- `tests/test_strategy_environments.py` loaded entry points by root name and ran
+  root files for `--help`; it now loads the canonical modules and calls the same
+  `main()` the wrappers called (`test.py` is still run by path);
+- `tests/test_strategy_migrations.py` asserted `import main`/`import sma` aliases;
+  it now asserts that the registry and the `trading-bot-*` console command resolve
+  to the same `main`;
+- `tests/test_package_layout.py` drops the root aliases from `LEGACY`, still
+  forbids the removed names in production imports, checks the history-probe module
+  `--help` outside the checkout and adds a test that the removed modules are not
+  reintroduced;
+- `tb-check-environment` runs `test.py --help` and
+  `python -m trading_bot.tools.history_probe --help` instead of the removed files;
+- the strategy registry's `legacy_commands` lists only existing commands;
+- `MANIFEST.in` lists `test.py` only and now ships the compressed regression fixture
+  `tests/fixtures/backtest_regression.json.gz` in the source distribution.
+
+Strategies, defaults, execution, safety gates, LIVE limits and backtest results are
+unchanged. Earlier sections of this document and other validation reports keep the
+commands as they were recorded.

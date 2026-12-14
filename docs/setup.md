@@ -47,9 +47,9 @@ uv run --locked tb-check-environment     # same as: .venv/bin/python scripts/che
 The checker verifies Python 3.12 and all seven locked package versions, compiles
 root, scripts, tests, and src Python files, imports dependencies and safe project modules, checks
 explicit `TradingApi` constructor signatures statically, and exercises indicators and legacy
-price readers with synthetic data. It runs legacy, renamed, and installed console CLI `--help` paths
+price readers with synthetic data. It runs the `test.py`, `scripts/`, history-probe module and installed console CLI `--help` paths
 with API construction, HTTP requests, network connections, dotenv loading, and
-sleep blocked. The checker inspects `main.py` and `test.py` statically and exercises their help paths; the regression suite also imports `test.py` under guards, without calling its main function. No account access is needed.
+sleep blocked. The checker inspects `test.py` statically and exercises its help path; the regression suite also imports `test.py` under guards, without calling its main function. No account access is needed.
 
 You can also inspect the supported CLIs individually without starting a loop:
 
@@ -63,8 +63,10 @@ uv run --offline --no-sync tb-backtest --list-strategies
 uv run --offline --no-sync tb-ping --help
 ```
 
-The legacy forms (`hma.py --help`, `multiple_hma.py --help`, `ema_hma.py --help`,
-`ping_service.py --help`, `trading-bot-hma --help`, …) print the same options.
+The legacy console forms (`trading-bot-hma --help`, `trading-bot-multiple-hma --help`,
+`trading-bot-ema-hma --help`, `trading-bot-ping --help`, …) print the same options.
+The root-level `hma.py`, `main.py`, … wrappers were removed; see the
+[migration table](cli.md#removed-root-level-modules).
 `uv --offline` prevents uv from downloading packages; it does **not** prevent a
 Python program from accessing the network. These help commands are safe because
 argument parsing exits on `--help` before configuration or API construction;

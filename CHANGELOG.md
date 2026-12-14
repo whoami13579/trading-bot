@@ -5,6 +5,41 @@ unless stated.
 
 ## Unreleased
 
+### Removed: legacy root-level compatibility modules (issue #18)
+
+**Backward-incompatible for the removed files.** The 14 root-level compatibility
+modules were deleted: `TradingApi.py`, `colors.py`, `ema_hma.py`, `hma.py`,
+`indicators.py`, `main.py`, `multiple_hma.py`, `ping_service.py`, `scheduler.py`,
+`sma.py`, `test_api_key.py`, `test_live_api.py`, `test_strategy.py` and
+`tradingPosition.py`. Running them (`uv run hma.py`) or importing them
+(`from TradingApi import TradingApi`, `import indicators`) is no longer supported.
+They contained no implementation; use the supported commands and `trading_bot.*`
+imports, which run the same code with the same arguments and defaults:
+
+| Removed command | Supported replacement |
+| --- | --- |
+| `uv run main.py` | `uv run tb-trade --strategy moving-average` |
+| `uv run sma.py` | `uv run tb-trade --strategy sma` |
+| `uv run hma.py` | `uv run tb-trade --strategy hma` |
+| `uv run ema_hma.py` | `uv run tb-trade --strategy ema-hma` |
+| `uv run multiple_hma.py` | `uv run tb-trade --strategy multiple-hma` |
+| `uv run hma.py --backtest` | `uv run tb-backtest --strategy hma` |
+| `uv run ping_service.py` | `uv run tb-ping` |
+| `uv run test_api_key.py` | `uv run tb-demo-roundtrip` |
+| `uv run test_live_api.py` | `uv run tb-live-preflight` |
+| `uv run test_strategy.py` | `uv run python -m trading_bot.tools.history_probe` |
+
+Imports: `from trading_bot.api.client import TradingApi`,
+`from trading_bot.strategies import indicators`,
+`from trading_bot.strategies.sma import calculate_sma`, and so on (see the
+[migration table](docs/cli.md#removed-root-level-modules)).
+
+`test.py` remains in the repository root, byte-for-byte unchanged. Every `tb-*` and
+`trading-bot-*` command and every `scripts/` wrapper is unchanged. Trading
+algorithms, strategy defaults, safety mechanisms, LIVE risk limits and backtesting
+behavior are unchanged. The source distribution now also contains the compressed
+backtest regression fixture.
+
 ### Changed: ema-hma and multiple-hma decide on completed candles (issue #11)
 
 **Online behavior change.** Capital.com returns a price history that normally ends

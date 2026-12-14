@@ -5,7 +5,7 @@ from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
 import requests
-from TradingApi import TradingApi
+from trading_bot.api.client import TradingApi
 
 
 def response(status=200, payload=None, headers=None):
@@ -23,7 +23,7 @@ class SessionTests(unittest.TestCase):
             self.api = TradingApi("dummy-key", "dummy-login", "dummy-password", real_account=False)
 
     def test_plaintext_login_explicitly_disables_encryption(self):
-        with patch("TradingApi.requests.post", return_value=response(headers={"CST": "dummy-cst", "X-SECURITY-TOKEN": "dummy-token"})) as post:
+        with patch("trading_bot.api.client.requests.post", return_value=response(headers={"CST": "dummy-cst", "X-SECURITY-TOKEN": "dummy-token"})) as post:
             self.assertEqual(self.api.getCstAndXSecurityToken(), ("dummy-cst", "dummy-token"))
         self.assertIs(post.call_args.kwargs["json"].get("encryptedPassword"), False)
         self.assertEqual(post.call_args.args[0], self.api.BASE_URL + "/api/v1/session")
@@ -74,23 +74,23 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(send.call_args.kwargs["timeout"], (5, 20))
 
     def test_login_rejects_incomplete_token_headers(self):
-        with patch("TradingApi.requests.post", return_value=response(headers={"CST": "dummy-cst"})), redirect_stdout(io.StringIO()):
+        with patch("trading_bot.api.client.requests.post", return_value=response(headers={"CST": "dummy-cst"})), redirect_stdout(io.StringIO()):
             self.assertIsNone(self.api.getCstAndXSecurityToken())
 
     def test_login_failure_does_not_print_response_body(self):
         output = io.StringIO()
-        with patch("TradingApi.requests.post", return_value=response(status=401)), redirect_stdout(output):
+        with patch("trading_bot.api.client.requests.post", return_value=response(status=401)), redirect_stdout(output):
             self.assertIsNone(self.api.getCstAndXSecurityToken())
         self.assertNotIn("sensitive-response-marker", output.getvalue())
 
     def test_ping_returns_consistent_tuple_after_refresh(self):
-        with patch("TradingApi.requests.get", side_effect=[response(401), response()]), \
+        with patch("trading_bot.api.client.requests.get", side_effect=[response(401), response()]), \
              patch.object(self.api, "getCstAndXSecurityToken", return_value=("new-cst", "new-token")):
             self.assertEqual(self.api.pingService(), ({"status": "OK"}, 200))
         self.assertEqual((self.api.cst, self.api.x_security_token), ("new-cst", "new-token"))
 
     def test_ping_authenticated_session_does_not_login(self):
-        with patch("TradingApi.requests.get", return_value=response()), \
+        with patch("trading_bot.api.client.requests.get", return_value=response()), \
              patch.object(self.api, "getCstAndXSecurityToken") as login:
             self.assertEqual(self.api.pingService(), ({"status": "OK"}, 200))
         login.assert_not_called()
@@ -102,7 +102,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((self.api.cst, self.api.x_security_token), ("fresh-cst", "fresh-token"))
 
     def test_create_session_updates_in_memory_tokens(self):
-        with patch("TradingApi.requests.post", return_value=response(headers={"CST": "new-cst", "X-SECURITY-TOKEN": "new-token"})):
+        with patch("trading_bot.api.client.requests.post", return_value=response(headers={"CST": "new-cst", "X-SECURITY-TOKEN": "new-token"})):
             self.assertIsInstance(self.api.createNewSession(), dict)
         self.assertEqual((self.api.cst, self.api.x_security_token), ("new-cst", "new-token"))
 
@@ -118,7 +118,7 @@ class SessionTests(unittest.TestCase):
                                       ("getAllAccounts", (), "/accounts"),
                                       ("getSingleMarketDetails", ("EURUSD",), "/markets/EURUSD"),
                                       ("getHistoricalPrices", ("EURUSD", "MINUTE_30", 210), "/prices/EURUSD")):
-            with self.subTest(endpoint=name), patch("TradingApi.requests.get", return_value=response()) as get:
+            with self.subTest(endpoint=name), patch("trading_bot.api.client.requests.get", return_value=response()) as get:
                 actual = getattr(self.api, name)(*arguments)
                 self.assertIsNotNone(actual)
                 self.assertTrue(get.call_args.args[0].startswith(self.api.BASE_URL + "/api/v1" + path))

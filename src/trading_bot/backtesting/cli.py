@@ -150,7 +150,7 @@ def _common_arguments(parser, *, sources, source_default, lookback_default):
 
 
 def add_arguments(parser, *, hidden=False):
-    """Simulation options added to the HMA strategy command (hma.py --backtest).
+    """Simulation options added to the HMA strategy command (trading-bot-hma --backtest).
 
     ``hidden`` keeps them parseable but out of --help (tb-trade refuses them).
     """
@@ -200,7 +200,7 @@ def _run(plan, args, *, save=True):
 
 
 def execute(args, parser, *, argv=None, now=None):
-    """HMA continuous backtest for ``hma.py --backtest`` (its defaults are unchanged)."""
+    """HMA continuous backtest for ``trading-bot-hma --backtest`` (its defaults are unchanged)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     reject_broker_options(args, parser, argv)
     if args.lookback_days <= 0:

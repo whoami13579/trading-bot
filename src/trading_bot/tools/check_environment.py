@@ -15,10 +15,12 @@ from unittest.mock import patch
 
 
 from trading_bot.config.paths import ROOT
-CLI_SCRIPTS = ("main", "sma", "test", "hma", "multiple_hma", "ema_hma",
-               "ping_service", "test_strategy", "test_api_key", "test_live_api")
-# These files are compiled and inspected as text, never imported or executed.
-STATIC_ONLY = {"main", "test"}
+# Root-level scripts; strategies and tools run as installed commands (checked below).
+CLI_SCRIPTS = ("test",)
+# These files are compiled and inspected as text, never imported; only --help is run.
+STATIC_ONLY = {"test"}
+# Supported module commands without a console script (python -m MODULE).
+MODULE_COMMANDS = ("trading_bot.tools.history_probe",)
 
 
 def forbidden(*args, **kwargs):
@@ -72,7 +74,7 @@ def main(argv=None):
         if path.parent == ROOT and path.stem in STATIC_ONLY:
             if any(isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) for node in tree.body):
                 raise RuntimeError(f"Unguarded top-level call in {path.name}")
-    print(f"PASS: {constructor_calls} TradingApi call signatures; main.py/test.py inspected statically only")
+    print(f"PASS: {constructor_calls} TradingApi call signatures; test.py inspected statically only")
 
     with patch.object(TradingApi, "__init__", forbidden), \
          patch.object(requests.sessions.Session, "request", forbidden), \
@@ -123,6 +125,17 @@ def main(argv=None):
                         raise RuntimeError(f"{script}.py --help did not exit during argument parsing")
                 assert "usage:" in output.getvalue()
                 print(f"PASS: {script}.py --help exited before configuration or API access")
+            for module in MODULE_COMMANDS:
+                sys.argv = [module, "--help"]
+                with redirect_stdout(io.StringIO()) as output:
+                    try:
+                        importlib.import_module(module).main()
+                    except SystemExit as exc:
+                        assert exc.code == 0
+                    else:
+                        raise RuntimeError(f"python -m {module} --help did not exit")
+                assert "usage:" in output.getvalue()
+                print(f"PASS: python -m {module} --help exited before configuration or API access")
             for path in sorted((ROOT / "scripts").glob("*.py")):
                 if path.stem not in {"check_environment", "check_offline", "test_offline", "demo_readonly",
                                      "diagnose_demo_auth", "demo_roundtrip", "live_preflight",

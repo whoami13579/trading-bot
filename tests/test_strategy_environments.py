@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from TradingApi import TradingApi
+from trading_bot.api.client import TradingApi
 from scripts import trading_config as config
 from scripts import live_execution as execution
 from scripts import strategy_defaults as defaults
@@ -22,8 +22,15 @@ from scripts.strategy_costs import available_costs
 from scripts.live_risk import IntegrationError, fingerprint
 
 
-STRATEGIES = ("main", "sma", "hma", "multiple_hma", "ema_hma", "test")
-READERS = ("ping_service", "test_strategy")
+# Order-capable entry points (canonical strategies and the root test.py SELL script),
+# read-only tools, and the module each name loads. test.py remains a root script.
+STRATEGIES = ("moving_average", "sma", "hma", "multiple_hma", "ema_hma", "test")
+READERS = ("ping_service", "history_probe")
+MODULES = {
+    **{name: f"trading_bot.strategies.{name}" for name in STRATEGIES if name != "test"},
+    **{name: f"trading_bot.tools.{name}" for name in (*READERS, "demo_roundtrip", "live_preflight")},
+    "test": "test",
+}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -55,14 +62,14 @@ class StrategyEnvironmentTests(unittest.TestCase):
 
     def test_optional_symbol_size_reach_every_strategy_order_unchanged(self):
         for name in STRATEGIES:
-            module = importlib.import_module(name)
+            module = importlib.import_module(MODULES[name])
             api = Mock()
             api.createPosition.return_value = ({}, 200)
             api.getAllPositionsList.return_value = []
             def history(symbol, timeframe, count):
                 return {"prices": [{"openPrice": {"ask": float(i + 1)}} for i in range(count)]}, 200
             api.getHistoricalPrices.side_effect = history
-            if name == "main":
+            if name == "moving_average":
                 # A flat first window ends the moving-average startup wait; the next one rises.
                 windows = iter([1, 2])
                 api.getHistoricalPrices.side_effect = lambda symbol, timeframe, count, _n=windows: (
@@ -72,7 +79,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
                 stack.enter_context(patch("sys.argv", [name + ".py", "--symbol", "AUDUSD", "--size", "200"]))
                 stack.enter_context(patch.object(module, "create_trading_api", return_value=api))
                 stack.enter_context(redirect_stdout(io.StringIO()))
-                if name == "main":
+                if name == "moving_average":
                     stack.enter_context(patch.object(module, "wait_until_targets",
                                                      side_effect=[None, None, StartupReached]))
                 if name == "sma":
@@ -106,13 +113,13 @@ class StrategyEnvironmentTests(unittest.TestCase):
 
     def test_all_entry_points_parse_default_uppercase_and_legacy_alias_before_startup(self):
         for module in STRATEGIES + READERS:
-            strategy = importlib.import_module(module)
+            strategy = importlib.import_module(MODULES[module])
             for flags, expected in (([], False), (["--REAL"], True), (["--real"], True)):
                 with self.subTest(module=module, flags=flags), \
                      patch("sys.argv", [module + ".py", *flags]), \
                      patch.object(strategy, "create_trading_api", side_effect=StartupReached) as factory:
                     with self.assertRaises(StartupReached):
-                        importlib.import_module(module).main()
+                        strategy.main()
                     self.assertIs(factory.call_args.args[0].real, expected)
                     self.assertIsNone(factory.call_args.args[0].account)
                     if module in READERS:
@@ -123,22 +130,25 @@ class StrategyEnvironmentTests(unittest.TestCase):
     def test_existing_strategy_options_reach_shared_configuration_unchanged(self):
         options = ["--REAL", "--size", "200", "--symbol", "AUDUSD", "--hma_period", "32", "--days", "5"]
         for module in ("hma", "multiple_hma", "ema_hma"):
-            strategy = importlib.import_module(module)
+            strategy = importlib.import_module(MODULES[module])
             with self.subTest(module=module), patch("sys.argv", [module + ".py", *options]), \
                  patch.object(strategy, "create_trading_api", side_effect=StartupReached) as factory:
-                with self.assertRaises(StartupReached): importlib.import_module(module).main()
+                with self.assertRaises(StartupReached): strategy.main()
                 args = factory.call_args.args[0]
                 self.assertEqual((args.hma_period, args.days, args.size, args.symbol), (32, 5, 200, "AUDUSD"))
                 self.assertEqual(factory.call_args.kwargs, {"symbol": "AUDUSD", "size": 200})
 
     def test_every_help_path_exits_without_credentials_authentication_or_orders(self):
-        for module in STRATEGIES + READERS + ("test_api_key", "test_live_api"):
+        for module in STRATEGIES + READERS + ("demo_roundtrip", "live_preflight"):
             with self.subTest(module=module), patch("sys.argv", [module + ".py", "--help"]), \
                  patch.object(config, "load_credentials", side_effect=AssertionError("credentials forbidden")), \
                  patch.object(TradingApi, "__init__", side_effect=AssertionError("authentication forbidden")), \
                  redirect_stdout(io.StringIO()) as output:
                 with self.assertRaises(SystemExit) as result:
-                    runpy.run_path(str(ROOT / (module + ".py")), run_name="__main__")
+                    if module == "test":
+                        runpy.run_path(str(ROOT / "test.py"), run_name="__main__")
+                    else:  # What the removed root wrappers ran: the canonical main().
+                        importlib.import_module(MODULES[module]).main()
                 self.assertEqual(result.exception.code, 0)
                 self.assertIn("--REAL", output.getvalue())
                 self.assertIn("--real", output.getvalue())
@@ -148,7 +158,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
             api = Mock()
             api.createNewSession.return_value = {}
             api.verify_account_environment.return_value = {"accountId": "verified-1234"}
-            with self.subTest(flags=flags), patch("TradingApi.TradingApi", return_value=api) as factory, \
+            with self.subTest(flags=flags), patch("trading_bot.api.client.TradingApi", return_value=api) as factory, \
                  patch.object(execution, "LiveExecution") as gate_factory, redirect_stdout(io.StringIO()):
                 result = config.create_trading_api(arguments(flags), symbol="EURUSD", size=100)
                 self.assertIs(result, api)
@@ -158,14 +168,14 @@ class StrategyEnvironmentTests(unittest.TestCase):
                 self.assertEqual(gate_factory.call_count, int(environment == "live"))
 
     def test_invalid_live_limit_prevents_authentication(self):
-        with patch("TradingApi.TradingApi") as factory, redirect_stdout(io.StringIO()), self.assertRaises(IntegrationError):
+        with patch("trading_bot.api.client.TradingApi") as factory, redirect_stdout(io.StringIO()), self.assertRaises(IntegrationError):
             config.create_trading_api(arguments(["--REAL", "--max-margin", "0"]), symbol="EURUSD", size=100)
         factory.assert_not_called()
 
     def test_live_auth_failure_never_constructs_demo_or_arms_execution(self):
         api = Mock()
         api.createNewSession.return_value = None
-        with patch("TradingApi.TradingApi", return_value=api) as factory, \
+        with patch("trading_bot.api.client.TradingApi", return_value=api) as factory, \
              patch.object(execution.LiveExecution, "validate_options"), \
              patch.object(execution.LiveExecution, "arm") as arm, redirect_stdout(io.StringIO()), \
              self.assertRaisesRegex(config.ConfigurationError, "live_authentication_failed_no_fallback"):
@@ -177,7 +187,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
     def test_account_verification_failure_never_arms_execution(self):
         api = Mock()
         api.verify_account_environment.side_effect = RuntimeError("environment_mismatch")
-        with patch("TradingApi.TradingApi", return_value=api), \
+        with patch("trading_bot.api.client.TradingApi", return_value=api), \
              patch.object(execution.LiveExecution, "validate_options"), \
              patch.object(execution.LiveExecution, "arm") as arm, redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
             config.create_trading_api(arguments(["--REAL"]), symbol="EURUSD", size=100)
@@ -186,7 +196,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
     def test_read_only_live_selection_never_arms_execution(self):
         api = Mock()
         api.verify_account_environment.return_value = {"accountId": "verified-1234"}
-        with patch("TradingApi.TradingApi", return_value=api), patch.object(execution.LiveExecution, "arm") as arm, \
+        with patch("trading_bot.api.client.TradingApi", return_value=api), patch.object(execution.LiveExecution, "arm") as arm, \
              redirect_stdout(io.StringIO()):
             config.create_trading_api(arguments(["--REAL"]), order_execution=False)
         arm.assert_not_called()
@@ -203,7 +213,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
                 reply = Mock(status_code=200, headers={"CST": environment + "-cst", "X-SECURITY-TOKEN": environment + "-token"})
                 reply.json.return_value = {"hasActiveLiveAccounts": True, "hasActiveDemoAccounts": True,
                                            "currentAccountId": "active"}
-                with patch.object(config, "ROOT", root), patch("TradingApi.requests.post", return_value=reply) as post, \
+                with patch.object(config, "ROOT", root), patch("trading_bot.api.client.requests.post", return_value=reply) as post, \
                      patch.object(TradingApi, "verify_account_environment", return_value={"accountId": "active"}) as verify, \
                      redirect_stdout(io.StringIO()):
                     client = config.create_trading_api(arguments(flags), order_execution=False)
@@ -232,7 +242,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
         session.assert_not_called()
 
     def test_integration_aliases_select_new_guarded_live_workflow(self):
-        import test_api_key as demo
+        from trading_bot.tools import demo_roundtrip as demo
         from scripts import integration_roundtrip as workflow
         for flag in ("--REAL", "--real"):
             with self.subTest(flag=flag), patch.object(workflow, "run_integration", return_value=0) as run, \
@@ -387,7 +397,7 @@ class LiveExecutionTests(unittest.TestCase):
         evidence.chmod(0o600)
         with patch.object(config, "ROOT", self.directory):
             args = arguments(["--REAL"])
-        with patch("TradingApi.TradingApi", return_value=self.api), \
+        with patch("trading_bot.api.client.TradingApi", return_value=self.api), \
              patch.object(self.api, "createNewSession", return_value={}):
             api = config.create_trading_api(args, symbol=args.symbol, size=args.size)
         self.stack.callback(api._live_execution.release)
@@ -416,7 +426,7 @@ class LiveExecutionTests(unittest.TestCase):
 
     def test_failed_cost_preflight_never_falls_back_to_demo(self):
         self.args.fee_profile = self.directory / "missing-fees.json"
-        with patch("TradingApi.TradingApi", return_value=self.api) as factory, \
+        with patch("trading_bot.api.client.TradingApi", return_value=self.api) as factory, \
              patch.object(self.api, "createNewSession", return_value={}), \
              self.assertRaisesRegex(IntegrationError, "fee_schedule_unavailable_from_api"):
             config.create_trading_api(self.args, symbol="EURUSD", size=100)

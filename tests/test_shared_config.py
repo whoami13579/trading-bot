@@ -6,10 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from TradingApi import TradingApi
+from trading_bot.api.client import TradingApi
 from scripts import trading_config as config
-import test_live_api as live
-import test_api_key as demo
+from trading_bot.tools import live_preflight as live
+from trading_bot.tools import demo_roundtrip as demo
 
 
 TEXT = 'X-CAP-API-KEY=fixture-key\nidentifier=fixture-login\npassword="fixture#custom$pass"\nCST=stale-cache\nX_SECURITY_TOKEN=stale-cache\n'
@@ -62,7 +62,7 @@ class SharedConfigurationTests(unittest.TestCase):
                 for client, token in ((api, "demo-only"), (other, "live-only")):
                     reply = Mock(status_code=200, headers={"CST": token, "X-SECURITY-TOKEN": token})
                     reply.json.return_value = {}
-                    with patch("TradingApi.requests.post", return_value=reply) as send:
+                    with patch("trading_bot.api.client.requests.post", return_value=reply) as send:
                         client.createNewSession()
                     self.assertFalse(send.call_args.kwargs["allow_redirects"])
                     client.load_keys()
@@ -73,7 +73,7 @@ class SharedConfigurationTests(unittest.TestCase):
                 fresh.load_keys()
                 self.assertEqual(fresh.cst, "")
                 failure = Mock(status_code=401)
-                with patch("TradingApi.requests.post", return_value=failure), redirect_stdout(io.StringIO()):
+                with patch("trading_bot.api.client.requests.post", return_value=failure), redirect_stdout(io.StringIO()):
                     other.createNewSession()
                 self.assertEqual((other.cst, other.x_security_token), ("", ""))
                 self.assertEqual(api.cst, "demo-only")
@@ -132,7 +132,7 @@ class SharedConfigurationTests(unittest.TestCase):
         api._login_account_id = "active"
         with patch.object(api, "getSessionDetails", return_value={"accountId": "active"}), \
              patch.object(api, "getAllAccounts", return_value={"accounts": [row, {**row, "accountId": "other"}]}), \
-             patch("TradingApi.requests.post") as post, patch("TradingApi.requests.delete") as delete:
+             patch("trading_bot.api.client.requests.post") as post, patch("trading_bot.api.client.requests.delete") as delete:
             for callback in (lambda: api.createPosition("EURUSD", "BUY", 100), lambda: api.closePosition("anything")):
                 with self.assertRaisesRegex(RuntimeError, "multiple_live_accounts_require_explicit_selection"):
                     callback()

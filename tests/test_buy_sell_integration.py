@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import requests
 import socket
-import test_api_key as entry
+from trading_bot.tools import demo_roundtrip as entry
 from scripts import integration_roundtrip as workflow
 from scripts import trading_config as config
 from scripts.live_risk import IntegrationError, fingerprint
