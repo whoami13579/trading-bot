@@ -87,6 +87,7 @@ limits, scheduling and read-only options with status 2, before any data access.
 uv run tb-trade --strategy hma                                  # DEMO
 uv run tb-trade --strategy hma --REAL                           # LIVE (real money)
 uv run tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_5
+uv run tb-trade --strategy hma --time-frame MINUTE --verbose
 uv run tb-trade --strategy ema-hma --long_period 100 --time_frame MINUTE_15
 uv run tb-trade --strategy hma --read-only --cycles 1           # DEMO diagnostics, no orders
 uv run tb-trade --strategy sma --read-only --cycles 2           # the same for any strategy
@@ -123,6 +124,7 @@ Rules:
 | `--account` | none | Identifies the already-active account; never switches accounts |
 | `--symbol` | `EURUSD` | Instrument epic |
 | `--size` | `100` | Finite positive size |
+| `--verbose` | off | Show candle, indicator, position, decision and scheduling diagnostics |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |
@@ -142,7 +144,7 @@ The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 | --- | --- | --- | --- |
 | Command options | `--strategy`, `--list-strategies`, `--help` | own | own |
 | Shared by both commands, every strategy | `--symbol`, `--size` (grid: `--level-size`) | forwarded | yes |
-| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, network options (all order-capable strategies); `--days`, hma `--schedule-time-frame`, multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
+| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, network options (all order-capable strategies); `--days`, hma `--schedule-time-frame`, multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
 | Backtesting only | `--start`, `--end`, `--data-source`, `--initial-balance`, cost options, `--execution-model`, `--snapshot`, `--average-period`, `--fast-period`, … | refused (exit 2) | yes |
 | Strategy-specific, in both commands | hma `--hma-period`/`--hma_period`, `--direction`, `--time-frame`/`--time_frame`; ema-hma `--long_period`, `--short_period`, `--hma_period`, `--time_frame`; multiple-hma `--hma_period`, `--long_term` | forwarded for that strategy only | for that strategy only |
 
@@ -162,11 +164,66 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20; 2 to 333), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
-`--read-only` (DEMO only), `--cycles N`, and the [network recovery](network-recovery.md)
+`--read-only` (DEMO only), `--cycles N`, `--verbose`, and the [network recovery](network-recovery.md)
 options (`--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`,
 `--network-retry-jitter`, `--recovery-interval`, `--max-outage`,
 `--max-signal-delay`, `--no-network-recovery`). They are validated before any
 credential is read. See [shared execution](shared-execution.md#command-line-options).
+
+#### Terminal output
+
+`moving-average`, `sma`, `hma`, `ema-hma` and `multiple-hma` share the
+same output policy through `tb-trade` and their `trading-bot-NAME` commands.
+A default `uv run tb-trade --strategy hma --time-frame MINUTE` run can produce
+the following output.
+
+```text
+Authenticated DEMO account ****0654
+Next run: 14:52:00
+
+HMA(16) | MINUTE
+Signal: SELL
+Next run: 14:53:00
+```
+
+The scheduler prints the next boundary in local time when it begins waiting,
+including on startup and after skipped cycles. When a finite run ends, no
+further wait is scheduled. EMA-HMA reports the EMA trend and HMA trigger.
+Multiple-HMA reports its long-timeframe vote and short-timeframe trigger.
+Moving-average and SMA report `HOLD` when the compared values are equal.
+
+With `--verbose`, the same HMA cycle shows execution time, configuration,
+candle selection and validation, indicator values, verified position and target,
+the action and its reason, and the scheduler's wait duration. The example
+below omits the UTC log prefixes.
+
+```text
+Current execution time: 14:52:02
+Strategy: HMA(16) | MINUTE | Symbol: EURUSD | Size: 100.0 | Trading days: 7
+Configured direction: BUY | Schedule timeframe: MINUTE
+Completed candles selected timeframe=MINUTE boundary_utc=2026-11-17T06:52:00+00:00 latest_received_utc=2026-11-17T06:51:00+00:00 latest_completed_utc=2026-11-17T06:51:00+00:00 expected_completed_utc=2026-11-17T06:51:00+00:00 forming_excluded=0 used=48
+HMA(16) previous: 1.17345 | current: 1.17342
+
+HMA(16) | MINUTE
+Signal: SELL
+Current strategy-owned position: FLAT | Target: FLAT
+Action: NO TRADE (verified position matches the target)
+Current time: 14:52:02
+Next run: 14:53:00 (In 60.0 seconds)
+```
+
+A strategy reports its signal after it calculates one, including when it
+already holds the target. A BUY-only HMA strategy can report `Signal: SELL`
+and close a BUY position or stay flat. `BUY order submitted` and
+`Position close submitted` indicate broker acknowledgement. `Order confirmed`
+appears separately after the broker confirms the execution and the position
+state is verified. Pending confirmations may be checked between cycles.
+
+Both modes keep skipped-cycle reasons, warnings, failures, uncertain orders,
+network recovery and shutdown messages visible. Skipped evaluations and
+`--read-only` history checks produce no strategy signal.
+
+#### Parameter validation
 
 The spellings are unchanged from the original commands. `ema-hma` and
 `multiple-hma` accept only the underscore forms, as before. An unsupported

@@ -118,7 +118,8 @@ def main() -> None:
         short_closes = completed_history(api, SYMBOL, SHORT_TERM, HMA_PERIOD * 3, boundary)
         if short_closes is None:
             return None
-        return signals.multiple_hma_signals(long_closes, short_closes, HMA_PERIOD)
+        return signals.multiple_hma_signals(long_closes, short_closes, HMA_PERIOD,
+                                            diagnostics=args.verbose)
 
     strategy = SinglePositionStrategy(
         key="multiple-hma", symbol=SYMBOL, size=QUANTITY,
@@ -127,6 +128,8 @@ def main() -> None:
         probes=((LONG_TERM, completed_history_request(MULTIPLE_HISTORY)),
                 (SHORT_TERM, completed_history_request(HMA_PERIOD * 3))),
         days=DAYS,
+        label=f"Multiple-HMA | 13-indicator vote: {LONG_TERM} | HMA({HMA_PERIOD}): {SHORT_TERM}",
+        format_signal=lambda value: f"Vote {value[0]} | HMA trigger {value[1]}",
     )
     # Module-level names are resolved at call time, so they remain patch points.
     run(strategy, args,

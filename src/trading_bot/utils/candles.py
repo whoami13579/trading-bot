@@ -40,9 +40,12 @@ def _iso(value):
 
 def _skip(reason, timeframe, boundary, latest=None):
     _LOGGER.warning(
-        "Scheduled cycle skipped reason=%s timeframe=%s boundary_utc=%s "
-        "latest_completed_candle_utc=%s; no signal or order for this boundary",
-        reason, timeframe, _iso(boundary), _iso(latest),
+        "Scheduled cycle skipped reason=%s timeframe=%s; no signal or order for this boundary",
+        reason, timeframe,
+    )
+    _LOGGER.debug(
+        "Candle selection failed timeframe=%s boundary_utc=%s latest_completed_candle_utc=%s",
+        timeframe, _iso(boundary), _iso(latest),
     )
     return None
 
@@ -101,19 +104,21 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
         if len(completed) < count:
             _LOGGER.warning(
                 "Scheduled cycle skipped reason=insufficient_completed_history timeframe=%s "
-                "boundary_utc=%s completed_candles=%d required=%d; no signal or order for "
-                "this boundary", timeframe, _iso(boundary), len(completed), count,
+                "completed_candles=%d required=%d; no signal or order for this boundary",
+                timeframe, len(completed), count,
             )
+            _LOGGER.debug("Insufficient completed history boundary_utc=%s", _iso(boundary))
             return None
         completed = completed[-count:]
     if aligned and not all(_aligned(start, seconds) for start, _ in completed):
         return _skip("misaligned_candle_data", timeframe, boundary, latest)
-    _LOGGER.info(
-        "Completed candles selected timeframe=%s boundary_utc=%s latest_received_utc=%s "
-        "latest_completed_utc=%s expected_completed_utc=%s forming_excluded=%d used=%d",
-        timeframe, _iso(boundary), _iso(candles[-1][0]), _iso(latest),
-        _iso(expected_start(timeframe, boundary)), forming, len(completed),
-    )
+    if _LOGGER.isEnabledFor(logging.DEBUG):
+        _LOGGER.debug(
+            "Completed candles selected timeframe=%s boundary_utc=%s latest_received_utc=%s "
+            "latest_completed_utc=%s expected_completed_utc=%s forming_excluded=%d used=%d",
+            timeframe, _iso(boundary), _iso(candles[-1][0]), _iso(latest),
+            _iso(expected_start(timeframe, boundary)), forming, len(completed),
+        )
     return [close for _, close in completed]
 
 
@@ -122,7 +127,7 @@ def expected_start(timeframe: str, boundary: datetime) -> datetime:
 
     With the default 30-minute/4-hour configuration at 10:30 UTC: 10:00 for MINUTE_30
     and 04:00 for HOUR_4 (the 08:00 candle completes at 12:00). ``completed_closes``
-    requires exactly this candle with ``aligned=True`` and logs it in every case.
+    requires exactly this candle with ``aligned=True``.
     """
     seconds = MINUTES[timeframe] * 60
     stamp = int(boundary.astimezone(timezone.utc).timestamp())
@@ -152,4 +157,5 @@ def newest_opens(payload, count: int):
         _LOGGER.warning("Scheduled cycle skipped reason=insufficient_candle_data candles=%d "
                         "required=%d; no signal or order", len(opens), count)
         return None
+    _LOGGER.debug("Newest candle opens selected used=%d; includes the latest broker candle", len(opens))
     return opens

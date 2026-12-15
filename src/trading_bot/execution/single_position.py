@@ -80,12 +80,12 @@ Each strategy declares its reversal policy explicitly:
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.config import strategy_defaults
-from trading_bot.config.trading_config import network_policies
-from trading_bot.utils.colors import colors
+from trading_bot.config.trading_config import ConfigurationError, network_policies
 from trading_bot.utils.network_recovery import (
     CycleGuard,
     GracefulShutdown,
@@ -132,6 +132,8 @@ class SinglePositionStrategy:
     probes: tuple = ()  # (timeframe, count) history reads of --read-only cycles.
     days: int = 7  # 5: wait while the FX market is closed.
     reversal: str = REFUSE_REVERSAL  # What a BUY<->SELL target does; see REVERSAL_POLICIES.
+    label: str = ""  # Concise strategy parameters and candle timeframe(s).
+    format_signal: Callable = str
 
     def __post_init__(self):
         if not self.schedule:
@@ -172,8 +174,8 @@ class Ownership:
         """``PendingOrders`` callback: a DEMO order confirmed and reflected in positions."""
         if entry["operation"] == "open":
             self._deals[entry["opened_deal_id"]] = entry["direction"]
-            _LOGGER.info("Position ownership recorded: opened by this process and confirmed "
-                         "by the broker")
+            _LOGGER.debug("Position ownership recorded: opened by this process and confirmed "
+                          "by the broker")
         else:
             self._deals.pop(entry["deal_id"], None)
 
@@ -189,6 +191,7 @@ class SinglePositionExecution:
         self.wait = wait  # wait_until_targets-compatible scheduler.
         self.live = args.real is True
         self.read_only = getattr(args, "read_only", False) is True
+        self.verbose = getattr(args, "verbose", False) is True
         self.retry_policy, recovery_policy = network_policies(args)
         self.shutdown = GracefulShutdown()
         self.ownership = Ownership()
@@ -214,7 +217,10 @@ class SinglePositionExecution:
     # --- lifecycle ---------------------------------------------------------
 
     def run(self):
-        configure_runtime_logging()
+        with configure_runtime_logging(verbose=self.verbose):
+            self._run()
+
+    def _run(self):
         try:
             with self.shutdown:
                 # A transient DEMO startup outage waits before any trade.
@@ -239,6 +245,15 @@ class SinglePositionExecution:
         except KeyboardInterrupt:
             self._report_shutdown()
             raise SystemExit(130) from None
+        except ConfigurationError:
+            raise  # Fixed configuration code with no credential values.
+        except Exception as error:
+            if self.live:
+                from trading_bot.risk.live_risk import IntegrationError
+
+                if isinstance(error, IntegrationError):
+                    raise  # Fixed LIVE preflight or risk code.
+            raise SystemExit("Trading stopped after an unexpected startup or recovery failure.") from None
         finally:
             # Every exit, including normal --cycles completion and any stop: acknowledged
             # orders still awaiting confirmation must be reconciled before a restart.
@@ -253,7 +268,8 @@ class SinglePositionExecution:
             try:
                 # Pending confirmations are polled (reads only) while waiting, so their
                 # deadline does not depend on the candle schedule.
-                boundary = self.wait(self.strategy.schedule, keepalive=self.api.prepare_trading_cycle,
+                boundary = self.wait(self.strategy.schedule, verbose=self.verbose,
+                                     keepalive=self.api.prepare_trading_cycle,
                                      **self._pending_poll())
                 completed += 1
                 if self.strategy.days == 5 and not self.api.is_market_open():
@@ -263,6 +279,11 @@ class SinglePositionExecution:
                 # Each boundary runs at most once, and never after it has become stale.
                 if not self.guard.start(boundary):
                     continue
+                if self.verbose:
+                    _LOGGER.debug("Current execution time: %s", datetime.now().strftime("%H:%M:%S"))
+                    _LOGGER.debug("Strategy: %s | Symbol: %s | Size: %s | Trading days: %d",
+                                  self.strategy.label or self.strategy.key, self.strategy.symbol,
+                                  self.strategy.size, self.strategy.days)
                 renewed = self.api.prepare_trading_cycle()
                 if self.read_only:
                     self._probe(completed, renewed)
@@ -272,10 +293,10 @@ class SinglePositionExecution:
                 # A verified replacement client, or a re-raise to stop: uncertain orders,
                 # authentication/identity failures and LIVE never resume.
                 self.api = self.supervisor.recover(unavailable, self.api)
-            except Exception as error:
+            except Exception:
                 if self.read_only:
                     raise SystemExit("DEMO read-only cycle failed; no order was submitted.") from None
-                print(f"{colors.WARNING}Error in main loop: {error}{colors.ENDC}")
+                _LOGGER.error("Scheduled cycle failed during wait or evaluation; cycle skipped")
 
     def _probe(self, cycle, renewed):
         """--read-only: session and history reads only; no signal, position read or order."""
@@ -295,6 +316,8 @@ class SinglePositionExecution:
         value = self.strategy.signal(api, self.guard.current)
         if value is None:
             return  # Signal unavailable for this boundary: no decision, no order.
+        print(f"\n{self.strategy.label or self.strategy.key}\n"
+              f"Signal: {self.strategy.format_signal(value)}", flush=True)
         verified = self.verified = self._verify(api)
         self._transition(api, verified, self.strategy.target(value, verified.side))
 
@@ -343,9 +366,14 @@ class SinglePositionExecution:
             self._halt("invalid_strategy_target", "the strategy returned an unknown target")
         desired = verified.side if target == HOLD else None if target == FLAT else target
         self.desired = desired
+        _LOGGER.debug("Current strategy-owned position: %s | Target: %s",
+                      verified.side or FLAT, desired or FLAT)
         if desired == verified.side:
+            _LOGGER.debug("Action: NO TRADE (%s)", "signal calls for HOLD" if target == HOLD else
+                          "verified position matches the target")
             return  # Already there: no order.
         if desired is None:
+            _LOGGER.debug("Action: CLOSE (target is flat)")
             self._close(api, verified.deal_id)
         elif verified.side is None:
             if verified.unowned:
@@ -354,6 +382,7 @@ class SinglePositionExecution:
                     "no order; reconcile positions on Capital.com", verified.unowned, desired,
                 )
                 return
+            _LOGGER.debug("Action: OPEN %s (verified strategy-owned position is flat)", desired)
             self._open(api, desired)
         elif self.strategy.reversal == STOP_AND_REVERSE:
             self._reverse(api, verified, desired)
@@ -376,8 +405,8 @@ class SinglePositionExecution:
         """
         held, deal_id = verified.side, verified.deal_id
         self.reversal = {"from": held, "to": side, "stage": "closing"}
-        _LOGGER.info("Reversal requested from=%s to=%s: closing the owned position first; "
-                     "no opposite order until the broker confirms the closure", held, side)
+        _LOGGER.debug("Action: REVERSE %s to %s (close and confirm the owned position before entry)",
+                      held, side)
         if not self._close(api, deal_id, require_full_close=True):
             self.reversal = None
             return  # Nothing was sent: the boundary expired before the close.
@@ -393,7 +422,7 @@ class SinglePositionExecution:
         if self._entry_after_close(api, deal_id, held, side):
             self.reversal["stage"] = "entering"
             if self._open(api, side):
-                _LOGGER.info(
+                _LOGGER.debug(
                     "Reversal entry submitted from=%s to=%s: the owned position was closed and "
                     "confirmed first; %s", held, side,
                     "the LIVE gate confirmed the new position" if self.live else
@@ -469,13 +498,11 @@ class SinglePositionExecution:
                 self.pending.record_open(result, direction=side, size=size)
             return result, code
 
-        result, code = self._mutate(request)
+        _, code = self._mutate(request)
         if code is None:
             return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
         if code != 200:
             self._halt("order_response_unexpected", f"entry answered HTTP {code}")
-        color = colors.BLUE if side == BUY else colors.RED
-        print(f">>> {color}{side}{colors.ENDC} order submitted")
         return True
 
     def _close(self, api, deal_id, *, require_full_close=False) -> bool:
@@ -497,12 +524,11 @@ class SinglePositionExecution:
                     self.reversal["stage"] = "confirming_close"
             return result, code
 
-        result, code = self._mutate(request)
+        _, code = self._mutate(request)
         if code is None:
             return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
         if code != 200:
             self._halt("order_response_unexpected", f"close answered HTTP {code}")
-        print(f">>> {colors.YELLOW}close position{colors.ENDC}")
         return True
 
     # --- stops and reports -------------------------------------------------

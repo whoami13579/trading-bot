@@ -7,6 +7,8 @@ the online defaults by construction. Every function takes plain price lists
 online rule has one).
 """
 
+import logging
+
 from trading_bot.strategies.indicators import (
     MULTIPLE_HISTORY,
     calculate_sma,
@@ -31,6 +33,7 @@ EMA_HMA_TIME_FRAME = "MINUTE_5"
 MULTIPLE_HMA_HMA_PERIOD = 20
 MULTIPLE_HMA_SHORT_TERM = "MINUTE_30"
 MULTIPLE_HMA_LONG_TERM = "HOUR_4"
+_LOGGER = logging.getLogger(__name__)
 
 
 def check_period(value, name: str, minimum: int) -> None:
@@ -62,14 +65,23 @@ def price_side(value, reference):
     return None
 
 
-def moving_average_side(prices: list) -> str | None:
+def moving_average_side(prices: list, *, diagnostics=False) -> str | None:
     """moving_average.py: the newest price against the mean of the window."""
-    return price_side(prices[-1], price_average(prices))
+    newest = prices[-1]
+    mean = price_average(prices)
+    if diagnostics:
+        _LOGGER.debug("Latest ask open: %.5f | Moving average: %.5f", newest, mean)
+    return price_side(newest, mean)
 
 
-def sma_side(prices: list, fast_period: int, slow_period: int) -> str | None:
+def sma_side(prices: list, fast_period: int, slow_period: int, *, diagnostics=False) -> str | None:
     """sma.py: SMA(fast) against SMA(slow) over the newest prices."""
-    return price_side(calculate_sma(prices, fast_period), calculate_sma(prices, slow_period))
+    fast = calculate_sma(prices, fast_period)
+    slow = calculate_sma(prices, slow_period)
+    if diagnostics:
+        _LOGGER.debug("Latest ask open: %.5f | SMA(%d): %.5f | SMA(%d): %.5f",
+                      prices[-1], fast_period, fast, slow_period, slow)
+    return price_side(fast, slow)
 
 
 def configured_side_target(signal: str | None, direction: str) -> str | None:
@@ -102,7 +114,7 @@ def ema_hma_history(long_period: int, hma_period: int) -> int:
 
 
 def ema_hma_signals(closes: list, long_period: int, short_period: int,
-                    hma_period: int) -> tuple[str, str]:
+                    hma_period: int, *, diagnostics=False) -> tuple[str, str]:
     """ema-hma (trend, trigger) from the newest completed closes, oldest first.
 
     EMA(short)/EMA(long) over exactly the newest ``long_period`` closes and the HMA
@@ -110,14 +122,14 @@ def ema_hma_signals(closes: list, long_period: int, short_period: int,
     reads, now of completed candles only (issue #11). Online and backtest both call
     this, so identical completed closes give identical signals.
     """
-    return (two_ema_signal(closes[-long_period:], long_period, short_period),
-            hma_signal(closes[-3 * hma_period:], hma_period))
+    return (two_ema_signal(closes[-long_period:], long_period, short_period, diagnostics=diagnostics),
+            hma_signal(closes[-3 * hma_period:], hma_period, diagnostics=diagnostics))
 
 
 def multiple_hma_signals(long_term_closes: list, short_term_closes: list,
-                         hma_period: int) -> tuple[str, str]:
+                         hma_period: int, *, diagnostics=False) -> tuple[str, str]:
     """multiple-hma (vote, trigger): the 13-indicator vote over exactly the newest
     210 completed long-term closes and the HMA slope over the newest
     ``3 * hma_period`` completed short-term closes. Shared by online and backtest."""
-    return (multiple_signal(long_term_closes[-MULTIPLE_HISTORY:]),
-            hma_signal(short_term_closes[-3 * hma_period:], hma_period))
+    return (multiple_signal(long_term_closes[-MULTIPLE_HISTORY:], diagnostics=diagnostics),
+            hma_signal(short_term_closes[-3 * hma_period:], hma_period, diagnostics=diagnostics))

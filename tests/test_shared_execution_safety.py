@@ -114,7 +114,7 @@ class DemoRecoveryForEveryStrategyTests(unittest.TestCase):
                 "--long_period", "40", "--short_period", "10", "--hma_period", "8"]))
             stack.enter_context(redirect_stdout(stdout))
             stack.enter_context(redirect_stderr(stderr))
-            logs = stack.enter_context(self.assertLogs("trading_bot", level="INFO"))
+            logs = stack.enter_context(self.assertLogs("trading_bot", level="DEBUG"))
             logging.getLogger("trading_bot.tests").info("scenario start")
             ema_hma.main()
         output = "\n".join(logs.output)

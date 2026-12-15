@@ -33,7 +33,6 @@ from trading_bot.strategies.indicators import (
     check_completed_history, completed_history, completed_history_request,
 )
 from trading_bot.strategies import signals
-from trading_bot.utils.colors import colors
 import argparse
 from trading_bot.utils.scheduler import SCHEDULE_TIMEFRAMES, wait_until_targets, timeframe_to_minutes
 
@@ -99,10 +98,8 @@ def main() -> None:
         closes = completed_history(api, SYMBOL, TIME_FRAME, HISTORY, boundary)
         if closes is None:
             return None
-        ema_result, hma_result = signals.ema_hma_signals(closes, LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD)
-        print(f"{colors.YELLOW}ema_result: {ema_result}{colors.ENDC}")
-        print(f"{colors.YELLOW}hma_result: {hma_result}{colors.ENDC}")
-        return ema_result, hma_result
+        return signals.ema_hma_signals(closes, LONG_PERIOD, SHORT_PERIOD, HMA_PERIOD,
+                                       diagnostics=args.verbose)
 
     strategy = SinglePositionStrategy(
         key="ema-hma", symbol=SYMBOL, size=QUANTITY,
@@ -110,6 +107,8 @@ def main() -> None:
         signal=signal, target=target,
         probes=((TIME_FRAME, completed_history_request(HISTORY)),),  # The signal's single read.
         days=DAYS,
+        label=f"EMA({SHORT_PERIOD}/{LONG_PERIOD}) + HMA({HMA_PERIOD}) | {TIME_FRAME}",
+        format_signal=lambda value: f"EMA trend {value[0]} | HMA trigger {value[1]}",
     )
     # Module-level names are resolved at call time, so they remain patch points.
     run(strategy, args,

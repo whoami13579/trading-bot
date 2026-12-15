@@ -14,7 +14,7 @@ from trading_bot.risk.live_risk import (IntegrationError, check_limits, dec, fin
 from trading_bot.risk.strategy_costs import strategy_costs
 from trading_bot.config.trading_config import ROOT, LIVE_URL
 from trading_bot.api.rest import SendWindowClosed
-from trading_bot.utils.network_recovery import fully_closed
+from trading_bot.utils.network_recovery import fully_closed, log_order_confirmed, log_order_submitted
 
 
 class LiveSafetyStop(SystemExit):
@@ -251,6 +251,7 @@ class LiveExecution:
             except SendWindowClosed:
                 return self._withdraw(operation, cost)
             require(status == 200 and isinstance(result, dict), "live_submission_outcome_uncertain_no_retry")
+            log_order_submitted(operation, payload["direction"] if operation == "open" else None)
             confirmation = self._confirm(result.get("dealReference"))
             if operation == "open":
                 opened_id = confirmation.get("dealId")
@@ -276,6 +277,7 @@ class LiveExecution:
                 del self.owned[deal_id]
             self.pending = False
             self._save()
+            log_order_confirmed(operation)
             return result, status
         except BaseException as exc:
             self.failed = True

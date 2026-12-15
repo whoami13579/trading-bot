@@ -1512,7 +1512,7 @@ class HmaRecoveryScenarioTests(unittest.TestCase):
                       "Broker state reconciled positions=1 symbol_positions=1 working_orders=0",
                       "Scheduled trading resumed"):
             self.assertIn(event, self.output)
-        self.assertEqual(self.stdout.count("order submitted"), 1)
+        self.assertEqual(self.output.count("BUY order submitted"), 1)
 
     def test_temporary_dns_failure_within_budget_does_not_pause_trading(self):
         self.broker.failures[("get", "/api/v1/prices/EURUSD")].extend([dns_error(), dns_error()])
@@ -1699,7 +1699,7 @@ class HmaRecoveryScenarioTests(unittest.TestCase):
         elapsed = (self.clock.local() - self.ack_time()).total_seconds()
         self.assertTrue(300 <= elapsed < 301, elapsed)
         self.assertEqual(self.broker.count("post", "/api/v1/session"), 1)
-        for event in ("Order acknowledged operation=open", "Trading paused reason=dns_resolution_failed",
+        for event in ("BUY order submitted", "Trading paused reason=dns_resolution_failed",
                       "Trading stopped reason=order_confirmation_unresolved", "not tracked across a restart"):
             self.assertIn(event, self.output)
         self.assertNotIn("Scheduled trading resumed", self.output)
@@ -1910,7 +1910,7 @@ class HmaRecoveryScenarioTests(unittest.TestCase):
         self.assertEqual(self.broker.count("post", "/api/v1/positions"), 1)
         lines = self.output.splitlines()
         order = [next(i for i, line in enumerate(lines) if text in line) for text in (
-            "Shutdown requested signal=SIGTERM; deferred", "Order acknowledged operation=open",
+            "Shutdown requested signal=SIGTERM; deferred", "BUY order submitted",
             "Shutdown complete", "1 acknowledged order(s) are not yet confirmed")]
         self.assertEqual(order, sorted(order))
         self.assertIn("reconcile positions on Capital.com before restarting", self.output)
@@ -1925,7 +1925,7 @@ class HmaRecoveryScenarioTests(unittest.TestCase):
         stopped = self.run_hma("--cycles", "3", expect=SystemExit)
         self.assertEqual(stopped.code, 143)
         self.assertEqual(sum(m == "delete" for m, _, _ in self.broker.calls), 1)
-        self.assertIn("Order acknowledged operation=close", self.output)
+        self.assertIn("Position close submitted", self.output)
         self.assertIn("1 acknowledged order(s) are not yet confirmed", self.output)
         self.assertNotIn("outcome is uncertain", self.output)
 
@@ -1939,7 +1939,7 @@ class HmaRecoveryScenarioTests(unittest.TestCase):
         stopped = self.run_hma("--cycles", "3", expect=SystemExit)
         self.assertEqual(stopped.code, 143)
         self.assertIn("an order request was interrupted and its outcome is uncertain", self.output)
-        self.assertNotIn("Order acknowledged", self.output)
+        self.assertNotIn("order submitted", self.output)
 
     def test_cycle_limited_exit_with_an_unresolved_order_warns_before_restart(self):
         self.broker.lag = True

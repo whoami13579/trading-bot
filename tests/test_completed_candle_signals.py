@@ -94,7 +94,7 @@ def build(module, *argv):
     return run.call_args.args[0]
 
 
-def evaluate(case, strategy, api, boundary, level="INFO"):
+def evaluate(case, strategy, api, boundary, level="DEBUG"):
     """``strategy.signal`` at ``boundary``; returns (value, joined log output)."""
     with case.assertLogs("trading_bot", level=level) as logs, redirect_stdout(io.StringIO()):
         logging.getLogger("trading_bot.tests").log(logging.getLevelName(level), "evaluate")
@@ -112,7 +112,7 @@ class CompletedSelectionTests(unittest.TestCase):
 
     def test_count_selects_exactly_the_newest_completed_closes(self):
         for forming in (True, False):
-            with self.subTest(forming=forming), self.assertLogs("trading_bot", level="INFO") as logs:
+            with self.subTest(forming=forming), self.assertLogs("trading_bot", level="DEBUG") as logs:
                 newest = B if forming else B - step("MINUTE_30")
                 closes = completed_closes(rows("MINUTE_30", newest, 61, forming=forming),
                                           "MINUTE_30", B, count=60)
@@ -121,11 +121,11 @@ class CompletedSelectionTests(unittest.TestCase):
             self.assertIn(f"forming_excluded={int(forming)} used=60", logs.output[-1])
 
     def test_selection_evidence_is_logged(self):
-        with self.assertLogs("trading_bot", level="INFO") as logs:
+        with self.assertLogs("trading_bot", level="DEBUG") as logs:
             completed_closes(rows("HOUR_4", datetime(2026, 11, 17, 8, tzinfo=UTC), 211),
                              "HOUR_4", B, count=210)
         self.assertEqual(logs.output[-1],
-                         "INFO:trading_bot.utils.candles:"
+                         "DEBUG:trading_bot.utils.candles:"
                          "Completed candles selected timeframe=HOUR_4 boundary_utc=2026-11-17T10:30:00+00:00 "
                          "latest_received_utc=2026-11-17T08:00:00+00:00 "
                          "latest_completed_utc=2026-11-17T04:00:00+00:00 "
@@ -140,14 +140,14 @@ class CompletedSelectionTests(unittest.TestCase):
         self.assertIn("completed_candles=59 required=60", logs.output[0])
 
     def test_without_count_the_hma_selection_is_unchanged(self):
-        with self.assertLogs("trading_bot", level="INFO"):
+        with self.assertLogs("trading_bot", level="DEBUG"):
             self.assertEqual(len(completed_closes(rows("MINUTE_30", B, 48), "MINUTE_30", B)), 47)
 
     def test_a_delayed_response_never_brings_later_candles_into_this_boundary(self):
         on_time = rows("MINUTE_5", B, 201)
         # The response arrived 12 minutes late: two more candles completed after B.
         late = rows("MINUTE_5", B + 2 * step("MINUTE_5"), 203)
-        with self.assertLogs("trading_bot", level="INFO") as logs:
+        with self.assertLogs("trading_bot", level="DEBUG") as logs:
             expected = completed_closes(on_time, "MINUTE_5", B, count=200)
             self.assertEqual(completed_closes(late, "MINUTE_5", B, count=200), expected)
         self.assertIn("latest_received_utc=2026-11-17T10:40:00+00:00 "
@@ -165,7 +165,7 @@ class CompletedSelectionTests(unittest.TestCase):
     def test_naive_and_offset_timestamps_are_utc(self):
         payload = rows("MINUTE_30", B, 3)
         payload["prices"][0]["snapshotTimeUTC"] += "+00:00"
-        with self.assertLogs("trading_bot", level="INFO"):
+        with self.assertLogs("trading_bot", level="DEBUG"):
             self.assertEqual(completed_closes(payload, "MINUTE_30", B.astimezone(timezone(timedelta(hours=8)))),
                              [tag(B - 2 * step("MINUTE_30")), tag(B - step("MINUTE_30"))])
 
@@ -210,7 +210,7 @@ class EmaHmaSignalTests(unittest.TestCase):
         }
         for name, serve in cases.items():
             with self.subTest(case=name):
-                value, output = evaluate(self, self.strategy, Api(serve), B, "WARNING")
+                value, output = evaluate(self, self.strategy, Api(serve), B)
                 self.assertIsNone(value)
                 self.assertIn("reason=expected_candle_missing timeframe=MINUTE_5", output)
                 self.assertIn("latest_completed_candle_utc=2026-11-17T10:20:00+00:00", output)
@@ -238,7 +238,7 @@ class EmaHmaSignalTests(unittest.TestCase):
         decided = differs = 0
         for k in range(backtest.warmup - 1, len(candles) - 1, 3):
             broker = FakeBroker({"MINUTE_5": lambda i: forming_after(candles, i, "MINUTE_5")}, {"k": k})
-            with self.assertLogs("trading_bot", level="INFO"), redirect_stdout(io.StringIO()):
+            with self.assertLogs("trading_bot", level="DEBUG"), redirect_stdout(io.StringIO()):
                 value = self.strategy.signal(broker, candles[k].end)
             closes = [float(c.prices.close) for c in candles[:k + 1]]
             # Independent of the shared function: the indicator rules on the windows.
@@ -295,10 +295,10 @@ class MultipleHmaSignalTests(unittest.TestCase):
         # At 12:00 the broker still ends its 4H history with 04:00-08:00 (not published).
         lagging = Api(lambda tf, n: rows(tf, noon - 2 * step(tf), n, forming=False) if tf == "HOUR_4"
                       else at_boundary(noon)(tf, n))
-        value, output = evaluate(self, self.strategy, lagging, noon, "WARNING")
+        value, output = evaluate(self, self.strategy, lagging, noon)
         self.assertIsNone(value)
-        self.assertIn("reason=expected_candle_missing timeframe=HOUR_4 boundary_utc=2026-11-17T12:00:00",
-                      output)
+        self.assertIn("reason=expected_candle_missing timeframe=HOUR_4", output)
+        self.assertIn("Candle selection failed timeframe=HOUR_4 boundary_utc=2026-11-17T12:00:00", output)
         self.assertEqual([r[1] for r in lagging.reads], ["HOUR_4"])  # Nothing else is read.
         # Published, but no 12:00 candle yet: 08:00-12:00 is the newest and is used.
         _, _, vote, _ = self.inputs(Api(at_boundary(noon, forming=False)), noon)
@@ -328,7 +328,7 @@ class MultipleHmaSignalTests(unittest.TestCase):
         for minute in (30, 60, 90):  # 22:30, 23:00, 23:30: the Sunday 4H candle is forming.
             boundary = sunday + timedelta(hours=22, minutes=minute)
             with self.subTest(boundary=boundary):
-                value, output = evaluate(self, self.strategy, Api(serve(boundary)), boundary, "WARNING")
+                value, output = evaluate(self, self.strategy, Api(serve(boundary)), boundary)
                 self.assertIsNone(value)
                 self.assertIn("reason=expected_candle_missing timeframe=HOUR_4", output)
                 self.assertIn("latest_completed_candle_utc=2026-12-04T20:00:00", output)
@@ -367,7 +367,7 @@ class MultipleHmaSignalTests(unittest.TestCase):
             }
             broker = FakeBroker(frames, {"k": k})
             boundary = history[k].end
-            with self.assertLogs("trading_bot", level="INFO"), redirect_stdout(io.StringIO()):
+            with self.assertLogs("trading_bot", level="DEBUG"), redirect_stdout(io.StringIO()):
                 value = self.strategy.signal(broker, boundary)
             window = history[k + 1 - backtest.warmup:k + 1]
             if boundary.weekday() == 6:
@@ -422,7 +422,7 @@ class ExecutionSafetyTests(unittest.TestCase):
             decisions = stack.enter_context(patch.object(signals, pair, side_effect=list(pairs)))
             stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(redirect_stderr(io.StringIO()))
-            logs = stack.enter_context(self.assertLogs("trading_bot", level="INFO"))
+            logs = stack.enter_context(self.assertLogs("trading_bot", level="DEBUG"))
             logging.getLogger("trading_bot.tests").info("scenario start")
             with self.assertRaises(StopLoop):
                 module.main()
@@ -531,11 +531,11 @@ class MultipleHmaRecoveryTests(unittest.TestCase):
         with ExitStack() as stack:
             broker_patches(stack, broker, clock)
             stack.enter_context(patch("sys.argv", [
-                "multiple_hma.py", "--network-retry-jitter", "0", "--cycles", "3", "--days", "7",
+                "multiple_hma.py", "--verbose", "--network-retry-jitter", "0", "--cycles", "3", "--days", "7",
                 "--short_term", "MINUTE_30", "--long_term", "HOUR_4", "--hma_period", "8"]))
             stack.enter_context(redirect_stdout(stdout))
             stack.enter_context(redirect_stderr(stderr))
-            logs = stack.enter_context(self.assertLogs("trading_bot", level="INFO"))
+            logs = stack.enter_context(self.assertLogs("trading_bot", level="DEBUG"))
             logging.getLogger("trading_bot.tests").info("scenario start")
             multiple_hma.main()
         output = "\n".join(logs.output)
@@ -569,7 +569,7 @@ class StrictAlignmentTests(unittest.TestCase):
     candles on their UTC timeframe grid, and the newest must be the expected one."""
 
     def select(self, payload, timeframe, boundary, count, *, aligned=True):
-        with self.assertLogs("trading_bot", level="INFO") as logs:
+        with self.assertLogs("trading_bot", level="DEBUG") as logs:
             logging.getLogger("trading_bot.tests").info("select")
             closes = completed_closes(payload, timeframe, boundary, count=count, aligned=aligned)
         return closes, "\n".join(logs.output)
@@ -603,8 +603,8 @@ class StrictAlignmentTests(unittest.TestCase):
         self.assertEqual(loose[-1], tag(datetime(2026, 11, 17, 9, 45, tzinfo=UTC)))
         strict, output = self.select(payload, "MINUTE_30", B, 5)
         self.assertIsNone(strict)
-        self.assertIn("reason=misaligned_candle_data timeframe=MINUTE_30 "
-                      "boundary_utc=2026-11-17T10:30:00+00:00 "
+        self.assertIn("reason=misaligned_candle_data timeframe=MINUTE_30", output)
+        self.assertIn("Candle selection failed timeframe=MINUTE_30 boundary_utc=2026-11-17T10:30:00+00:00 "
                       "latest_completed_candle_utc=2026-11-17T09:45:00+00:00", output)
 
     def test_misaligned_candle_inside_the_window_skips_outside_it_does_not_matter(self):

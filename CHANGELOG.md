@@ -5,6 +5,17 @@ unless stated.
 
 ## Unreleased
 
+### Changed: concise trading terminal output and shared `--verbose` (issue #22)
+
+- All five trading strategies report their configured indicator periods and
+  timeframes, each calculated signal and the next scheduled time.
+- `--verbose` adds execution time, candle selection, indicator values,
+  verified position, target, decision and wait duration through `tb-trade`
+  and the existing strategy commands.
+- Submission, broker confirmation and closure have distinct messages.
+  Warnings, skipped cycles, recovery and uncertainty remain visible in
+  both modes. See [terminal output](docs/cli.md#terminal-output).
+
 ### Changed: `test.py` is a DEMO-only BUY order test with automatic diagnosis (issue #20)
 
 **Backward-incompatible for `test.py`.** `uv run test.py` now places one BUY 100

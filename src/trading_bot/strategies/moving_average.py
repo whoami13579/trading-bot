@@ -12,6 +12,7 @@ opens the other side. No opposite order is ever sent over an open position.
 """
 
 import argparse
+import logging
 
 from trading_bot.config.trading_config import (
     add_execution_arguments,
@@ -31,6 +32,7 @@ from trading_bot.utils.scheduler import timeframe_to_minutes, wait_until_targets
 
 SYMBOL = "EURUSD"
 QUANTITY = 100
+_LOGGER = logging.getLogger(__name__)
 
 
 class StartupCross:
@@ -72,7 +74,7 @@ def main():
     network_policies(args)  # Validated before authentication.
     symbol, size = args.symbol, args.size
 
-    from trading_bot.execution.single_position import STOP_AND_REVERSE, SinglePositionStrategy, run
+    from trading_bot.execution.single_position import HOLD, STOP_AND_REVERSE, SinglePositionStrategy, run
     from trading_bot.utils.candles import newest_opens
 
     startup = StartupCross()
@@ -80,16 +82,20 @@ def main():
     def signal(api, boundary):
         history, _ = api.getHistoricalPrices(symbol, POLLING_TIME_FRAME, MOVING_AVERAGE_PERIOD)
         prices = newest_opens(history, MOVING_AVERAGE_PERIOD)
-        if prices is None or not startup.ready(prices):
+        if prices is None:
             return None
-        return prices
+        if not startup.ready(prices):
+            _LOGGER.info("Scheduled cycle skipped reason=waiting_for_startup_cross")
+            return None
+        return moving_average_side(prices, diagnostics=args.verbose) or HOLD
 
     strategy = SinglePositionStrategy(
         key="moving-average", symbol=symbol, size=size,
         reversal=STOP_AND_REVERSE,
         schedule=timeframe_to_minutes(POLLING_TIME_FRAME),
-        signal=signal, target=target,
+        signal=signal, target=lambda side, position: side,
         probes=((POLLING_TIME_FRAME, MOVING_AVERAGE_PERIOD),),
+        label=f"Moving Average({MOVING_AVERAGE_PERIOD}) | {POLLING_TIME_FRAME}",
     )
     # Module-level names are resolved at call time, so they remain patch points.
     run(strategy, args,

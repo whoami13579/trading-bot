@@ -309,7 +309,7 @@ class FormingCandleTests(unittest.TestCase):
         # The backtest's long-term series excludes the hour in progress ...
         self.assertNotEqual(completed[1:] + [float(in_progress.prices.close)], completed)
         # ... and so does the online selection from the broker's response.
-        with self.assertLogs("trading_bot", level="INFO") as logs:
+        with self.assertLogs("trading_bot", level="DEBUG") as logs:
             online = completed_closes(served, "HOUR", boundary, count=MULTIPLE_HISTORY)
         self.assertEqual(online, completed)
         self.assertIn("forming_excluded=1 used=210", logs.output[-1])
@@ -317,7 +317,7 @@ class FormingCandleTests(unittest.TestCase):
         later = history[end - strategy.warmup + 1:end + 1]
         self.assertEqual(strategy.long_term_closes(later)[-1], float(history[end].prices.close))
         hourly = completed_aggregates(history[:end + 1], "HOUR", as_of=history[end].end)
-        with self.assertLogs("trading_bot", level="INFO"):
+        with self.assertLogs("trading_bot", level="DEBUG"):
             online = completed_closes(broker_payload(hourly), "HOUR", history[end].end,
                                       count=MULTIPLE_HISTORY)
         self.assertEqual(online, strategy.long_term_closes(later))

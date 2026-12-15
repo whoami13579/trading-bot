@@ -21,7 +21,7 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.strategies.indicators import calculate_sma
+from trading_bot.strategies.indicators import calculate_sma as calculate_sma
 from trading_bot.strategies.signals import (
     POLLING_TIME_FRAME,
     SMA_FAST_PERIOD,
@@ -54,23 +54,23 @@ def main():
     network_policies(args)  # Validated before authentication.
     symbol, size = args.symbol, args.size
 
-    from trading_bot.execution.single_position import STOP_AND_REVERSE, SinglePositionStrategy, run
+    from trading_bot.execution.single_position import HOLD, STOP_AND_REVERSE, SinglePositionStrategy, run
     from trading_bot.utils.candles import newest_opens
 
     def signal(api, boundary):
         history, _ = api.getHistoricalPrices(symbol, POLLING_TIME_FRAME, SLOW_PERIOD)
         prices = newest_opens(history, SLOW_PERIOD)
-        if prices is not None:
-            print(f"Price: {prices[-1]:.5f} | Fast: {calculate_sma(prices, FAST_PERIOD):.5f} | "
-                  f"Slow: {calculate_sma(prices, SLOW_PERIOD):.5f}")
-        return prices
+        if prices is None:
+            return None
+        return sma_side(prices, FAST_PERIOD, SLOW_PERIOD, diagnostics=args.verbose) or HOLD
 
     strategy = SinglePositionStrategy(
         key="sma", symbol=symbol, size=size,
         reversal=STOP_AND_REVERSE,
         schedule=timeframe_to_minutes(POLLING_TIME_FRAME),
-        signal=signal, target=target,
+        signal=signal, target=lambda side, position: side,
         probes=((POLLING_TIME_FRAME, SLOW_PERIOD),),
+        label=f"SMA({FAST_PERIOD}/{SLOW_PERIOD}) | {POLLING_TIME_FRAME}",
     )
     # Module-level names are resolved at call time, so they remain patch points.
     run(strategy, args,

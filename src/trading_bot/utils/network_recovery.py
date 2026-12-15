@@ -165,10 +165,9 @@ class CycleGuard:
         boundary = self._boundary(boundary)
         if self.last is not None and boundary <= self.last:
             self.current = None
-            _LOGGER.warning(
-                "Scheduled cycle skipped reason=boundary_already_executed "
-                "boundary_utc=%s", boundary.astimezone(timezone.utc).isoformat(timespec="seconds"),
-            )
+            _LOGGER.warning("Scheduled cycle skipped reason=boundary_already_executed")
+            _LOGGER.debug("Already executed boundary_utc=%s",
+                          boundary.astimezone(timezone.utc).isoformat(timespec="seconds"))
             return False
         self.last = self.current = boundary
         return self.fresh("cycle_start")
@@ -179,9 +178,13 @@ class CycleGuard:
         age = (self._now() - self.current).total_seconds()
         if age > min(self.max_delay, self.interval):
             _LOGGER.warning(
-                "Scheduled cycle skipped reason=stale_boundary stage=%s boundary_utc=%s "
-                "age_seconds=%.1f max_delay_seconds=%.1f; no signal or order for this boundary",
-                stage, self.current.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                "Scheduled cycle skipped reason=stale_boundary stage=%s; %s",
+                stage, "no signal or order for this boundary" if stage in ("cycle_start", "signal")
+                else "no further order for this boundary",
+            )
+            _LOGGER.debug(
+                "Stale boundary_utc=%s age_seconds=%.1f max_delay_seconds=%.1f",
+                self.current.astimezone(timezone.utc).isoformat(timespec="seconds"),
                 age, min(self.max_delay, self.interval),
             )
             self.current = None
@@ -246,6 +249,18 @@ def reconcile_broker_state(api, symbol: str) -> dict:
 
 
 _DEAL_REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def log_order_submitted(operation, direction=None):
+    if operation == "open":
+        _LOGGER.info("%s order submitted", direction)
+    else:
+        _LOGGER.info("Position close submitted")
+
+
+def log_order_confirmed(operation):
+    detail = "position closure verified" if operation == "close" else "broker position verified"
+    _LOGGER.info("Order confirmed operation=%s; %s", operation, detail)
 
 
 def fully_closed(confirmation, deal_id) -> bool:
@@ -333,10 +348,7 @@ class PendingOrders:
             reference = None  # Unconfirmable: the next resolution stops for manual review.
         self.entries.append({**order, "reference": reference, "since": self.monotonic(),
                              "announced": False})
-        _LOGGER.info(
-            "Order acknowledged operation=%s; no further strategy order until the broker "
-            "confirms it and positions reflect it", order["operation"],
-        )
+        log_order_submitted(order["operation"], order.get("direction"))
 
     def _fail(self, reason, entry, detail):
         _LOGGER.critical(
@@ -441,9 +453,7 @@ class PendingOrders:
             for entry in self.entries:
                 self._require_in_time(deadline, entry)  # No read starts after it.
                 if self._reconciled(api, entry, positions, deadline):
-                    _LOGGER.info(
-                        "Order confirmed operation=%s; broker positions reflect it", entry["operation"]
-                    )
+                    log_order_confirmed(entry["operation"])
                     if self.on_reconciled is not None:
                         self.on_reconciled(entry)
                 else:
@@ -707,10 +717,12 @@ class _CurrentStderrHandler(logging.StreamHandler):
         pass
 
 
-def configure_runtime_logging():
-    """Show INFO runtime events on stderr unless the application configured logging."""
+@contextmanager
+def configure_runtime_logging(*, verbose=False):
+    """Show runtime events on stderr unless the application configured logging."""
     package = logging.getLogger("trading_bot")
     if logging.getLogger().handlers or package.handlers:
+        yield
         return
     handler = _CurrentStderrHandler()
     formatter = logging.Formatter(
@@ -718,5 +730,11 @@ def configure_runtime_logging():
     )
     formatter.converter = time.gmtime
     handler.setFormatter(formatter)
+    previous_level = package.level
     package.addHandler(handler)
-    package.setLevel(logging.INFO)
+    package.setLevel(logging.DEBUG if verbose else logging.INFO)
+    try:
+        yield
+    finally:
+        package.removeHandler(handler)
+        package.setLevel(previous_level)
