@@ -77,7 +77,12 @@ variable or `.env` setting can select LIVE.
 2. Reads the EURUSD market: it must be tradeable and accept size 100.
 3. Reads open positions and working orders. Any EURUSD position or working order
    stops the test before an order is sent, so the BUY cannot close, reduce or join
-   existing exposure. If they cannot be read, the test also stops.
+   existing exposure. Every listed position or working order must name its
+   instrument (`epic`) and its `dealId`; if any cannot be read that way, the test
+   stops too (`FAILED: Existing EURUSD exposure could not be verified.`), because
+   it could be EURUSD. These checks are read-only and cannot lock the account: a
+   program or person changing it between the last check and the order is not
+   detected before the order is sent.
 4. Submits one BUY 100 EURUSD market order and checks its `dealReference`.
 5. Polls the order confirmation at most 5 times, about 1.1 s apart. A reference or
    HTTP 200 alone is not proof of execution: the confirmation must be `ACCEPTED`
@@ -91,7 +96,7 @@ variable or `.env` setting can select LIVE.
 | Result | Exit code | Meaning |
 | --- | --- | --- |
 | `SUCCESS` | 0 | The purchase and the open position were verified |
-| `FAILED` | 1 | A confirmed failure. Either no order was sent, or Capital.com rejected it |
+| `FAILED` | 1 | A confirmed failure: no order was sent, it never reached Capital.com, or Capital.com rejected it |
 | `UNKNOWN` | 2 | The order may have been executed, but this could not be confirmed |
 
 ```text
@@ -107,6 +112,11 @@ a network error category, the confirmation status, or a market or exposure check
 It never claims a cause that the evidence does not show. For example, HTTP 401
 without the broker's `error.invalid.api.key` code is reported as an authentication
 rejection whose exact cause could not be determined, not as an invalid API key.
+Only fixed text and the documented, value-free broker error codes listed in
+`src/trading_bot/api/errors.py` are printed. Any other error code, confirmation
+reason or exception message is never shown, because a value that looks like a code
+can be a key, token or account ID; the diagnosis then says that the exact cause
+could not be determined.
 
 ```text
 FAILED: Authentication rejected.
@@ -125,7 +135,13 @@ No order was submitted.
 `UNKNOWN` means Capital.com may have executed the order even though the test could
 not confirm it: for example, the connection failed after the order was sent, the
 confirmation was still pending after 5 checks, or the confirmation and position did
-not match. The test never resubmits the order and never closes anything.
+not match. An error answer to the order is `FAILED` only with a confirmation of
+`REJECTED` or one of the documented codes `error.invalid.amount`,
+`error.not-found.epic`, `error.null.epic` or `error.too-many.requests`; any other
+answer (HTTP 408, a 4xx or 429 without one of these codes, a 5xx) is `UNKNOWN`. A
+connection that failed before it was opened (DNS failure or connect timeout) is
+`FAILED`: the order never reached Capital.com. The test never resubmits the order
+and never closes anything.
 
 ```text
 UNKNOWN: Order execution could not be confirmed.

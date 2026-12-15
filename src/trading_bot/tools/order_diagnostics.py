@@ -5,13 +5,18 @@ order or position, or contact LIVE. It only explains; test.py decides the outcom
 (FAILED or UNKNOWN) from its own evidence, and keeps it if this module fails.
 
 Every cause it names comes from evidence: a broker error code, an HTTP status, a
-network error category, a confirmation field or a pre-submission check. When the
+network error category, a confirmation status or a pre-submission check. When the
 evidence does not establish a cause, the explanation says so.
+
+Only fixed text from this module is printed. Broker error codes are shown only when
+they are in the documented, value-free list in ``trading_bot.api.errors``; nothing
+else from a response or an exception (codes, reasons, messages) is ever shown,
+because a value that merely looks like a code may be a key, token or account ID.
 """
 
 from typing import NamedTuple
-import re
 
+from trading_bot.api.errors import KNOWN_BROKER_ERRORS, broker_error_code
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.config.trading_config import ConfigurationError
 
@@ -22,44 +27,30 @@ class Diagnosis(NamedTuple):
     suggestion: str | None = None
 
 
-_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,80}")
 UNDETERMINED = "The exact cause could not be determined."
-
-
-def error_code(response):
-    """The broker's error code token, or None. Never any other response text."""
-    try:
-        value = response.json()
-    except (ValueError, TypeError):
-        return None
-    code = value.get("errorCode") if isinstance(value, dict) else None
-    code = code.split(":", 1)[0].strip() if isinstance(code, str) else None
-    return code if code and _CODE.fullmatch(code) else None
 
 
 def capture_error_codes(transport):
     """Keep the error code of the latest broker response on ``transport.last_error_code``.
 
     DemoTransport records only authentication error categories; order rejections need
-    the code itself. The response is not altered and nothing else is kept.
+    the code itself. Only a documented, value-free code is kept (``broker_error_code``),
+    otherwise None. The response is not altered and nothing else is kept.
     """
     send = transport.original_send
     transport.last_error_code = None
 
     def observed(session, request, **kwargs):
         response = send(session, request, **kwargs)
-        transport.last_error_code = error_code(response) if response.status_code != 200 else None
+        transport.last_error_code = broker_error_code(response) if response.status_code != 200 else None
         return response
 
     transport.original_send = observed
 
 
-def confirmation_summary(confirmation):
-    """Only the status fields of a confirmation, and only if they are code-like tokens."""
-    if not isinstance(confirmation, dict):
-        return {}
-    return {key: value for key in ("dealStatus", "status", "reason")
-            if isinstance(value := confirmation.get(key), str) and _CODE.fullmatch(value)}
+def _known(code):
+    """``code`` if it is a documented, value-free broker error code; otherwise None."""
+    return code if isinstance(code, str) and code in KNOWN_BROKER_ERRORS else None
 
 
 CONFIGURATION = {
@@ -144,7 +135,15 @@ SAFETY_GUARD = {"blocked_non_demo_url", "demo_endpoint_required", "request_budge
                 "unlisted_read_blocked", "order_submission_blocked", "unexpected_order_payload",
                 "position_close_blocked", "unlisted_mutation_blocked", "authentication_retry_blocked"}
 
+EXPOSURE_UNVERIFIABLE = Diagnosis(
+    STAGES["exposure"],
+    "Capital.com listed positions or working orders that could not be fully read (instrument or ID missing "
+    "or invalid), so no order was sent.",
+    "Check the open positions and working orders in your DEMO account, then run again.")
+
+# This program's own fixed stop codes. Any other code or message is never shown.
 KNOWN_STOPS = {
+    "order_submission_not_acknowledged": "Capital.com did not acknowledge the order.",
     "invalid_api_response": "Capital.com returned a response that could not be read.",
     "invalid_deal_identifier": "Capital.com acknowledged the order without a usable deal reference.",
     "confirmation_unresolved_no_mutation_retry": (
@@ -158,31 +157,24 @@ KNOWN_STOPS = {
 }
 
 
-def rejection(code):
-    """Name a rejection cause only when the broker's own code says it."""
-    text = (code or "").lower()
-    if "too-many" in text or re.search(r"rate[._-]?limit", text):
-        return Diagnosis("Too many requests.", None, "Wait a minute, then try again.")
-    if any(word in text for word in ("closed", "offline", "suspend")):
-        return Diagnosis("EURUSD market is closed.", None, "Try again when the market opens.")
-    if any(word in text for word in ("fund", "margin", "balance")):
-        return Diagnosis("Insufficient funds or margin.", None, "Add funds to your DEMO account, then try again.")
-    if any(word in text for word in ("size", "amount", "quantity")):
-        return Diagnosis("Invalid trading quantity.", "Capital.com did not accept size 100 for EURUSD.")
-    if any(word in text for word in ("epic", "instrument")):
-        return Diagnosis("EURUSD is unavailable.", "Capital.com did not accept the EURUSD instrument.")
-    return None
+# Documented broker codes (trading_bot.api.errors) that name why the order was refused.
+# Exact matches only. The documented list has no code for margin or a closed market, so
+# those are never named from a code (a closed market is caught before the order).
+REJECTIONS = {
+    "error.too-many.requests": Diagnosis("Too many requests.", None, "Wait a minute, then try again."),
+    "error.invalid.amount": Diagnosis("Invalid trading quantity.", "Capital.com did not accept size 100 for EURUSD."),
+    "error.not-found.epic": Diagnosis("EURUSD is unavailable.", "Capital.com did not accept the EURUSD instrument."),
+    "error.null.epic": Diagnosis("EURUSD is unavailable.", "Capital.com did not accept the EURUSD instrument."),
+}
 
 
 def _rejected(context):
-    code = context.get("broker_code") or confirmation_summary(context.get("confirmation")).get("reason")
-    status = context.get("http_status")
-    evidence = (f"Broker code: {code}." if code
-                else f"Capital.com returned HTTP {status} without a reason code." if status
-                else "Capital.com gave no reason code.")
-    named = rejection(code) or (rejection("too-many") if status == 429 else None)
-    if named is not None:
-        return named._replace(reason=" ".join(filter(None, (named.reason, evidence))))
+    code = _known(context.get("broker_code"))
+    if code in REJECTIONS:
+        named = REJECTIONS[code]
+        return named._replace(reason=" ".join(filter(None, (named.reason, f"Broker code: {code}."))))
+    evidence = ("The order confirmation reported REJECTED." if context.get("deal_status") == "REJECTED"
+                else f"Broker code: {code}." if code else "Capital.com gave no recognized reason.")
     return Diagnosis("Capital.com rejected the order.", f"{evidence} {UNDETERMINED}",
                      "Check your Capital.com DEMO account, or try again later.")
 
@@ -190,7 +182,7 @@ def _rejected(context):
 def _http(context, status):
     stage, auth = context.get("stage"), context.get("auth_error")
     if status == 429 or auth == "rate_limited":
-        return Diagnosis("Too many requests.", "Capital.com returned HTTP 429.", "Wait a minute, then try again.")
+        return Diagnosis("Too many requests.", f"Capital.com returned HTTP {status}.", "Wait a minute, then try again.")
     if status >= 500:
         return Diagnosis("Capital.com server error.", f"Capital.com returned HTTP {status}.", "Try again later.")
     if stage == "authentication":
@@ -210,7 +202,9 @@ def _http(context, status):
                          "Check the API key's permissions in Capital.com.")
     if stage == "market" and status == 404:
         return Diagnosis("EURUSD is unavailable.", "Capital.com did not find the EURUSD market for this account.")
-    return Diagnosis(STAGES.get(stage, "The test stopped."), f"Capital.com returned HTTP {status}. " + UNDETERMINED)
+    code = _known(context.get("broker_code"))
+    evidence = f"Capital.com returned HTTP {status}" + (f" with broker code {code}." if code else ".")
+    return Diagnosis(STAGES.get(stage, "The test stopped."), f"{evidence} {UNDETERMINED}")
 
 
 def _market(context, code):
@@ -262,6 +256,9 @@ def diagnose(context, error):
         return Diagnosis("A EURUSD position is already open.",
                          "A BUY could close, reduce or merge with it, so no order was sent.",
                          "Review or close the EURUSD position in your DEMO account, then run again.")
+    if code in ("existing_exposure_unverifiable", "invalid_positions_response", "invalid_working_orders_response") \
+            or (stage == "exposure" and code == "invalid_api_response"):
+        return EXPOSURE_UNVERIFIABLE
     if code == "eurusd_working_order_exists":
         return Diagnosis("A EURUSD working order already exists.", "It could interact with the test order, so no order was sent.",
                          "Review or cancel the EURUSD working order in your DEMO account, then run again.")
@@ -269,6 +266,5 @@ def diagnose(context, error):
         return Diagnosis(KNOWN_STOPS[code])
     if stage == "account":
         return Diagnosis(STAGES["account"], "The account details could not be verified. " + UNDETERMINED)
-    # Only this program's own fixed codes are shown; other exception text never is.
-    shown = f" ({code})" if re.fullmatch(r"[a-z0-9_]{1,80}", code or "") else ""
-    return Diagnosis(STAGES.get(stage, "The test stopped."), f"Unexpected {type(error).__name__}{shown}. {UNDETERMINED}")
+    # No code, message or exception type is shown: only fixed text.
+    return Diagnosis(STAGES.get(stage, "The test stopped."), f"The test stopped unexpectedly. {UNDETERMINED}")

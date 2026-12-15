@@ -9,7 +9,7 @@ closes anything. A successful run leaves the new position open for you to inspec
 
 Exit codes:
   0  SUCCESS  the purchase and the open position were verified
-  1  FAILED   the test failed; no position was opened by it
+  1  FAILED   the test failed; the evidence shows no position was opened by it
   2  UNKNOWN  the order may have been executed: check your DEMO account before retrying
 """
 
@@ -31,6 +31,34 @@ SYMBOL, DIRECTION, SIZE = "EURUSD", "BUY", 100
 SUCCESS, FAILED, UNKNOWN = 0, 1, 2
 # A failure in which the connection was never opened: the order cannot have arrived.
 NOT_DELIVERED = ("dns_resolution_failed", "connection_timeout")
+# Documented broker codes (trading_bot.api.errors) with which Capital.com refuses the
+# request itself: with one of these the order was not accepted. Any other answer to the
+# order, including HTTP 408, 429 or another 4xx without one of these codes, is UNKNOWN.
+REFUSED_ORDER_CODES = frozenset({"error.invalid.amount", "error.not-found.epic", "error.null.epic",
+                                 "error.too-many.requests"})
+
+
+def existing_exposure(rows, record):
+    """(epic, dealId) of each existing position or working order.
+
+    Every row must name its instrument and its deal: one that does not could be EURUSD,
+    so it stops the test before the order (it is never taken to be unrelated).
+    """
+    require(isinstance(rows, list), "existing_exposure_unverifiable")
+    found = []
+    for row in rows:
+        data = row.get(record) if isinstance(row, dict) else None
+        holder = row.get("market") if record == "position" and isinstance(row, dict) else data
+        epic = holder.get("epic") if isinstance(holder, dict) else None
+        deal_id = data.get("dealId") if isinstance(data, dict) else None
+        try:
+            identifier(deal_id)
+        except IntegrationError:
+            raise IntegrationError("existing_exposure_unverifiable") from None
+        require(isinstance(epic, str) and epic != "" and epic == epic.strip(), "existing_exposure_unverifiable")
+        found.append((epic, deal_id))
+    require(len({deal_id for _, deal_id in found}) == len(found), "existing_exposure_unverifiable")
+    return found
 
 
 def buy_and_verify(context, transport):
@@ -53,13 +81,16 @@ def buy_and_verify(context, transport):
             and (SIZE - minimum) % Decimal(market["size_increment"]) == 0, "order_size_not_allowed")
 
     context["stage"] = "exposure"  # The BUY must not close, reduce or join an existing position.
-    existing = positions(api)
-    require(not any(p["market"]["epic"] == SYMBOL for p in existing), "eurusd_position_exists")
-    working = api.getAllWorkingOrders().get("workingOrders")
-    require(isinstance(working, list), "invalid_working_orders_response")
-    require(not any(o["workingOrderData"]["epic"] == SYMBOL for o in working), "eurusd_working_order_exists")
-    existing_ids = {p["position"]["dealId"] for p in existing}
+    existing = existing_exposure(positions(api), "position")
+    require(not any(epic.upper() == SYMBOL for epic, _ in existing), "eurusd_position_exists")
+    working = api.getAllWorkingOrders()
+    require(isinstance(working, dict), "invalid_working_orders_response")
+    orders = existing_exposure(working.get("workingOrders"), "workingOrderData")
+    require(not any(epic.upper() == SYMBOL for epic, _ in orders), "eurusd_working_order_exists")
+    existing_ids = {deal_id for _, deal_id in existing}
     verify_same_account(api, verified)
+    # Read-only checks cannot lock the account: another program could still open EURUSD
+    # exposure between here and the order.
 
     context["stage"] = "submission"
     transport.open_size = SIZE
@@ -71,7 +102,9 @@ def buy_and_verify(context, transport):
     reference = context["deal_reference"] = identifier(result.get("dealReference"))
 
     context["stage"] = "confirmation"  # A reference is not proof of execution.
-    confirmation = context["confirmation"] = confirm(api, reference, transport)  # 5 reads at most.
+    confirmation = confirm(api, reference, transport)  # 5 reads at most.
+    if confirmation.get("dealStatus") in ("ACCEPTED", "REJECTED"):
+        context["deal_status"] = confirmation["dealStatus"]  # Nothing else of it reaches the diagnosis.
     if confirmation.get("dealStatus") == "REJECTED":
         context["rejected"] = True
         raise IntegrationError("order_rejected")
@@ -100,8 +133,9 @@ def report_failure(context, error, transport):
         context.update(http_status=last["http_status"], auth_error=last.get("error_category"),
                        broker_code=transport.last_error_code)
         if (context["stage"] == "submission" and (last["method"], last["path"]) == ("POST", "/api/v1/positions")
-                and 400 <= last["http_status"] < 500):
-            context["rejected"] = True  # Capital.com answered the order with a refusal.
+                and 400 <= last["http_status"] < 500 and last["http_status"] != 408
+                and transport.last_error_code in REFUSED_ORDER_CODES):
+            context["rejected"] = True  # Capital.com refused the order with a documented code.
     elif isinstance(error, TradingUnavailable):
         context.update(http_status=error.status_code, broker_code=error.broker_code)
     attempted = transport.open_attempts > 0 or context["stage"] in ("confirmation", "position")

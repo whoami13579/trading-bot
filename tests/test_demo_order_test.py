@@ -4,8 +4,9 @@ The real TradingApi, DemoTransport and confirmation helpers run unchanged. Only 
 final transport (requests' Session.send) is replaced by a fake Capital.com DEMO broker,
 so every test sees the actual method, host, path and order payload. Nothing is sent.
 
-Capital.com does not publish its full list of rejection codes. Fixtures that need one
-use a token naming the cause; the diagnosis must come from that token, never a guess.
+Capital.com does not publish its full list of rejection codes. Only the documented,
+value-free codes in trading_bot.api.errors are recognized; fixtures with any other code
+check that it is neither shown nor taken as evidence of a cause or of a rejection.
 """
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 import requests
 
 from trading_bot.api.client import TradingApi
+from trading_bot.api.errors import KNOWN_BROKER_ERRORS
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.config import trading_config
 from trading_bot.config.trading_config import ConfigurationError, LIVE_URL
@@ -170,6 +172,9 @@ class DemoOrderTestCase(unittest.TestCase):
         for secret in (*CREDENTIALS.values(), *TOKENS.values(), "SECRET", ACCOUNT):
             self.assertNotIn(secret, output)
         self.assertNotIn("Traceback", output)
+        if code == 2:  # An uncertain outcome never claims that nothing happened.
+            for claim in ("no position was opened", "No order was submitted", "never reached", "FAILED"):
+                self.assertNotIn(claim, output)
         return code, stdout.getvalue(), broker
 
     def assert_failed(self, broker=None, *, orders=0, **kwargs):
@@ -491,44 +496,43 @@ class ConfirmedFailureTests(DemoOrderTestCase):
                 self.assertTrue(output.endswith("No order was submitted.\n"))
                 self.assertLessEqual(broker.count(*route), 1)  # Read-only, never retried.
 
-    def test_insufficient_margin(self):
-        for route, value in (
-                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.insufficient.funds"})),
-                (("GET", f"/api/v1/confirms/{REFERENCE}"),
-                 reply(200, confirmation(dealStatus="REJECTED", reason="INSUFFICIENT_MARGIN", affectedDeals=[])))):
-            with self.subTest(route=route):
+    def test_undocumented_margin_or_market_codes_are_never_named_as_the_cause(self):
+        for reason in ("INSUFFICIENT_MARGIN", "MARKET_CLOSED", "INSUFFICIENT_FUNDS"):
+            with self.subTest(reason=reason):
                 broker = Broker()
-                broker.routes[route] = value
+                broker.routes[("GET", f"/api/v1/confirms/{REFERENCE}")] = reply(
+                    200, confirmation(dealStatus="REJECTED", reason=reason, affectedDeals=[]))
                 output, _ = self.assert_failed(broker, orders=1)
-                self.assertIn("FAILED: Insufficient funds or margin.", output)
-                self.assertTrue(output.endswith("Capital.com rejected the order; no position was opened.\n"))
+                self.assertEqual(output, "FAILED: Capital.com rejected the order.\n"
+                                 "Reason: The order confirmation reported REJECTED. The exact cause could not be determined.\n"
+                                 "Suggestion: Check your Capital.com DEMO account, or try again later.\n"
+                                 "Capital.com rejected the order; no position was opened.\n")
 
-    def test_rate_limited_order_is_a_confirmed_rejection(self):
+    def test_rate_limited_order_is_a_rejection_only_with_the_documented_code(self):
+        broker = Broker()
+        broker.routes[("POST", "/api/v1/positions")] = reply(429, {"errorCode": "error.too-many.requests"})
+        output, _ = self.assert_failed(broker, orders=1)
+        self.assertIn("FAILED: Too many requests.\nReason: Broker code: error.too-many.requests.", output)
         broker = Broker()
         broker.routes[("POST", "/api/v1/positions")] = reply(429, {})
-        output, _ = self.assert_failed(broker, orders=1)
-        self.assertIn("FAILED: Too many requests.\nReason: Capital.com returned HTTP 429 without a reason code.", output)
-
-    def test_market_closed_rejection_from_the_broker(self):
-        broker = Broker()
-        broker.routes[("GET", f"/api/v1/confirms/{REFERENCE}")] = reply(
-            200, confirmation(dealStatus="REJECTED", reason="MARKET_CLOSED", affectedDeals=[]))
-        output, _ = self.assert_failed(broker, orders=1)
-        self.assertIn("FAILED: EURUSD market is closed.\nReason: Broker code: MARKET_CLOSED.", output)
+        code, output, _ = self.run_script(broker)
+        self.assertEqual(code, 2)
+        self.assertIn("Reason: Too many requests. Capital.com returned HTTP 429.", output)
 
     def test_broker_rejection_without_a_known_cause(self):
-        for route, value in (
-                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.fixture.unexplained"})),
-                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "<script>" + "x" * 200})),
+        for route, value, code in (
+                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.fixture.unexplained"}), 2),
+                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "<script>" + "x" * 200}), 2),
                 (("GET", f"/api/v1/confirms/{REFERENCE}"),
-                 reply(200, confirmation(dealStatus="REJECTED", reason="UNKNOWN", affectedDeals=[])))):
+                 reply(200, confirmation(dealStatus="REJECTED", reason="UNKNOWN", affectedDeals=[])), 1)):
             with self.subTest(route=route):
                 broker = Broker()
                 broker.routes[route] = value
-                output, broker = self.assert_failed(broker, orders=1)
-                self.assertIn("FAILED: Capital.com rejected the order.", output)
+                result, output, broker = self.run_script(broker)
+                self.assertEqual(result, code)
                 self.assertIn("The exact cause could not be determined.", output)
                 self.assertNotIn("<script>", output)
+                self.assertNotIn("error.fixture.unexplained", output)
                 self.assertEqual(broker.count("GET", f"/api/v1/positions/{DEAL_ID}"), 0)
 
 
@@ -615,7 +619,7 @@ class AutomaticDiagnosisTests(DemoOrderTestCase):
                  "FAILED: The test stopped at the market step. Automatic diagnosis failed.\n"),
                 (("POST", "/api/v1/positions"), requests.exceptions.ConnectionError("fixture"), 2,
                  "UNKNOWN: Order execution could not be confirmed.\nReason: Automatic diagnosis failed.\n"),
-                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.insufficient.funds"}), 1,
+                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.invalid.amount"}), 1,
                  "FAILED: The test stopped at the submission step. Automatic diagnosis failed.\n")):
             with self.subTest(route=route):
                 broker = Broker()
@@ -693,27 +697,289 @@ class DiagnoseTests(unittest.TestCase):
             self.assertEqual(self.headline({"stage": "account"}, RuntimeError(code)), "DEMO account verification failed.")
 
     def test_unknown_errors_never_echo_their_text(self):
-        result = diagnose({"stage": "position"}, ValueError("token=fixture-SECRET https://example.invalid"))
-        self.assertEqual(result.headline, "The resulting position could not be verified.")
-        self.assertNotIn("SECRET", result.reason)
-        self.assertIn("could not be determined", result.reason)
+        for error in (ValueError("token=fixture-SECRET https://example.invalid"), IntegrationError("fixture_secret_9f3"),
+                      KeyError("fixture_secret_9f3")):
+            result = diagnose({"stage": "position"}, error)
+            self.assertEqual(result.headline, "The resulting position could not be verified.")
+            self.assertEqual(result.reason, "The test stopped unexpectedly. The exact cause could not be determined.")
 
-    def test_confirmation_summary_keeps_only_code_tokens(self):
-        self.assertEqual(order_diagnostics.confirmation_summary(
-            {"dealStatus": "REJECTED", "reason": "free text with spaces", "status": "OPEN", "level": 1.1}),
-            {"dealStatus": "REJECTED", "status": "OPEN"})
+    def test_only_documented_broker_codes_are_kept(self):
+        transport = Mock(original_send=lambda session, request, **kwargs: response)
+        order_diagnostics.capture_error_codes(transport)
+        for body, expected in (({"errorCode": "error.invalid.amount: 0.5"}, "error.invalid.amount"),
+                               ({"errorCode": "error.invalid.size"}, None), ({"errorCode": "Kx7Qp2Lm9Rt4"}, None),
+                               ({"errorCode": 4}, None), (["x"], None), (None, None)):
+            response = reply(400, body)
+            transport.original_send(None, None)
+            self.assertEqual(transport.last_error_code, expected)
 
-    def test_error_code_is_a_bounded_token(self):
-        self.assertEqual(order_diagnostics.error_code(reply(400, {"errorCode": "error.invalid.size: 0.5"})),
-                         "error.invalid.size")
-        for body in ({"errorCode": "has spaces"}, {"errorCode": "x" * 81}, {"errorCode": 4}, ["x"], None):
-            self.assertIsNone(order_diagnostics.error_code(reply(400, body)))
+    def test_rejection_causes_are_exact_documented_codes(self):
+        self.assertTrue(set(order_diagnostics.REJECTIONS) <= KNOWN_BROKER_ERRORS)
+        self.assertEqual(SCRIPT.REFUSED_ORDER_CODES, frozenset(order_diagnostics.REJECTIONS))
+        for code in ("error.invalid.size.minvalue", "error.not-found.epic.extra", "ERROR.INVALID.AMOUNT"):
+            result = diagnose({"stage": "submission", "rejected": True, "broker_code": code},
+                              IntegrationError("http_request_failed"))
+            self.assertEqual(result.headline, "Capital.com rejected the order.")
+            self.assertNotIn(code, result.reason)
 
-    def test_rejection_names_a_cause_only_from_the_code(self):
-        self.assertIsNone(order_diagnostics.rejection("error.fixture.unexplained"))
-        self.assertIsNone(order_diagnostics.rejection(None))
-        self.assertEqual(order_diagnostics.rejection("error.invalid.size.minvalue").headline, "Invalid trading quantity.")
-        self.assertEqual(order_diagnostics.rejection("error.not-found.epic").headline, "EURUSD is unavailable.")
+
+# Review finding 1: values that fit a code-like pattern are not therefore safe to show.
+SENSITIVE = ("Kx7Qp2Lm9Rt4Vw8Yz3", "hunter2Passw0rd", "cst-0f8e7d6c5b4a3921", "ACC000123456789",
+             "123e4567-e89b-12d3-a456-426614174000", "abcdef0123456789deadbeef", "error.private.Kx7Qp2Lm9Rt4")
+
+
+class SensitiveOutputTests(DemoOrderTestCase):
+    def run_logged(self, broker, extra=()):
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = lambda record: records.append(logging.Formatter().format(record))
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            code, output, broker = self.run_script(broker, extra=extra)
+        finally:
+            root.removeHandler(handler)
+        return code, output + "\n".join(records), broker
+
+    def assert_hidden(self, text, value):
+        self.assertNotIn(value, text)
+        self.assertNotIn(value.lower(), text.lower())
+
+    def test_broker_error_codes_that_look_like_codes_are_never_shown(self):
+        for value in SENSITIVE:
+            for route, status in ((("POST", "/api/v1/positions"), 400), (("POST", "/api/v1/session"), 401),
+                                  (("GET", "/api/v1/markets/EURUSD"), 400)):
+                with self.subTest(value=value, route=route):
+                    broker = Broker()
+                    broker.routes[route] = reply(status, {"errorCode": value})
+                    code, text, _ = self.run_logged(broker)
+                    self.assertIn(code, (1, 2))
+                    self.assert_hidden(text, value)
+
+    def test_confirmation_reasons_are_never_shown(self):
+        for value in SENSITIVE:
+            with self.subTest(value=value):
+                broker = Broker()
+                broker.routes[("GET", f"/api/v1/confirms/{REFERENCE}")] = reply(
+                    200, confirmation(dealStatus="REJECTED", reason=value, status=value, affectedDeals=[]))
+                code, text, _ = self.run_logged(broker)
+                self.assertEqual(code, 1)
+                self.assertIn("FAILED: Capital.com rejected the order.\n", text)
+                self.assertIn("The exact cause could not be determined.", text)
+                self.assert_hidden(text, value)
+
+    def test_exception_messages_are_never_shown(self):
+        for value in SENSITIVE:
+            for target in ("verify_owned_position", "validate_market"):
+                with self.subTest(value=value, target=target):
+                    failing = patch.object(SCRIPT, target, side_effect=IntegrationError(value))
+                    code, text, _ = self.run_logged(Broker(), extra=[failing])
+                    self.assertEqual(code, 2 if target == "verify_owned_position" else 1)
+                    self.assertIn("The exact cause could not be determined.", text)
+                    self.assert_hidden(text, value)
+
+    def test_diagnosis_never_contains_sensitive_values(self):
+        for value in SENSITIVE:
+            for context, error in (
+                    ({"stage": "submission", "rejected": True, "broker_code": value}, IntegrationError("http_request_failed")),
+                    ({"stage": "submission", "http_status": 400, "broker_code": value}, IntegrationError("http_request_failed")),
+                    ({"stage": "confirmation", "rejected": True, "deal_status": value}, IntegrationError("order_rejected")),
+                    ({"stage": "position"}, IntegrationError(value)), ({"stage": "market"}, RuntimeError(value)),
+                    ({"stage": "authentication", "http_status": 401, "auth_error": value},
+                     IntegrationError("http_request_failed"))):
+                with self.subTest(value=value, context=context):
+                    self.assert_hidden(" ".join(filter(None, diagnose(context, error))), value)
+
+    def test_recognized_broker_codes_still_explain_the_cause(self):
+        for status, code, headline in ((400, "error.invalid.amount", "Invalid trading quantity."),
+                                       (404, "error.not-found.epic", "EURUSD is unavailable."),
+                                       (400, "error.null.epic", "EURUSD is unavailable."),
+                                       (429, "error.too-many.requests", "Too many requests.")):
+            with self.subTest(code=code):
+                broker = Broker()
+                broker.routes[("POST", "/api/v1/positions")] = reply(status, {"errorCode": code})
+                output, _ = self.assert_failed(broker, orders=1)
+                self.assertTrue(output.startswith(f"FAILED: {headline}\n"), output)
+                self.assertIn(f"Broker code: {code}.", output)
+                self.assertTrue(output.endswith("Capital.com rejected the order; no position was opened.\n"))
+
+
+# Review finding 2: exposure that cannot be read is not evidence that there is none.
+def malformed_positions():
+    good = position(deal_id="fixture-other-0007", epic="GBPUSD")
+    rows = {
+        "missing epic": {"market": {}, "position": {"dealId": "fixture-p-1"}},
+        "null epic": position(epic=None), "empty epic": position(epic=""), "blank epic": position(epic="   "),
+        "padded epic": position(epic=" GBPUSD"), "numeric epic": position(epic=7),
+        "list epic": position(epic=["EURUSD"]), "object epic": position(epic={"epic": "EURUSD"}),
+        "missing deal id": {"market": {"epic": "GBPUSD"}, "position": {}},
+        "null deal id": position(deal_id=None), "empty deal id": position(deal_id=""),
+        "invalid deal id": position(deal_id="../positions"), "numeric deal id": position(deal_id=5),
+        "missing market": {"position": {"dealId": "fixture-p-1"}},
+        "null market": {"market": None, "position": {"dealId": "fixture-p-1"}},
+        "string market": {"market": "EURUSD", "position": {"dealId": "fixture-p-1"}},
+        "missing position": {"market": {"epic": "GBPUSD"}},
+        "string position": {"market": {"epic": "GBPUSD"}, "position": "fixture-p-1"},
+        "null row": None, "string row": "EURUSD", "list row": ["EURUSD"],
+    }
+    cases = {name: [row] for name, row in rows.items()}
+    cases["mixed valid and malformed"] = [good, position(epic=None, deal_id="fixture-p-2")]
+    cases["duplicate deal ids"] = [good, position(deal_id="fixture-other-0007", epic="USDJPY")]
+    return cases
+
+
+def working(epic="GBPUSD", deal_id="fixture-working-0001"):
+    return {"workingOrderData": {"dealId": deal_id, "epic": epic, "direction": "BUY", "orderSize": 1},
+            "marketData": {"epic": epic}}
+
+
+def malformed_working_orders():
+    good = working(deal_id="fixture-working-0008")
+    rows = {
+        "missing epic": {"workingOrderData": {"dealId": "fixture-w-1"}},
+        "null epic": working(epic=None), "empty epic": working(epic=""), "blank epic": working(epic="\t "),
+        "numeric epic": working(epic=1), "list epic": working(epic=["EURUSD"]),
+        "missing deal id": {"workingOrderData": {"epic": "GBPUSD"}},
+        "null deal id": working(deal_id=None), "empty deal id": working(deal_id=""),
+        "invalid deal id": working(deal_id="a/b"), "numeric deal id": working(deal_id=9),
+        "missing data": {"marketData": {"epic": "GBPUSD"}}, "null data": {"workingOrderData": None},
+        "string data": {"workingOrderData": "EURUSD"}, "null row": None, "string row": "EURUSD",
+    }
+    cases = {name: [row] for name, row in rows.items()}
+    cases["mixed valid and malformed"] = [good, working(epic="", deal_id="fixture-w-2")]
+    cases["duplicate deal ids"] = [good, working(epic="USDJPY", deal_id="fixture-working-0008")]
+    return cases
+
+
+class ExposureValidationTests(DemoOrderTestCase):
+    def assert_unverifiable(self, route, body):
+        broker = Broker()
+        broker.routes[route] = reply(200, body)
+        output, broker = self.assert_failed(broker)
+        self.assertTrue(output.startswith("FAILED: Existing EURUSD exposure could not be verified.\n"), output)
+        self.assertTrue(output.endswith("No order was submitted.\n"), output)
+        self.assertEqual(len(broker.orders), 0)
+        self.assertEqual(self.diagnose.call_args.args[0]["stage"], "exposure")
+
+    def test_malformed_positions_stop_before_the_order(self):
+        for name, rows in malformed_positions().items():
+            with self.subTest(case=name):
+                self.assert_unverifiable(("GET", "/api/v1/positions"), {"positions": rows})
+
+    def test_malformed_working_orders_stop_before_the_order(self):
+        for name, rows in malformed_working_orders().items():
+            with self.subTest(case=name):
+                self.assert_unverifiable(("GET", "/api/v1/workingorders"), {"workingOrders": rows})
+
+    def test_malformed_lists_stop_before_the_order(self):
+        for route, body in ((("GET", "/api/v1/positions"), {"positions": None}),
+                            (("GET", "/api/v1/positions"), {"positions": {"0": position()}}),
+                            (("GET", "/api/v1/workingorders"), {"workingOrders": None}),
+                            (("GET", "/api/v1/workingorders"), {"workingOrders": "none"}),
+                            (("GET", "/api/v1/workingorders"), ["not", "an", "object"])):
+            with self.subTest(route=route, body=body):
+                self.assert_unverifiable(route, body)
+
+    def test_valid_eurusd_exposure_still_blocks_the_order(self):
+        for route, body, headline in (
+                (("GET", "/api/v1/positions"), {"positions": [position(deal_id="fixture-e-1")]},
+                 "A EURUSD position is already open."),
+                (("GET", "/api/v1/positions"), {"positions": [position(deal_id="fixture-e-2", epic="eurusd")]},
+                 "A EURUSD position is already open."),
+                (("GET", "/api/v1/workingorders"), {"workingOrders": [working(epic="EURUSD")]},
+                 "A EURUSD working order already exists.")):
+            with self.subTest(body=body):
+                broker = Broker()
+                broker.routes[route] = reply(200, body)
+                output, broker = self.assert_failed(broker)
+                self.assertTrue(output.startswith(f"FAILED: {headline}\n"), output)
+                self.assertEqual(len(broker.orders), 0)
+
+    def test_valid_unrelated_exposure_does_not_block_the_test(self):
+        broker = Broker()
+        broker.routes[("GET", "/api/v1/positions")] = reply(200, {"positions": [
+            position(deal_id="fixture-other-0007", epic="GBPUSD", direction="SELL"),
+            position(deal_id="fixture-other-0008", epic="US500")]})
+        broker.routes[("GET", "/api/v1/workingorders")] = reply(200, {"workingOrders": [
+            working(epic="USDJPY"), working(epic="OIL_CRUDE", deal_id="fixture-working-0002")]})
+        code, output, broker = self.run_script(broker)
+        self.assertEqual((code, output), (0, SUCCESS_OUTPUT))
+        self.assertEqual(len(broker.orders), 1)
+
+
+# Review finding 3: only evidence that the order was refused makes a submitted order FAILED.
+class OutcomeClassificationTests(DemoOrderTestCase):
+    def outcome(self, route, value, **kwargs):
+        broker = Broker()
+        broker.routes[route] = value
+        code, output, broker = self.run_script(broker, **kwargs)
+        self.assertLessEqual(len(broker.orders), 1)
+        return code, output, broker
+
+    def assert_unknown_after_order(self, route, value):
+        code, output, broker = self.outcome(route, value)
+        self.assertEqual(code, 2, output)
+        self.assertTrue(output.startswith("UNKNOWN: Order execution could not be confirmed.\n"), output)
+        self.assertTrue(output.endswith(UNKNOWN_TAIL), output)
+        self.assertEqual(len(broker.orders), 1)
+        self.diagnose.assert_called_once()
+        return output
+
+    def test_order_refusals_without_documented_evidence_are_unknown(self):
+        for status, body in ((408, {}), (408, {"errorCode": "error.too-many.requests"}), (400, {}), (400, None),
+                             (400, {"errorCode": "error.fixture.unexplained"}),
+                             (400, {"errorCode": "error.insufficient.funds"}),
+                             (400, {"errorCode": "error.invalid.account"}), (401, {}), (403, {}), (404, {}),
+                             (409, {}), (422, {}), (429, {}), (499, {})):
+            with self.subTest(status=status, body=body):
+                output = self.assert_unknown_after_order(("POST", "/api/v1/positions"), reply(status, body))
+                self.assertIn(f"HTTP {status}", output)
+
+    def test_server_errors_and_lost_connections_on_the_order_are_unknown(self):
+        reset = requests.exceptions.ConnectionError("fixture")
+        reset.__cause__ = ConnectionResetError(104, "fixture")
+        for value in (reply(500, {}), reply(503, {}), reply(504, {}), reset, requests.exceptions.ReadTimeout("fixture"),
+                      requests.exceptions.SSLError("fixture"), requests.exceptions.ChunkedEncodingError("fixture")):
+            with self.subTest(value=value):
+                self.assert_unknown_after_order(("POST", "/api/v1/positions"), value)
+
+    def test_missing_reference_confirmation_timeout_and_unverified_position_are_unknown(self):
+        for route, value in ((("POST", "/api/v1/positions"), reply(200, {})),
+                             (("GET", f"/api/v1/confirms/{REFERENCE}"), reply(200, confirmation(dealStatus="PENDING"))),
+                             (("GET", f"/api/v1/positions/{DEAL_ID}"), reply(200, position(size=99)))):
+            with self.subTest(route=route):
+                self.assert_unknown_after_order(route, value)
+
+    def test_evidence_of_non_execution_is_failed(self):
+        for route, value, orders, last in (
+                (("POST", "/api/v1/session"), reply(401, {"errorCode": "error.invalid.api.key"}), 0,
+                 "No order was submitted.\n"),
+                (("POST", "/api/v1/positions"), dns_error(), 1, "The order never reached Capital.com.\n"),
+                (("POST", "/api/v1/positions"), requests.exceptions.ConnectTimeout("fixture"), 1,
+                 "The order never reached Capital.com.\n"),
+                (("POST", "/api/v1/positions"), reply(400, {"errorCode": "error.invalid.amount"}), 1,
+                 "Capital.com rejected the order; no position was opened.\n"),
+                (("GET", f"/api/v1/confirms/{REFERENCE}"),
+                 reply(200, confirmation(dealStatus="REJECTED", affectedDeals=[])), 1,
+                 "Capital.com rejected the order; no position was opened.\n")):
+            with self.subTest(route=route, value=value):
+                broker = Broker()
+                broker.routes[route] = value
+                output, _ = self.assert_failed(broker, orders=orders)
+                self.assertTrue(output.endswith(last), output)
+
+    def test_fully_verified_purchase_is_success(self):
+        code, output, broker = self.outcome(("GET", "/api/v1/positions"), reply(200, {"positions": []}))
+        self.assertEqual((code, output), (0, SUCCESS_OUTPUT))
+        self.assertEqual(len(broker.orders), 1)
+
+    def test_a_failing_diagnosis_never_turns_an_uncertain_order_into_failed(self):
+        for value in (reply(408, {}), reply(400, {"errorCode": "error.fixture.unexplained"}), reply(503, {})):
+            with self.subTest(status=value.status_code):
+                failing = patch.object(SCRIPT, "diagnose", side_effect=RuntimeError("diagnosis bug"))
+                code, output, _ = self.outcome(("POST", "/api/v1/positions"), value, extra=[failing])
+                self.assertEqual(code, 2)
+                self.assertTrue(output.startswith("UNKNOWN: Order execution could not be confirmed.\n"))
 
 
 if __name__ == "__main__":

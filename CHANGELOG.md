@@ -20,7 +20,8 @@ submitted a SELL and did not check whether it was executed.
   `--stop-distance` and `--fee-profile`. Only `--help` remains; other arguments
   exit with code 1 before `.env` is read.
 - Before ordering, it verifies the active DEMO account and the EURUSD market, and
-  refuses to run while any EURUSD position or working order exists.
+  refuses to run while any EURUSD position or working order exists, or while any
+  position or working order cannot be read with a valid instrument and deal ID.
 - Results: `SUCCESS` (exit 0), `FAILED` (exit 1, confirmed failure) or `UNKNOWN`
   (exit 2, the order may have been executed: check the DEMO account before running
   it again). It never resubmits or closes anything.
