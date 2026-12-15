@@ -81,8 +81,8 @@ The decisions reuse the rules shared with the backtests in
 | hma | `calculate_hma_result(..., boundary)`: completed candles only | `configured_side_target(signal, direction) or FLAT` |
 | ema-hma | `signals.ema_hma_signals(...)`: `(EMA trend, HMA trigger)` from one read of candles completed by the boundary (`completed_history`); None when unavailable | `agreement_target(trend, trigger, side) or FLAT` |
 | multiple-hma | `signals.multiple_hma_signals(...)`: `(4H vote, 30m HMA trigger)` from 4H and 30-minute candles completed by the boundary; None when either is unavailable | `agreement_target(vote, trigger, side) or FLAT` |
-| sma | newest 21 ask opens | `reversal_target(sma_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
-| moving-average | newest 20 ask opens, after the startup wait | `reversal_target(moving_average_side(...), side) or HOLD`; `STOP_AND_REVERSE` |
+| sma | `sma_side(...)` on the newest 21 ask opens, or `HOLD` at equality | signal side or keep the verified position; `STOP_AND_REVERSE` |
+| moving-average | `moving_average_side(...)` on the newest 20 ask opens after the startup wait, or `HOLD` at equality | signal side or keep the verified position; `STOP_AND_REVERSE` |
 
 Multiple timeframes: `signal` may read any number of timeframes.
 `utils/candles.completed_closes(payload, timeframe, boundary)` works for any
@@ -93,8 +93,8 @@ the one `CycleGuard` accepted, so a strategy never reads "now", and a delayed
 response cannot bring a candle that completed after the boundary into its
 decision. With `count=N` it returns exactly the newest N completed closes and
 skips the cycle when fewer have completed; `strategies.indicators.completed_history`
-reads N + 1 candles for that, because the newest is usually still forming. Each
-selection logs `Completed candles selected` with the latest received, latest
+reads N + 1 candles for that, because the newest is usually still forming.
+With `--verbose`, each selection logs `Completed candles selected` with the latest received, latest
 completed and expected candle, the number of forming candles excluded and the
 number used.
 
@@ -109,6 +109,7 @@ prepare_trading_cycle()         ping/renew/verify account; failures stop or paus
 PendingOrders.resolve()         unconfirmed DEMO order -> skip (no decision)
 CycleGuard.fresh("signal")
 value = strategy.signal(...)    None -> skip
+report the calculated signal
 verified = broker positions     ownership reconciled (see below)
 target = strategy.target(value, verified.side)
 transition:
@@ -388,6 +389,7 @@ loaded:
 | --- | --- |
 | `--read-only` | DEMO only. Session and history reads per boundary; never calculates signals, reads positions or places orders. The client refuses mutations (`forbid_mutations`), also after recovery |
 | `--cycles N` | Stop after N attempted boundaries |
+| `--verbose` | Show candle, indicator, execution and scheduling diagnostics |
 | `--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`, `--network-retry-jitter` | Read-only GET retries |
 | `--recovery-interval`, `--max-outage`, `--no-network-recovery` | DEMO pause/resume |
 | `--max-signal-delay` | Stale-cycle limit, seconds |

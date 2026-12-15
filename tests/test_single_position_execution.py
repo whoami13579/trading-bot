@@ -214,7 +214,7 @@ class Harness:
         self.seen.append((value, side))
         return self.target(value, side)
 
-    def wait(self, schedule, *, keepalive=None, poll=None):
+    def wait(self, schedule, *, keepalive=None, poll=None, verbose=False):
         index = len(self.waits)
         self.waits.append(bool(poll))
         if poll is not None:
@@ -247,7 +247,7 @@ class Harness:
             stack.enter_context(patch("random.uniform", return_value=0.0))
             self.stdout = stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(redirect_stderr(io.StringIO()))
-            logs = stack.enter_context(self.case.assertLogs("trading_bot", level="INFO"))
+            logs = stack.enter_context(self.case.assertLogs("trading_bot", level="DEBUG"))
             logging.getLogger("trading_bot.tests").info("run start")
             self.raised = None
             if expect is None:

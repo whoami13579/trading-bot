@@ -249,12 +249,14 @@ Invalid values are rejected before credentials are loaded or any request is made
 
 ## 7. Logging
 
-Runtime events go to **stderr** with UTC timestamps. Strategy output such as
-`>>> BUY order submitted` stays on stdout. Logs contain only fixed reason codes,
-environment, endpoint templates, counts and durations. They never contain API keys,
+Runtime events, including submissions and confirmations, go to **stderr** with
+UTC timestamps. Strategy headers, signals and next-run times go to stdout.
+Recovery logs use fixed reason codes, environment, endpoint templates, counts
+and durations. They never contain API keys,
 identifiers, passwords, CST/X-SECURITY-TOKEN values, account or deal IDs, URLs, query
 strings or exception text. An application that configures `logging` itself keeps its
-own handlers.
+own handlers. `--verbose` adds boundary and candle timestamps to skipped-cycle
+diagnostics and shows routine selection and decision details.
 
 | Event | Example |
 | --- | --- |
@@ -268,11 +270,12 @@ own handlers.
 | Recovered | `Connectivity recovered environment=DEMO attempt=5 outage_seconds=78` |
 | Resumed | `Scheduled trading resumed environment=DEMO; missed boundaries are skipped ...` |
 | Skipped cycle | `Scheduled cycle skipped reason=stale_boundary stage=order ...` |
-| Stale candles | `Scheduled cycle skipped reason=expected_candle_missing timeframe=MINUTE_30 boundary_utc=... latest_completed_candle_utc=...` |
-| Order pending | `Order acknowledged operation=open ...`, `Order confirmation pending operation=open; rechecking every 10 seconds ...`, `Scheduled cycle skipped reason=order_confirmation_pending pending_orders=1 ...` |
+| Stale candles | `Scheduled cycle skipped reason=expected_candle_missing timeframe=MINUTE_30 ...` |
+| Order pending | `BUY order submitted`, `Order confirmation pending operation=open; rechecking every 10 seconds ...`, `Scheduled cycle skipped reason=order_confirmation_pending pending_orders=1 ...` |
 | LIVE send expired | `Scheduled cycle skipped reason=stale_boundary stage=live_send ...` |
 | Unconfirmed at exit | `1 acknowledged order(s) are not yet confirmed by the broker. They are not tracked across a restart: reconcile positions on Capital.com before restarting.` |
-| Order confirmed | `Order confirmed operation=open; broker positions reflect it` |
+| Order confirmed | `Order confirmed operation=open; broker position verified` |
+| Position closure | `Position close submitted`, then `Order confirmed operation=close; position closure verified` |
 | Order unresolved | `Trading stopped reason=order_confirmation_unresolved operation=open detail=confirmation_timeout ...` |
 | Unrecoverable | `Trading stopped reason=authentication_failed_http_401 ...` |
 

@@ -7,8 +7,8 @@ from trading_bot.config.trading_config import (
 )
 from trading_bot.strategies import signals
 from trading_bot.strategies.indicators import calculate_hma_result
-from trading_bot.utils.colors import colors
 import argparse
+import logging
 from trading_bot.utils.scheduler import (
     SCHEDULE_TIMEFRAMES,
     timeframe_to_minutes,
@@ -22,6 +22,7 @@ DEFAULT_QUANTITY: int = 100
 DEFAULT_TIMEFRAME = "MINUTE_30"
 DEFAULT_DAYS = 7
 DEFAULT_DIRECTION = "BUY"
+_LOGGER = logging.getLogger(__name__)
 
 
 def main(*, simulation_help: bool = True) -> None:
@@ -45,6 +46,8 @@ def main(*, simulation_help: bool = True) -> None:
 
     args = parser.parse_args()
     if args.backtest:
+        if args.verbose:
+            parser.error("--verbose is available for online trading")
         status = execute(args, parser)
         if status:
             raise SystemExit(status)
@@ -82,17 +85,24 @@ def main(*, simulation_help: bool = True) -> None:
     # Online-only import: --backtest must never load broker modules.
     from trading_bot.execution.single_position import FLAT, SinglePositionStrategy, run
 
+    def signal(api, boundary):
+        if args.verbose:
+            _LOGGER.debug("Configured direction: %s | Schedule timeframe: %s",
+                          DIRECTION, args.schedule_time_frame or TIMEFRAME)
+        return calculate_hma_result(api, SYMBOL, TIMEFRAME, HMA_PERIOD, boundary, diagnostics=args.verbose)
+
     strategy = SinglePositionStrategy(
         key="hma",
         symbol=SYMBOL,
         size=QUANTITY,
         schedule=timeframe_to_minutes(args.schedule_time_frame or TIMEFRAME),
         # Only candles completed by this boundary; None when the expected one is missing.
-        signal=lambda api, boundary: calculate_hma_result(api, SYMBOL, TIMEFRAME, HMA_PERIOD, boundary),
+        signal=signal,
         # The configured side while the HMA slope agrees, otherwise flat.
         target=lambda signal, position: signals.configured_side_target(signal, DIRECTION) or FLAT,
         probes=((TIMEFRAME, HMA_PERIOD * 3),),
         days=DAYS,
+        label=f"HMA({HMA_PERIOD}) | {TIMEFRAME}",
     )
     # Module-level names are resolved at call time, so they remain patch points.
     run(strategy, args,

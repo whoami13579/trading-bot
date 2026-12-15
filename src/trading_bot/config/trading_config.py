@@ -134,6 +134,8 @@ def add_execution_arguments(parser):
                         help="DEMO session/history diagnostics; never calculates signals, reads "
                              "positions or places orders")
     parser.add_argument("--cycles", type=int, help="Stop after this many scheduled cycles")
+    parser.add_argument("--verbose", action="store_true",
+                        help="Show candle, indicator, execution and scheduling diagnostics")
     add_network_arguments(parser)
 
 
@@ -207,7 +209,11 @@ def create_trading_api(args, *, symbol=None, size=None, order_execution=True):
         raise ConfigurationError(f"{environment}_authentication_failed_no_fallback")
     account = api.verify_account_environment()
     api.pin_session_identity(account)
-    print(f"Authenticated {environment.upper()} account ****{account['accountId'][-4:]}")
+    account_id = account["accountId"]
+    suffix = account_id[-4:]
+    if len(account_id) <= 4 or not (suffix.isascii() and suffix.isalnum()):
+        suffix = ""
+    print(f"Authenticated {environment.upper()} account ****{suffix}", flush=True)
     if args.real and order_execution:
         gate = LiveExecution(api, args, symbol, size)
         try:

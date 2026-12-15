@@ -543,7 +543,7 @@ class OnlineEquivalenceTests(unittest.TestCase):
         broker = FakeBroker({"MINUTE": lambda k: candles[:k + 1]}, clock)
         seen = []
 
-        def record(prices, fast, slow):
+        def record(prices, fast, slow, *, diagnostics=False):
             seen.append((list(prices), broker.side()))
             return signals.sma_side(prices, fast, slow)
 
@@ -581,7 +581,7 @@ class OnlineEquivalenceTests(unittest.TestCase):
         broker = FakeBroker({"MINUTE": lambda k: candles[:k + 1]}, clock)
         seen = []
 
-        def record(prices):
+        def record(prices, *, diagnostics=False):
             seen.append((list(prices), broker.side()))
             return signals.moving_average_side(prices)
 

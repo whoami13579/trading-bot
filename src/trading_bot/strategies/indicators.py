@@ -1,9 +1,12 @@
 from __future__ import annotations
+import logging
 import math
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from trading_bot.api.client import TradingApi
 from typing import Any, List
+
+_LOGGER = logging.getLogger(__name__)
 
 def _validate_period(period: int, minimum: int = 1) -> None:
     if not isinstance(period, int) or isinstance(period, bool) or period < minimum:
@@ -88,14 +91,18 @@ MULTIPLE_PERIODS = (10, 20, 30, 50, 100, 200)
 MULTIPLE_HMA_PERIOD = 9 * 3
 
 
-def multiple_signal(prices: list[float]) -> str:
+def multiple_signal(prices: list[float], *, diagnostics=False) -> str:
     """Thirteen votes: six SMAs, six EMAs and an HMA27 slope; BUY/SELL above +/-1, else Neutral."""
     buy_or_sell = 0
     if len(prices) < max(MULTIPLE_PERIODS):
         raise ValueError("Not enough history for the multiple-indicator signal")
+    if diagnostics:
+        _LOGGER.debug("Vote latest ask close: %.5f", prices[-1])
 
     for period in MULTIPLE_PERIODS:
         sma_value = calculate_sma(prices, period)
+        if diagnostics:
+            _LOGGER.debug("Vote SMA(%d): %.5f", period, sma_value)
         if prices[-1] < sma_value:
             buy_or_sell -= 1
         else:
@@ -103,6 +110,8 @@ def multiple_signal(prices: list[float]) -> str:
 
     for period in MULTIPLE_PERIODS:
         ema_values = calculate_ema(prices, period)
+        if diagnostics:
+            _LOGGER.debug("Vote EMA(%d): %.5f", period, ema_values[-1])
         if prices[-1] < ema_values[-1]:
             buy_or_sell -= 1
         else:
@@ -115,6 +124,9 @@ def multiple_signal(prices: list[float]) -> str:
         buy_or_sell += 1
     else:
         buy_or_sell -= 1
+    if diagnostics:
+        _LOGGER.debug("Vote HMA(%d) previous: %.5f | current: %.5f | Vote score: %+d",
+                      MULTIPLE_HMA_PERIOD, hma_values[-2], hma_values[-1], buy_or_sell)
 
     if 1 < buy_or_sell:
         return "BUY"
@@ -130,27 +142,29 @@ def calculate_multiple(tradingApi: TradingApi, symbol: str, time_frame: str)->st
     prices = tradingApi.getHistoricalPricesList(symbol, time_frame, MULTIPLE_HISTORY)
     return multiple_signal(prices)
 
-def hma_signal(prices: list[float], hma_period: int) -> str:
+def hma_signal(prices: list[float], hma_period: int, *, diagnostics=False) -> str:
     """The live HMA slope rule; a flat slope is SELL, preserving existing behavior."""
     hma_values = calculate_hma(prices, hma_period)
     if len(hma_values) < 2:
         raise ValueError("Not enough history for an HMA slope signal")
+    if diagnostics:
+        _LOGGER.debug("HMA(%d) previous: %.5f | current: %.5f", hma_period, hma_values[-2], hma_values[-1])
     return "BUY" if hma_values[-2] < hma_values[-1] else "SELL"
 
 
 def calculate_hma_result(tradingApi: TradingApi, symbol: str, time_frame: str, hma_period: int,
-                         completed_by=None) -> str | None:
+                         completed_by=None, *, diagnostics=False) -> str | None:
     """HMA slope signal. With ``completed_by`` (a UTC cycle boundary), only candles
     completed by then are used, and None is returned when the candle expected for that
     boundary is missing, so the caller skips the cycle."""
     if completed_by is None:
         prices = tradingApi.getHistoricalPricesList(symbol, time_frame, hma_period * 3)
-        return hma_signal(prices, hma_period)
+        return hma_signal(prices, hma_period, diagnostics=diagnostics)
     from trading_bot.utils.candles import completed_closes
 
     history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, hma_period * 3)
     prices = completed_closes(history, time_frame, completed_by)
-    return None if prices is None else hma_signal(prices, hma_period)
+    return None if prices is None else hma_signal(prices, hma_period, diagnostics=diagnostics)
 
 
 def completed_history_request(count: int) -> int:
@@ -190,13 +204,16 @@ def completed_history(tradingApi: TradingApi, symbol: str, time_frame: str, coun
     return completed_closes(history, time_frame, completed_by, count=count, aligned=True)
 
 
-def two_ema_signal(prices: list[float], long_period: int, short_period: int) -> str:
+def two_ema_signal(prices: list[float], long_period: int, short_period: int, *, diagnostics=False) -> str:
     """EMA trend rule: SELL when EMA(short) < EMA(long) over exactly these prices, else BUY."""
     long_period_ema_values = calculate_ema(prices, long_period)
     short_period_ema_values = calculate_ema(prices, short_period)
 
     long_period_ema = long_period_ema_values[-1]
     short_period_ema = short_period_ema_values[-1]
+    if diagnostics:
+        _LOGGER.debug("EMA(%d): %.5f | EMA(%d): %.5f",
+                      short_period, short_period_ema, long_period, long_period_ema)
 
     if short_period_ema < long_period_ema:
         return "SELL"

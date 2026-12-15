@@ -10,6 +10,7 @@ def wait_until_targets(
     *,
     keepalive: Callable[[], object] | None = None,
     poll: Callable[[], float | None] | None = None,
+    verbose: bool | None = None,
 ):
     """Wait for the next candle boundary and return it as an aware UTC datetime.
 
@@ -51,10 +52,13 @@ def wait_until_targets(
     delay = (target_time - now).total_seconds()
     delay += 2
 
-    print(f"Current time: {now.strftime('%H:%M:%S')}")
-    print(
-        f"Next run at:  {target_time.strftime('%H:%M:%S')} (In {round(delay, 2)} seconds)"
-    )
+    # The standalone ping command uses the original display when no mode is supplied.
+    label = "Next run at:  " if verbose is None else "Next run: "
+    next_run = f"{label}{target_time:%H:%M:%S}"
+    if verbose is not False:
+        print(f"Current time: {now:%H:%M:%S}")
+        next_run += f" (In {round(delay, 2)} seconds)"
+    print(next_run, flush=True)
 
     boundary = target_time.astimezone(timezone.utc)
     if keepalive is None and poll is None:

@@ -34,14 +34,16 @@ class ScheduledStrategyTests(unittest.TestCase):
             patch.object(hma, "wait_until_targets"),
             patch.object(hma, "calculate_hma_result", return_value=direction),
             redirect_stdout(output),
+            self.assertLogs("trading_bot", level="INFO") as logs,
         ):
             hma.main()
         api.createPosition.assert_called_once_with("EURUSD", direction, 100)
         api.closePosition.assert_not_called()
-        color = hma.colors.BLUE if direction == "BUY" else hma.colors.RED
-        self.assertEqual(output.getvalue(), f">>> {color}{direction}{hma.colors.ENDC} order submitted\n")
+        self.assertIn(f"Signal: {direction}", output.getvalue())
+        events = "\n".join(logs.output)
+        self.assertIn(f"{direction} order submitted", events)
         for text in ("confirmed", "filled", "private-reference"):
-            self.assertNotIn(text, output.getvalue())
+            self.assertNotIn(text, events.splitlines()[0])
 
     def test_hma_buy_response_dictionary_logs_buy_submitted(self):
         self.assert_hma_submission_message("BUY")
@@ -159,7 +161,7 @@ class ScheduledStrategyTests(unittest.TestCase):
             api.createPosition.return_value = ({}, 200)
             calls = iter([None, EndCycle()])
 
-            def wait(targets, *, keepalive=None):
+            def wait(targets, *, keepalive=None, verbose=False):
                 result = next(calls)
                 if isinstance(result, BaseException):
                     raise result
@@ -178,7 +180,7 @@ class ScheduledStrategyTests(unittest.TestCase):
                         patch.object(
                             module,
                             "calculate_hma_result",
-                            side_effect=lambda *args: events.append("signal") or "BUY",
+                            side_effect=lambda *args, **kwargs: events.append("signal") or "BUY",
                         )
                     )
                 else:

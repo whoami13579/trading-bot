@@ -77,6 +77,29 @@ every option and default, which commands can place orders, the registry design,
 migration from the older commands, and how to add a strategy without a new
 wrapper script.
 
+### Trading output
+
+`moving-average`, `sma`, `hma`, `ema-hma` and `multiple-hma` show their
+configured indicator periods and candle timeframes, the signal from each
+successful evaluation, and the next scheduled time. Authentication shows a
+masked account ID. A signal can repeat without an order. Submission and broker
+confirmation are reported as separate events.
+
+```text
+Authenticated DEMO account ****0654
+Next run: 14:52:00
+
+HMA(16) | MINUTE
+Signal: SELL
+Next run: 14:53:00
+```
+
+Add `--verbose` to `tb-trade --strategy NAME` or the corresponding
+`trading-bot-NAME` command for candle selection, indicator values, verified
+position, target, decision and scheduling details. Both modes show warnings,
+skipped cycles, order and closure events, and network recovery. The
+[CLI guide](docs/cli.md#terminal-output) includes a verbose example.
+
 ```bash
 uv run tb-trade --strategy hma                       # DEMO
 uv run tb-trade --strategy hma --REAL                # LIVE, real money

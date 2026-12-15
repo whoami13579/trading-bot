@@ -60,7 +60,7 @@ uncertain`, `acknowledged order(s) are not yet confirmed`, or a non-zero
 1. Do not restart the strategy.
 2. On the DEMO platform, list EURUSD positions and working orders and the
    account activity for the run's time window.
-3. Match each order the log reports (`Order acknowledged operation=...`) to the
+3. Match each submitted entry or close the log reports to the
    activity. Close any position the run opened, by hand.
 4. Confirm the account has no EURUSD positions or working orders.
 5. Record the outcome, then restart only if the plan continues.
@@ -87,7 +87,7 @@ happen within the run), default `--hma-period 16` and `--direction BUY`.
 | Step | Action | Expected transition | Pass |
 | --- | --- | --- | --- |
 | 1 | Read-only preflight | — | as above |
-| 2 | `tb-trade --strategy hma --time-frame MINUTE --cycles 30` | flat → entry_pending → open (on a BUY slope) → exit_pending → flat (on SELL) | `order submitted`, `Order confirmed operation=open`, `Position ownership recorded`, then `close position`, `Order confirmed operation=close`; platform matches; at most 2 orders |
+| 2 | `tb-trade --strategy hma --time-frame MINUTE --cycles 30` | flat → entry_pending → open (on a BUY slope) → exit_pending → flat (on SELL) | `BUY order submitted`, `Order confirmed operation=open`, then `Position close submitted`, `Order confirmed operation=close`; platform matches; at most 2 orders |
 | 3 | Open a manual EURUSD BUY on the platform, then run 10 cycles | no entry; manual position untouched | `Positions not owned by this process positions=1`, `Entry blocked`; manual position still open; close it by hand afterwards |
 | 4 | Network: disconnect Wi-Fi/WSL network for ~3 minutes during a run with an open owned position | pause → recover → resume | `Trading paused`, `Session reauthenticated`, `Broker state reconciled`, `Scheduled trading resumed`; no duplicate order; missed boundaries not replayed |
 | 5 | Shutdown: Ctrl+C while waiting, with an owned position | stop, no order | exit 130, `Shutdown complete ... strategy_owned_positions=1`; position still open; reconcile by hand |
