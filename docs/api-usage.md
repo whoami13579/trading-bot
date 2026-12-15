@@ -216,8 +216,11 @@ uv build
 ```
 
 The offline runner blocks socket connections, requests sends and credential loading.
-`test.py` is an order-capable strategy entry point; it remains unchanged and must not be
-used as an offline test runner.
+`test.py` places one real DEMO order (BUY 100 EURUSD) and must not be used as an
+offline test runner. It shows the confirmation flow above: it treats the
+`dealReference` as an acknowledgment only, polls the confirmation a bounded number of
+times, and verifies the position by its `dealId`
+([DEMO order test](integration-testing.md#demo-order-test-testpy)).
 
 ```bash
 # Read-only broker verification, using a separate report to preserve prior trade evidence:

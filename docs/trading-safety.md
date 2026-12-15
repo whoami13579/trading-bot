@@ -13,9 +13,13 @@ implementations as the original commands:
 | HMA | `tb-trade --strategy hma` | `trading-bot-hma` |
 | EMA/HMA | `tb-trade --strategy ema-hma` | `trading-bot-ema-hma` |
 | Multiple HMA | `tb-trade --strategy multiple-hma` | `trading-bot-multiple-hma` |
-| Single SELL order | — (not a strategy) | `test.py` |
+| DEMO order test (one BUY 100 EURUSD) | — (not a strategy) | `uv run test.py` |
 
-**`test.py` submits an order; it is not an offline test.** Existing SMA, EMA, HMA,
+**`test.py` places one real DEMO order and leaves the position open; it is not an
+offline test.** It is DEMO-only, has no trading options, never resubmits or closes,
+and reports `SUCCESS`, `FAILED` or `UNKNOWN` (exit codes 0, 1, 2). After `UNKNOWN`,
+check the DEMO account before running it again. See the
+[DEMO order test guide](integration-testing.md#demo-order-test-testpy). Existing SMA, EMA, HMA,
 Multiple HMA calculations, signal rules, periods and timeframes are unchanged.
 Donchian and Grid are historical simulations only: `tb-trade --strategy donchian`
 and `tb-trade --strategy grid` are rejected in every mode before any strategy,

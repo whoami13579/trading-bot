@@ -11,6 +11,7 @@ Strategies run in three separate ways:
 | Historical backtesting | `uv run tb-backtest --strategy NAME` | None; public market data or a local snapshot | Simulated only |
 | DEMO trading (default) | `uv run tb-trade --strategy NAME` | Capital.com DEMO | **Real DEMO orders** |
 | LIVE trading | `uv run tb-trade --strategy NAME --REAL` | Capital.com LIVE | **Real-money orders**, behind the LIVE gate |
+| DEMO order test | `uv run test.py` | Capital.com DEMO only | **One real DEMO order** (BUY 100 EURUSD), left open |
 
 DEMO is the default; LIVE always requires explicit `--REAL` or `--real`.
 **`tb-trade`, `test.py` and the roundtrip tools can submit orders. They are not
@@ -104,7 +105,7 @@ src/trading_bot/
 scripts/        Executable wrappers and legacy module aliases
 tests/          Offline tests and public price fixtures
 docs/           CLI, setup, configuration, safety, integration and migration notes
-test.py         Original SELL integration entry point, preserved byte-for-byte
+test.py         DEMO order test: one BUY 100 EURUSD, verified, with automatic diagnosis
 ```
 
 `test.py` is the only Python module left in the repository root. The former root
@@ -132,6 +133,28 @@ template remains in the repository root.
 | Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
 
 The account-access commands above are documentation, not part of offline validation.
+
+## DEMO order test
+
+```bash
+uv run test.py
+```
+
+`test.py` checks your setup end to end (computer, network, Capital.com DEMO
+account, API credentials and trading permissions) by placing **one real market
+order on your DEMO account**: BUY 100 EURUSD. It is not an offline unit test or a
+read-only connection check. It takes no options besides `--help`: it always uses
+DEMO, never LIVE, sends at most one order, never retries it and never closes
+anything.
+
+It confirms the execution with Capital.com and verifies the resulting position by
+its `dealId` before printing `SUCCESS` (exit code 0). A successful run **leaves the
+position open**; inspect or close it in your Capital.com DEMO account. Any failure
+is diagnosed automatically from the evidence received. `FAILED` (exit code 1) is a
+confirmed failure: no order was sent, or Capital.com rejected it. `UNKNOWN` (exit
+code 2) means the order may have been executed; **check your DEMO account before
+running the test again**. See the
+[DEMO order test guide](docs/integration-testing.md#demo-order-test-testpy).
 Every `tb-*` and `trading-bot-*` console command works from an installed
 environment without checkout-relative import tricks; all `trading-bot-*` and
 `scripts/` commands keep their arguments and behavior (see the [migration table](docs/cli.md#backward-compatible-commands-and-migration)).
@@ -241,7 +264,7 @@ See [API usage and safe DEMO examples](docs/api-usage.md) and the
 [official-operation coverage matrix](docs/api-coverage.md).
 The client covers 36 REST operations and five streaming destinations. New LIVE
 mutation categories remain blocked pending dedicated risk policies; existing
-LIVE open/close controls are preserved. `test.py` remains unchanged.
+LIVE open/close controls are preserved. `test.py` is the DEMO-only order test above.
 
 For scheduler-related HTTP 401 failures, see [session renewal and HMA read-only diagnostics](docs/session-lifecycle.md).
 For DNS/connection outages during scheduled trading, see [network recovery](docs/network-recovery.md).

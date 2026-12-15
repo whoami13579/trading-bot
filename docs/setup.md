@@ -49,7 +49,7 @@ root, scripts, tests, and src Python files, imports dependencies and safe projec
 explicit `TradingApi` constructor signatures statically, and exercises indicators and legacy
 price readers with synthetic data. It runs the `test.py`, `scripts/`, history-probe module and installed console CLI `--help` paths
 with API construction, HTTP requests, network connections, dotenv loading, and
-sleep blocked. The checker inspects `test.py` statically and exercises its help path; the regression suite also imports `test.py` under guards, without calling its main function. No account access is needed.
+sleep blocked. The checker inspects `test.py` statically and exercises its help path; the regression suite also runs `test.py` against a mocked DEMO broker, so no order is sent. No account access is needed. To check your Capital.com setup with one real DEMO order, run `uv run test.py` (see the [DEMO order test](integration-testing.md#demo-order-test-testpy)).
 
 You can also inspect the supported CLIs individually without starting a loop:
 
