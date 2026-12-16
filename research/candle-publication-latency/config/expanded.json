@@ -1,0 +1,25 @@
+{
+  "name": "expanded",
+  "series": {
+    "EURUSD": ["MINUTE", "MINUTE_5", "MINUTE_15", "MINUTE_30", "HOUR", "HOUR_4"],
+    "GBPUSD": ["MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"],
+    "AUDUSD": ["MINUTE", "MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"],
+    "EURJPY": ["MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"],
+    "GOLD": ["MINUTE", "MINUTE_5", "MINUTE_15", "MINUTE_30", "HOUR", "HOUR_4"],
+    "US500": ["MINUTE", "MINUTE_5", "MINUTE_15", "MINUTE_30", "HOUR", "HOUR_4"],
+    "AAPL": ["MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"]
+  },
+  "offsets": {
+    "default": [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 120, 300],
+    "MINUTE": [2, 5, 10, 15, 20, 25, 30],
+    "MINUTE_5": [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 120, 285],
+    "HOUR": [2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 75, 90, 120, 180, 300],
+    "HOUR_4": [2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 75, 90, 120, 180, 300]
+  },
+  "rows": {"default": 6, "MINUTE": 22, "EURUSD/MINUTE_5": 201, "GOLD/MINUTE_5": 201, "EURUSD/MINUTE_30": 61, "EURUSD/HOUR_4": 211},
+  "quotes": {"epics": ["EURUSD", "GBPUSD", "AUDUSD", "EURJPY", "GOLD", "US500", "AAPL"],
+             "offsets": [2, 5, 10, 15, 20, 25, 30, 60]},
+  "workers": 10,
+  "max_rate": 7.5,
+  "context_hours": 6
+}

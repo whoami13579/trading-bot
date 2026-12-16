@@ -1,0 +1,14 @@
+{
+  "name": "pilot",
+  "series": {
+    "EURUSD": ["MINUTE", "MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"],
+    "AUDUSD": ["MINUTE_5", "MINUTE_30", "HOUR", "HOUR_4"],
+    "GOLD": ["MINUTE_5", "HOUR"]
+  },
+  "offsets": {"default": [2, 5, 10, 15, 20, 25, 30, 60, 120, 300], "MINUTE": [2, 5, 10, 15, 20, 25, 30]},
+  "rows": {"default": 6, "MINUTE": 8, "EURUSD/MINUTE_5": 201, "EURUSD/MINUTE_30": 61, "EURUSD/HOUR_4": 211},
+  "quotes": {"epics": ["EURUSD", "AUDUSD", "GOLD"], "offsets": [2, 5, 10, 15, 20, 25, 30, 60]},
+  "workers": 10,
+  "max_rate": 8.7,
+  "context_hours": 6
+}
