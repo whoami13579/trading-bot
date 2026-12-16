@@ -265,6 +265,7 @@ and [the unified framework, compatibility notes and strategy integration guide](
 
 - [Command-line interface, strategy registry and migration](docs/cli.md)
 - [Backtesting the order-capable strategies](docs/strategy-backtesting.md)
+- [Automatic direction research](docs/automatic-direction-research.md)
 - [Setup and dependencies](docs/setup.md)
 - [Historical backtesting](docs/backtesting.md)
 - [Unified backtesting framework](docs/backtesting-framework.md)

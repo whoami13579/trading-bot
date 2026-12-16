@@ -329,7 +329,8 @@ class ExecutionPolicy:
         decision is the first scored close (research windows).
     reset_on_active_gap: an unexpected gap in the modeled FX session clears the
         indicator window, cancels a pending entry and carries a held position
-        (and its pending exit) to the next observed quote.
+        (and its pending exit) to the next observed quote unless
+        ``discard_pending_on_active_gap`` is enabled.
     liquidate_at_end: a costed synthetic exit at the last completed close ends
         every window flat. When False, open positions remain and are marked.
     """
@@ -339,6 +340,7 @@ class ExecutionPolicy:
     prime_from_warmup: bool = True
     reset_on_active_gap: bool = False
     liquidate_at_end: bool = False
+    discard_pending_on_active_gap: bool = False
 
     def __post_init__(self):
         if self.fill not in ("next_open", "observed_close"):
@@ -451,7 +453,10 @@ def simulate(
             history.clear()
             if ledger.position:
                 gap_holding += 1
-            elif pending is not None:
+            if pending_signal is not None and (
+                policy.discard_pending_on_active_gap
+                or (ledger.position is None and pending is not None)
+            ):
                 pending = pending_signal = None
                 cancelled += 1
         eligible = start <= candle.timestamp and candle.end <= end

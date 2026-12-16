@@ -1,0 +1,1376 @@
+{
+  "balance_usd": 1000,
+  "cases": [
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "A-B",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "C",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "D",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "E-strict-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "E-strict-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict-primary-12",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 12,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict-trend-12",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 12,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict-primary-20",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 20,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict-trend-20",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 20,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-entry",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "E-entry-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "E-entry-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "F-strict-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "F-strict-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-primary-12",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 12,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-trend-12",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 12,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-primary-20",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 20,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-trend-20",
+      "indicator": "hma",
+      "panel": "parameters",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 20,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-entry",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "F-entry-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "F-entry-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-strict",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "G-strict-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "G-strict-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-entry",
+      "indicator": "hma",
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "G-entry-delay-60",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "G-entry-delay-1800",
+      "indicator": "hma",
+      "panel": "delay",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-ema",
+      "indicator": "ema",
+      "panel": "indicators",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-sma",
+      "indicator": "sma",
+      "panel": "indicators",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-price_sma",
+      "indicator": "price_sma",
+      "panel": "indicators",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-vote",
+      "indicator": "vote",
+      "panel": "indicators",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE-BUY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE-SELL",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE-direct",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE-MINUTE_5",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_5"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE-MINUTE_15",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_15"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-BUY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-SELL",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-direct",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-MINUTE_15",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_15"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-MINUTE_30",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_30"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_5-HOUR",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-BUY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-SELL",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-direct",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-MINUTE_30",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_30"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-HOUR",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "MINUTE_15-HOUR_4",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_15",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR-BUY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR-SELL",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR-direct",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR-HOUR_4",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR-DAY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR",
+      "trend_period": 16,
+      "trends": [
+        "DAY"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR_4-BUY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR_4",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR_4-SELL",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR_4",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR_4-direct",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR_4",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "HOUR_4-DAY",
+      "indicator": "hma",
+      "panel": "timeframes",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "HOUR_4",
+      "trend_period": 16,
+      "trends": [
+        "DAY"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "moving-average-original",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "moving-average",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "moving-average-gate",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "moving-average",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_15"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "sma-original",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "sma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "sma-gate",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "sma",
+      "timeframe": "MINUTE",
+      "trend_period": 16,
+      "trends": [
+        "MINUTE_15"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-original",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-gate",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-reverse",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "reverse",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "multiple-hma-original",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "original",
+      "primary_period": 16,
+      "strategy": "multiple-hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "multiple-hma-reverse",
+      "indicator": "hma",
+      "panel": "other",
+      "policy": "reverse",
+      "primary_period": 16,
+      "strategy": "multiple-hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "A-B-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "C-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "D-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-entry-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-entry-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-strict-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "cost": "stress",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-entry-stress",
+      "indicator": "hma",
+      "panel": "costs",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    }
+  ],
+  "costs": {
+    "base": {
+      "financing_rate": "0.05",
+      "midpoint_spread_pips": "1",
+      "name": "base",
+      "slippage_pips": "0.1",
+      "spread_multiplier": "1"
+    },
+    "stress": {
+      "financing_rate": "0.08",
+      "midpoint_spread_pips": "1",
+      "name": "stress",
+      "slippage_pips": "0.5",
+      "spread_multiplier": "2"
+    }
+  },
+  "coverage": {
+    "fine": {
+      "frames": {
+        "HOUR": {
+          "complete": 2504,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-27T22:00:00+00:00",
+          "observed": 2791,
+          "unexpected_observed_gap_events": 2
+        },
+        "HOUR_4": {
+          "complete": 549,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-28T00:00:00+00:00",
+          "observed": 723,
+          "unexpected_observed_gap_events": 2
+        },
+        "MINUTE": {
+          "complete": 166459,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-27T22:00:00+00:00",
+          "observed": 166459,
+          "unexpected_observed_gap_events": 547
+        },
+        "MINUTE_15": {
+          "complete": 10731,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-27T22:00:00+00:00",
+          "observed": 11160,
+          "unexpected_observed_gap_events": 6
+        },
+        "MINUTE_30": {
+          "complete": 5224,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-27T22:00:00+00:00",
+          "observed": 5582,
+          "unexpected_observed_gap_events": 2
+        },
+        "MINUTE_5": {
+          "complete": 32917,
+          "first_complete": "2025-09-17T00:00:00+00:00",
+          "last_complete_end": "2026-02-27T22:00:00+00:00",
+          "observed": 33456,
+          "unexpected_observed_gap_events": 21
+        }
+      },
+      "metadata": {
+        "candles_sha256": "ffb6508626006934c8edaf3aaa62a0cded7dc4c132c77b7a969b5471c79a6014",
+        "count": 166459,
+        "first": "2025-09-17T00:00:00+00:00",
+        "interface": "https://jetta.dukascopy.com/v1/candles",
+        "last_end": "2026-02-27T22:00:00+00:00",
+        "range": [
+          "2025-09-17T00:00:00+00:00",
+          "2026-03-01T00:00:00+00:00"
+        ],
+        "retrieved_at": "2026-12-16T03:18:58.274140+00:00",
+        "source": "dukascopy",
+        "source_resolution": "MINUTE"
+      }
+    },
+    "main": {
+      "frames": {
+        "DAY": {
+          "complete": 168,
+          "first_complete": "2023-10-13T00:00:00+00:00",
+          "last_complete_end": "2026-10-31T00:00:00+00:00",
+          "observed": 955,
+          "unexpected_observed_gap_events": 1
+        },
+        "HOUR": {
+          "complete": 17161,
+          "first_complete": "2023-10-12T00:00:00+00:00",
+          "last_complete_end": "2026-10-30T21:00:00+00:00",
+          "observed": 19010,
+          "unexpected_observed_gap_events": 7
+        },
+        "HOUR_4": {
+          "complete": 3843,
+          "first_complete": "2023-10-12T00:00:00+00:00",
+          "last_complete_end": "2026-10-31T00:00:00+00:00",
+          "observed": 4916,
+          "unexpected_observed_gap_events": 6
+        },
+        "MINUTE_30": {
+          "complete": 35628,
+          "first_complete": "2023-10-12T00:00:00+00:00",
+          "last_complete_end": "2026-10-30T21:00:00+00:00",
+          "observed": 38020,
+          "unexpected_observed_gap_events": 7
+        }
+      },
+      "metadata": {
+        "candles_sha256": "f7ad8f615eb2dacd9a79417934f99f09a18da32f3c291f37ed605c4db1eda72a",
+        "count": 38020,
+        "first": "2023-10-12T00:00:00+00:00",
+        "historical_financing": "unavailable",
+        "interface": "https://jetta.dukascopy.com/v1/candles",
+        "last_end": "2026-10-30T21:00:00+00:00",
+        "retrieved_at": "2026-11-13T06:05:01.528785+00:00",
+        "source": "dukascopy"
+      }
+    }
+  },
+  "leverage": 1,
+  "lock_sha256": "2b8901e4f9de29ce30d665586283944238de1eb1b03832534b6ced13abd595c8",
+  "numpy": "2.5.4",
+  "pandas": "3.1.1",
+  "policy": {
+    "discard_pending_on_active_gap": true,
+    "fill": "next_open",
+    "liquidate_at_end": true,
+    "name": "research_window",
+    "prime_from_warmup": false,
+    "reset_on_active_gap": true
+  },
+  "python": "3.12.10",
+  "size_eur": 100,
+  "source_sha256": {
+    "research/auto-direction/PLAN.md": "8b7c812a7833c45fcf02ee2a1923a57cb92889d3dc17371cda2561066ea01994",
+    "research/auto-direction/acquire.py": "39ca7cfc3e9f3d6683f26491c239045cbd9ddb3695d047e735ba44628405ef98",
+    "research/auto-direction/run.py": "0f6d4418abe887d4f9f8ad72986f48f313375e5e47dd4a73e7c2fd86ef4cde4b",
+    "src/trading_bot/backtesting/auto_direction.py": "01b3656695a85977bc40a1c59c73ac3d982743c523f2b8d57fbd145bde04f8a2",
+    "src/trading_bot/backtesting/engine.py": "00a1880dc83ddd8154f3a3ac5036f85a9ea3e5cfe8e652015e18d3caf9421cd4",
+    "src/trading_bot/backtesting/study_engine.py": "86ba4ffa7edfc9d5abea5b329cab65660fea87bee8ee0c0de028ec441648ecbc"
+  },
+  "trading_bot": "0.1.0",
+  "tzdata": "2026.6",
+  "windows": {
+    "fine": [
+      [
+        "training",
+        "2025-10-01",
+        "2025-11-15"
+      ],
+      [
+        "validation_1",
+        "2025-11-15",
+        "2026-01-01"
+      ],
+      [
+        "holdout",
+        "2026-01-01",
+        "2026-03-01"
+      ]
+    ],
+    "main": [
+      [
+        "training",
+        "2023-11-01",
+        "2025-01-01"
+      ],
+      [
+        "validation_1",
+        "2025-01-01",
+        "2025-07-01"
+      ],
+      [
+        "validation_2",
+        "2025-07-01",
+        "2026-01-01"
+      ],
+      [
+        "holdout",
+        "2026-01-01",
+        "2026-11-01"
+      ]
+    ]
+  }
+}
