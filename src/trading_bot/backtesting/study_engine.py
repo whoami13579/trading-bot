@@ -149,7 +149,8 @@ def research_config(case, *, initial_balance=Decimal(1000), size=Decimal(100),
                             slippage_pips=case.slippage_pips, financing_per_unit_day=0)
 
 
-def simulate_window(candles, strategy, case, start, end, *, config=None):
+def simulate_window(candles, strategy, case, start, end, *, config=None,
+                    policy=RESEARCH_WINDOW):
     """One flat-to-flat research window on the shared engine; returns (result, stats)."""
     config = config or research_config(case)
     ledger = RolloverLedger(config, case)
@@ -157,7 +158,7 @@ def simulate_window(candles, strategy, case, start, end, *, config=None):
     lo, hi = bisect_left(times, start), bisect_left(times, end)
     selected = candles[max(0, lo - strategy.warmup):hi]
     result = run_policy(selected, strategy, ledger, start=start, end=end,
-                        policy=RESEARCH_WINDOW, quotes=research_quotes(case))
+                        policy=policy, quotes=research_quotes(case))
     trades = result.trade_records
     last = result.last_candle
     stats = statistics(result)
