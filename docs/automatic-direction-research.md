@@ -169,7 +169,7 @@ Each row is held-out only. Main rows use the January–October window, and fine 
 
 HOUR strict with primary HMA(20) lost $6.92 versus $11.36 with HMA(16). HOUR_4 strict lost $11.39 versus $16.23 on the same change. The period effect is material and all neighbors were negative. EMA, SMA and vote trends improved over the single HOUR_4 HMA filter but also lost after costs. The MINUTE_15/HOUR_4 pair came close to break-even in the two-month exploratory window. HOUR fixed SELL gained $0.19 on 285 trades with Sharpe 0.05. The DAY gates had only 17 or 29 trades and skipped over 90% of attempted signal decisions.
 
-The MINUTE_15 gate reduced the costs and losses of moving-average and SMA, with substantial losses remaining. EMA-HMA's additional HOUR gate modestly trimmed its loss. Explicit reversal worsened EMA-HMA on holdout, and Multiple-HMA's holdout trades and metrics were the same with either rule. Its validation results were slightly worse with explicit reversal. Preserve the existing agreement behavior and avoid a redundant Multiple-HMA filter.
+The MINUTE_15 gate reduced the costs and losses of moving-average and SMA, with substantial losses remaining. The original EMA-HMA HOUR comparison combined trend filtering with a stricter latest-primary-candle requirement. The review supplement below controls for that requirement. Explicit reversal worsened EMA-HMA on holdout, and Multiple-HMA's holdout trades and metrics were the same with either rule. Its validation results were slightly worse with explicit reversal. Preserve the existing agreement behavior and avoid a redundant Multiple-HMA filter.
 
 ### Market conditions and robustness
 
@@ -204,3 +204,57 @@ Manual `--direction BUY` and `--direction SELL` retain configured-side semantics
 - Treat moving-average and SMA as separate timing work because online uses polled opens. Evaluate EMA-HMA's external filter only if the result improves after fees under equivalent feeds. Preserve Multiple-HMA's existing vote and `agreement_target()` unless a separately validated mode justifies an explicit reversal.
 
 The experimental runner lives under `research/auto-direction` and exercises the existing historical engine only. No production CLI, scheduler or trading defaults were changed, and no brokerage account or order was used.
+
+## PR #26 review supplement
+
+These post-hoc diagnostics reuse the original periods and public data. The original plan, configuration list, ranking, holdout tables, hashes, and selection of G-strict remain in the frozen study. The two controls answer specific questions raised after the holdout was already known. See the [review methodology and reproduction commands](../research/auto-direction/REVIEW.md) and [supplementary results](../research/auto-direction/review-results/).
+
+### EMA-HMA matched control
+
+The former baseline could decide on a sparse latest five-minute candle. The HOUR-filtered run required that candle to be complete. The new matched control applies the same latest-candle check as the HOUR-filtered run and then uses the native target. Both strict arms use the same 200 observed candles for EMA(20/200) and HMA(16), the same existing warm-up and gap rules, and the native agreement rule. Older sparse candles in that trailing input are treated identically. The HOUR filter adds its own availability requirement and agreement with the native target. A missing HOUR value retains the held position.
+
+| Fine-data window | Native net USD | Matched net USD | HOUR-filtered net USD |
+|---|---:|---:|---:|
+| Training, Oct 1–Nov 15 2025 | −8.99 | −9.02 | −6.96 |
+| Validation, Nov 15 2025–Jan 1 2026 | −8.49 | −8.18 | −5.88 |
+| Holdout, Jan 1–Mar 1 2026 | −7.97 | −7.99 | −6.57 |
+
+| Holdout configuration | Trades | Costs USD | Exposure | Skipped / 11,609 | Max DD USD | PF | Sharpe | Long net (trades) | Short net (trades) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Native EMA-HMA | 792 | 5.18 | 44.98% | 0 | 8.28 | 0.655 | −7.37 | −3.47 (347) | −4.50 (445) |
+| Matched strict primary | 792 | 5.14 | 44.98% | 135 | 8.33 | 0.654 | −7.35 | −3.45 (347) | −4.54 (445) |
+| Strict primary + HOUR filter | 610 | 3.77 | 37.52% | 974 | 6.83 | 0.641 | −7.18 | −2.48 (273) | −4.09 (337) |
+
+The HOUR filter still reduced the matched holdout loss by **$1.42**. Modeled costs fell by **$1.38** and midpoint P&L improved by about **$0.04**. The stricter primary rule alone left the trade count and exposure virtually unchanged and increased the loss by about $0.02. The filtered arm's lower profit factor and negative P&L limit the conclusion to a smaller modeled loss. The moving-average and SMA pairs already share their primary signal input and execution stream. The EMA-HMA and Multiple-HMA reversal comparisons change the target rule using the same inputs as their respective original arms.
+
+### Primary HMA availability controls
+
+The two new controls require the same valid primary and available HOUR/HOUR_4 signals as G-strict. On eligible decisions they use their existing fixed-BUY or direct-reversal rules regardless of higher-timeframe direction. The same next-open fill and cost model applies to each row. The main holdout remains January 1 through November 1, 2026 (end exclusive).
+
+| Holdout configuration | Net USD | Max DD USD | PF | Sharpe | Trades | Costs USD | Exposure | Skipped / 10,368 | Long net (trades) | Short net (trades) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Original fixed LONG | −14.62 | 16.78 | 0.676 | −3.31 | 632 | 6.54 | 48.43% | 629 (6.07%) | −14.62 (632) | — |
+| Original direct LONG/SHORT | −23.62 | 25.74 | 0.725 | −3.84 | 1,263 | 13.36 | 99.31% | 629 (6.07%) | −14.62 (632) | −9.00 (631) |
+| Availability-matched fixed LONG | −15.11 | 17.99 | 0.651 | −3.38 | 545 | 5.67 | 47.21% | 2,948 (28.43%) | −15.11 (545) | — |
+| Availability-matched direct LONG/SHORT | −24.49 | 27.68 | 0.699 | −4.06 | 1,089 | 11.66 | 99.25% | 2,948 (28.43%) | −15.11 (545) | −9.37 (544) |
+| G-strict HOUR/HOUR_4 | −4.33 | 7.47 | 0.839 | −1.13 | 434 | 4.60 | 37.90% | 2,948 (28.43%) | −2.97 (201) | −1.37 (233) |
+
+Availability matching cut the fixed LONG and direct trade counts by 87 and 174 and lowered their costs by $0.87 and $1.70, respectively. Net results nevertheless worsened by $0.49 and $0.87. A skip holds existing positions, so the direct strategy remained exposed almost continuously. The G-strict decision rule improved on both controls under the same data mask. Its improvement combined better realized midpoint P&L and lower costs, along with lower exposure and turnover. These controls isolate the availability requirement. They leave the effects of directional information and the agreement rule's decision to stay flat intertwined, so the relative improvement is insufficient evidence of predictive value or profitability.
+
+| Skip reason | G-strict immediate and both matched controls | G-strict with 60-second or 30-minute delay |
+|---|---:|---:|
+| Incomplete primary | 629 | 629 |
+| Primary or trend indicator warm-up | 0 | 0 |
+| HOUR only unavailable | 359 | 335 |
+| HOUR_4 only unavailable | 1,776 | 1,539 |
+| Both higher timeframes unavailable | 184 | 246 |
+| Blocked only under the publication delay | 0 | 323 |
+| **Total** | **2,948** | **3,072** |
+
+The mutually exclusive skip counts are computed at each decision's availability cutoff. In the delayed runs, 323 decisions were blocked that would have been eligible immediately, and 199 previously blocked decisions could use an earlier eligible candle. These are finalized data simulations rather than observations of live broker revisions.
+
+### Artifact validation and conclusion
+
+Previously a missing compressed trade file could be interpreted as zero trades. The runner now writes a valid header for a completed zero-trade run. It validates record and summary schemas, timestamps, trade counts, costs, and net P&L. The regime report aborts when a required summary or ledger is absent or invalid, and publishing validates required holdout ledgers. An exit exactly at the holdout end is attributed to the last regime window.
+
+All nine original primary rows reproduced exactly, as did their per-side results, both selected publication-delay rows, and the original and filtered EMA-HMA rows across their evaluated windows. G-strict's exact base net P&L remains approximately −$4.334998. The matched diagnostics do not change the frozen selection or the recommendation to **keep Phase 2 on hold**.

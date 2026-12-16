@@ -34,3 +34,7 @@ The development stage writes the ranking and freezes the selection before the ho
 The committed [results](results/) include development and held-out comparisons, per-side trade metrics, validation rankings, holdout regime attribution, and the daily equity and drawdown series for the nine primary configurations. The publication script normalizes CSV line endings for Git. The freeze fingerprints are for the original run files. The run also generates per-configuration held-out trade records under `details/` with entry and exit prices, position side, signal and execution timestamps, itemized costs, and a flag for the synthetic terminal close.
 
 Read the [registered plan](PLAN.md) and [research report](../../docs/automatic-direction-research.md) for the policy, methodology, and conclusions.
+
+## PR #26 review supplement
+
+The [review supplement](REVIEW.md) describes the matched EMA-HMA and HMA availability controls, the checked trade artifact contract, and the commands to reproduce them. The published [supplementary output](review-results/) is separate from the original [frozen results](results/). The compact supplement CSVs use normalized line endings for Git. The verification manifest hashes the raw runner outputs. The reviewed commit identifies the original runner and its source fingerprints. Running the updated runner in a fresh directory records its current source fingerprints.

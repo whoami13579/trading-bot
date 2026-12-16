@@ -1,0 +1,360 @@
+{
+  "cases": [
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "A-B",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "C",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "SELL",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "D",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-strict",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "E-entry",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-strict",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "F-entry",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-strict",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "G-entry",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "entry_only",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 60,
+      "id": "G-strict-delay-60",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 1800,
+      "id": "G-strict-delay-1800",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "delay",
+      "policy": "strict",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-original",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-gate",
+      "indicator": "hma",
+      "latest_primary_complete": true,
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": [
+        "HOUR"
+      ]
+    },
+    {
+      "availability_only": true,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "A-B-availability",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "BUY",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": true,
+      "cost": "base",
+      "dataset": "main",
+      "delay_seconds": 0,
+      "id": "D-availability",
+      "indicator": "hma",
+      "latest_primary_complete": false,
+      "panel": "primary",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "hma",
+      "timeframe": "MINUTE_30",
+      "trend_period": 16,
+      "trends": [
+        "HOUR",
+        "HOUR_4"
+      ]
+    },
+    {
+      "availability_only": false,
+      "cost": "base",
+      "dataset": "fine",
+      "delay_seconds": 0,
+      "id": "ema-hma-matched",
+      "indicator": "hma",
+      "latest_primary_complete": true,
+      "panel": "other",
+      "policy": "direct",
+      "primary_period": 16,
+      "strategy": "ema-hma",
+      "timeframe": "MINUTE_5",
+      "trend_period": 16,
+      "trends": []
+    }
+  ],
+  "costs": {
+    "base": {
+      "financing_rate": "0.05",
+      "midpoint_spread_pips": "1",
+      "name": "base",
+      "slippage_pips": "0.1",
+      "spread_multiplier": "1"
+    },
+    "stress": {
+      "financing_rate": "0.08",
+      "midpoint_spread_pips": "1",
+      "name": "stress",
+      "slippage_pips": "0.5",
+      "spread_multiplier": "2"
+    }
+  },
+  "data_candle_sha256": {
+    "fine": "ffb6508626006934c8edaf3aaa62a0cded7dc4c132c77b7a969b5471c79a6014",
+    "main": "f7ad8f615eb2dacd9a79417934f99f09a18da32f3c291f37ed605c4db1eda72a"
+  },
+  "exact_frozen_rows_verified": {
+    "development": 4,
+    "development_sides": 8,
+    "holdout": 13,
+    "holdout_sides": 26
+  },
+  "execution": {
+    "discard_pending_on_active_gap": true,
+    "fill": "next_open",
+    "liquidate_at_end": true,
+    "name": "research_window",
+    "prime_from_warmup": false,
+    "reset_on_active_gap": true
+  },
+  "frozen_result_sha256": {
+    "development-sides.csv": "3f84f2a076e3df215a98a86fa18b92be4d07a56c7884221dbde99b3c1a173884",
+    "development.csv": "67529ae23a0e79db69bbc12760b1b70539e63db940b63da42c531a400ac69aff",
+    "freeze.json": "9c667b73e8412eeeb571cff103494d91508ead358fada439df2b2b32493516f5",
+    "holdout-daily-equity.csv": "81ea031f05c3946e1511da2943dffbeccadc760f0468c7b082055456ade6521c",
+    "holdout-equity-drawdown.svg": "d55e56f0c1f8237f0d3b3d45334be997ebb88364ac5ebbea4722ff9f04c3b881",
+    "holdout-sides.csv": "821118830fec3f21cb4271f0db50f635cd2ebddbb19310686618e549da1c2029",
+    "holdout.csv": "c5a530c4e66dc68ffb55db45a0db48dc2b4b551f4bca27e939d3a7609f93b022",
+    "ranking.csv": "7bf45800f231e95b1003d3a7fcab12f0fb55b9cbb3234c2aaf79132561dbdb55",
+    "regimes.csv": "86b6a41304fd017ae1d451626b30e5d220f38c2094100355cccc2276d24858f9",
+    "study.json": "dc11ac73492b191dd0e57862a7650a61d5b1090bb4204f8e4a7044a9a03b5351"
+  },
+  "frozen_selection": "G-strict",
+  "lock_sha256": "2b8901e4f9de29ce30d665586283944238de1eb1b03832534b6ced13abd595c8",
+  "matched_hma_skip_timestamps_sha256": "37ebe366f04d8dcdc6720d223bd977e7c4fbc2c1b8f0e2172f8219b05fc24af1",
+  "output_sha256": {
+    "development.csv": "e34dc82cdf6b127d792f2774fe26fe5aeec78bf8d0a07d449da337241d7c3773",
+    "holdout.csv": "d172ed9ded5212e8f2a8c680ef5bf364a5e0ff9db20e665e018fa2c8c2c92130",
+    "sides.csv": "e0ccedb4a39c5fa8467289c8e79ec10078cb1fce6acda750d62ebaeeb9eec422",
+    "skips.csv": "86eb3c4adc05a12be550cd6e542b6f0220a4125092b3c518f31ae45d4f6a369e"
+  },
+  "python": "3.12.10",
+  "research_source_sha256": {
+    "REVIEW.md": "19feb9d585d7c5eb1a4bd4f57690931b5bd185a652b93e5df15fc68705b339e8",
+    "acquire.py": "39ca7cfc3e9f3d6683f26491c239045cbd9ddb3695d047e735ba44628405ef98",
+    "artifacts.py": "a95de2220c37d4e4b376e4b5264128af28638124eb11b48cdd04b35db959cbc9",
+    "publish.py": "c57ba509239ba54ab816236e36a845ff0834cf6141c747f3e8d1243d4ecde797",
+    "regimes.py": "86bfdfb488c263439be966e4ec28b4b733a168abf6fa66c4b906c944fca3d483",
+    "run.py": "4bace0c927d913ee6cb1b25ca12b57ad371cef30ce42cab90da5db20fc669dbd",
+    "supplement.py": "00eb8ec0be3f6d11e4e683522bc4130c75a84473286678caf9232be4dab95aa9"
+  },
+  "reviewed_commit": "3fff9bfb647356ab47adaa1ec4b50ddc07756224",
+  "scope": "post-hoc diagnostics on the frozen datasets and windows",
+  "shared_backtester_source_sha256": {
+    "src/trading_bot/backtesting/auto_direction.py": "01b3656695a85977bc40a1c59c73ac3d982743c523f2b8d57fbd145bde04f8a2",
+    "src/trading_bot/backtesting/engine.py": "00a1880dc83ddd8154f3a3ac5036f85a9ea3e5cfe8e652015e18d3caf9421cd4",
+    "src/trading_bot/backtesting/study_engine.py": "86ba4ffa7edfc9d5abea5b329cab65660fea87bee8ee0c0de028ec441648ecbc"
+  }
+}

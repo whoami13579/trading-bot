@@ -6,7 +6,8 @@ from datetime import date
 from pathlib import Path
 
 from acquire import DEFAULT_DATA
-from run import NINE
+from artifacts import load_trades, read_holdout_summaries
+from run import NINE, WINDOWS, manifest
 
 SERIES = {
     "A-B": ("Default BUY", "#2563eb"),
@@ -75,6 +76,12 @@ def main():
     parser.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     src, dest = args.output, args.destination
+    windows = {}
+    for spec in manifest():
+        _, start, end = WINDOWS[spec.dataset][-1]
+        windows[spec.id] = (start, end)
+    for sid, summary in read_holdout_summaries(src / "holdout.csv", windows).items():
+        load_trades(src / "details" / f"{sid}-trades.csv.gz", summary)
     dest.mkdir(parents=True, exist_ok=True)
     for name in ("study.json", "freeze.json", "ranking.csv", "development.csv",
                  "development-sides.csv", "holdout.csv", "holdout-sides.csv", "regimes.csv"):

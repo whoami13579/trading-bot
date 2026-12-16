@@ -1,16 +1,14 @@
 """Describe fixed holdout quarters and attribute the nine strategies by trade exit."""
 
 import argparse
-import csv
-from datetime import datetime
 from decimal import Decimal
-import gzip
 from math import log, sqrt
 from pathlib import Path
 from statistics import median, stdev
 
 from acquire import DEFAULT_DATA, read_main
-from run import NINE, write_csv
+from artifacts import load_trades, read_holdout_summaries, write_csv
+from run import NINE, utc_date
 
 TRAIN = (
     ("2023-11-01", "2024-01-01"), ("2024-01-01", "2024-04-01"),
@@ -29,6 +27,31 @@ def market_metrics(daily, start, end):
     return 100 * (marks[-1] / marks[0] - 1), 100 * stdev(returns) * sqrt(252)
 
 
+def generate_report(daily, output, *, ids=NINE):
+    windows = {sid: (HOLDOUT[0][0], HOLDOUT[-1][1]) for sid in ids}
+    summaries = read_holdout_summaries(output / "holdout.csv", windows)
+    ledgers = {sid: load_trades(output / "details" / f"{sid}-trades.csv.gz", summaries[sid])
+               for sid in windows}
+    benchmark = median(market_metrics(daily, a, b)[1] for a, b in TRAIN)
+    quarters = {(a, b): market_metrics(daily, a, b) for a, b in HOLDOUT}
+    rows = []
+    for sid, trades in ledgers.items():
+        for (start, end), (move, volatility) in quarters.items():
+            start_at, end_at = utc_date(start), utc_date(end)
+            # An exit at the exact final boundary belongs to the last quarter.
+            closed = [t for t in trades if start_at <= t.exit_timestamp < end_at
+                      or (end == HOLDOUT[-1][1] and t.exit_timestamp == end_at)]
+            rows.append(dict(
+                id=sid, start=start, end=end, exit_trade_count=len(closed),
+                net_usd=sum((t.net_pnl for t in closed), Decimal(0)),
+                market_return_pct=move, annualized_daily_vol_pct=volatility,
+                training_median_vol_pct=benchmark,
+                market="bullish" if move > 2 else "bearish" if move < -2 else "sideways",
+                volatility="high" if volatility > benchmark else "low",
+            ))
+    write_csv(output / "regimes.csv", rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA)
@@ -36,28 +59,7 @@ def main():
     args = parser.parse_args()
     candles, _ = read_main(args.data / "eurusd-30m.json.gz")
     daily = {c.timestamp.date(): float(c.prices.close) for c in candles}
-    benchmark = median(market_metrics(daily, a, b)[1] for a, b in TRAIN)
-    rows = []
-    for sid in NINE:
-        path = args.output / "details" / f"{sid}-trades.csv.gz"
-        if path.exists():
-            with gzip.open(path, "rt") as src:
-                trades = list(csv.DictReader(src))
-        else:
-            trades = []
-        for start, end in HOLDOUT:
-            move, volatility = market_metrics(daily, start, end)
-            closed = [t for t in trades if start <=
-                      datetime.fromisoformat(t["exit_timestamp"]).date().isoformat() < end]
-            rows.append(dict(
-                id=sid, start=start, end=end, exit_trade_count=len(closed),
-                net_usd=sum((Decimal(t["net_pnl"]) for t in closed), Decimal(0)),
-                market_return_pct=move, annualized_daily_vol_pct=volatility,
-                training_median_vol_pct=benchmark,
-                market="bullish" if move > 2 else "bearish" if move < -2 else "sideways",
-                volatility="high" if volatility > benchmark else "low",
-            ))
-    write_csv(args.output / "regimes.csv", rows)
+    generate_report(daily, args.output)
 
 
 if __name__ == "__main__":

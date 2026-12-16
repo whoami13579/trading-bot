@@ -3,7 +3,6 @@
 import argparse
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
-import csv
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -18,8 +17,9 @@ import platform
 from statistics import mean, stdev
 
 from acquire import DEFAULT_DATA, FINE_END, FINE_START, read_main
+from artifacts import TRADE_FIELDS, load_trades, write_csv
 from trading_bot.backtesting.auto_direction import (
-    NEUTRAL, DirectionStrategy, Trend, filtered_target, hma_closes, prepare_frame,
+    NEUTRAL, DirectionStrategy, Trend, combined_trend, filtered_target, hma_closes, prepare_frame,
     rolling_signals, trend_signals,
 )
 from trading_bot.backtesting.calendar import active_gap, completed_groups
@@ -209,9 +209,10 @@ def complete_ends(dataset, timeframe):
 class NativeAgreement:
     position_aware = True
 
-    def __init__(self, spec, trends):
+    def __init__(self, spec, trends, *, primary_ends=None):
         self.name = spec.id
         self.trends = trends
+        self.primary_ends = primary_ends
         self.reverse = spec.policy == "reverse"
         self.skipped = 0
         self.multiple = spec.strategy == "multiple-hma"
@@ -220,6 +221,9 @@ class NativeAgreement:
 
     def target(self, candles, position):
         moment = candles[-1].end
+        if self.primary_ends is not None and moment not in self.primary_ends:
+            self.skipped += 1
+            return position
         if self.multiple:
             starts, ends, votes = multiple_inputs()
             count = bisect_right(ends, moment)
@@ -236,9 +240,7 @@ class NativeAgreement:
         target = (filtered_target(primary, internal, position, policy="strict") if self.reverse
                   else signals.agreement_target(internal, primary, position))
         if self.trends:
-            trend = self.trends[0].at(moment)
-            if moment not in complete_ends("fine", "MINUTE_5"):
-                trend = None
+            trend = combined_trend(source.at(moment) for source in self.trends)
             if trend is None:
                 self.skipped += 1
                 return position
@@ -258,28 +260,20 @@ def polling_trigger(name):
     return rolling_signals(candles, slow, rule, field="open")
 
 
-def build(spec):
+def build(spec, *, strict_primary=None):
     trends = tuple(Trend(tf, trend_values(spec.dataset, tf, spec.indicator, spec.trend_period),
                          timedelta(seconds=spec.delay_seconds)) for tf in spec.trends)
     if spec.strategy in ("ema-hma", "multiple-hma"):
-        return NativeAgreement(spec, trends)
+        if strict_primary is None:
+            strict_primary = spec.strategy == "ema-hma" and bool(trends)
+        primary_ends = complete_ends(spec.dataset, spec.timeframe) if strict_primary else None
+        return NativeAgreement(spec, trends, primary_ends=primary_ends)
     if spec.strategy != "hma":
         return DirectionStrategy(spec.id, polling_trigger(spec.strategy),
                                  policy="strict" if trends else "direct", trends=trends,
                                  neutral_holds=True)
     return DirectionStrategy(spec.id, trigger(spec.dataset, spec.timeframe, spec.primary_period),
                              policy=spec.policy, trends=trends)
-
-
-def write_csv(path, rows):
-    rows = list(rows)
-    if not rows:
-        return
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "wt", newline="") as out:
-        writer = csv.DictWriter(out, fieldnames=rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def daily_sharpe(result):
@@ -311,7 +305,7 @@ def side_stats(trades):
     }
 
 
-def run_spec(task):
+def run_spec(task, *, build_strategy=build, detail_development=False):
     spec, stage, output = task
     rows, sides = [], []
     for window, a, b in WINDOWS[spec.dataset]:
@@ -323,7 +317,7 @@ def run_spec(task):
             elif spec.panel in ("indicators", "other"):
                 a = "2024-02-01"
         start, end = utc_date(a), utc_date(b)
-        strategy = build(spec)
+        strategy = build_strategy(spec)
         result, stats = simulate_window(
             FRAMES[spec.dataset][spec.timeframe].observed, strategy, COSTS[spec.cost],
             start, end, policy=POLICY,
@@ -350,7 +344,11 @@ def run_spec(task):
                     peak = max(peak, equity)
                     curve.append(dict(date=stamp, equity_usd=equity, drawdown_usd=peak - equity))
                 write_csv(output / "details" / f"{spec.id}-daily.csv", curve)
-            write_csv(output / "details" / f"{spec.id}-trades.csv.gz", trades)
+        if window == "holdout" or detail_development:
+            label = spec.id if window == "holdout" else f"{spec.id}-{window}"
+            path = output / "details" / f"{label}-trades.csv.gz"
+            write_csv(path, trades, fieldnames=TRADE_FIELDS)
+            load_trades(path, rows[-1])
     print(f"{stage} {spec.id} complete", flush=True)
     return rows, sides
 
@@ -405,7 +403,8 @@ def main():
                     Path("src/trading_bot/backtesting/auto_direction.py"),
                     Path("src/trading_bot/backtesting/engine.py"),
                     Path("src/trading_bot/backtesting/study_engine.py"),
-                    *(ROOT.relative_to(Path.cwd()) / f for f in ("PLAN.md", "acquire.py", "run.py")),
+                    *(ROOT.relative_to(Path.cwd()) / f
+                      for f in ("PLAN.md", "acquire.py", "artifacts.py", "run.py")),
                 )})
     registry = StageRegistry(out)
     if args.stage == "holdout":
