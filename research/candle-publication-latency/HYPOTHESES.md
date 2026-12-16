@@ -34,3 +34,14 @@ was written. They are reported as the split `fresh` and are the only fair test o
 
 H6 is a reconstruction where the recorded response was shorter than 201 candles: the older candles
 come from the reference history, shifted as the response was.
+
+## Note after the review of 2026-12-16
+
+The statements above, their dates and their order are unchanged. The review narrowed what the recording can say
+about them, see [REVIEW_CORRECTIONS.md](REVIEW_CORRECTIONS.md):
+
+- H2 was written for "a window of 21 or more candles". It stays refuted. Responses recorded with 48 or more
+  candles did not contradict it, but none of those is a MINUTE response.
+- H5 was judged on the newest candle. Judged on everything a strategy uses, it fails in the same places.
+- H6 is fully observed only for ema-hma on EURUSD and GOLD. Elsewhere it remains a reconstruction.
+- H7 is fully observed for sma and moving-average, and for part of the others.

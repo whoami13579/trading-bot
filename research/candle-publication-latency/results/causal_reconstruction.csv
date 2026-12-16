@@ -1,0 +1,7 @@
+timeframe,responses,recorded_in_full,identical,different,not_known_before,sides_verdict_differs
+MINUTE,41785,0,41785,0,0,0
+MINUTE_5,24887,7112,17775,0,0,0
+MINUTE_15,3515,0,3515,0,0,0
+MINUTE_30,4051,0,4051,0,0,0
+HOUR,3189,0,3189,0,0,0
+HOUR_4,730,103,627,0,0,0

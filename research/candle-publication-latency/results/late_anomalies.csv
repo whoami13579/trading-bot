@@ -1,0 +1,10 @@
+epic,timeframe,boundary,right_before_it,wrong_at_offsets,kind,ask_prices,last_wrong_s,recovery,next_right_response_s
+AAPL,MINUTE_5,2026-12-15T21:55:00Z,True,40,shifted,ask_older,40.7,observed_at_own_boundary,51.0
+AAPL,MINUTE_5,2026-12-15T22:05:00Z,True,30,shifted,ask_newer,30.8,observed_at_own_boundary,41.3
+AAPL,MINUTE_5,2026-12-16T01:00:00Z,True,30,shifted,ask_older,32.5,observed_at_own_boundary,43.1
+AAPL,MINUTE_5,2026-12-16T07:15:00Z,True,60,shifted,ask_older,61.1,observed_at_own_boundary,121.3
+AAPL,MINUTE_5,2026-12-16T08:40:00Z,True,30,shifted,ask_newer,31.1,observed_at_own_boundary,41.2
+AAPL,MINUTE_30,2026-12-16T01:00:00Z,True,30,shifted,ask_older,31.2,observed_at_own_boundary,41.9
+AAPL,MINUTE_30,2026-12-16T02:30:00Z,True,50,shifted,ask_newer,50.0,observed_at_own_boundary,61.9
+AAPL,HOUR,2026-12-15T10:00:00Z,True,300,shifted,ask_older,300.5,right_censored,3602.8
+AUDUSD,MINUTE,2026-12-15T23:43:00Z,True,30,shifted,ask_newer,30.3,right_censored,63.0

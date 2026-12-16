@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-16T10:43:37Z",
+ "generated": "2026-12-16T13:02:35Z",
  "runs": [
   "expanded"
  ],
@@ -10,6 +10,7 @@
  "scheduled_candle_reads": 78239,
  "context_reads": 210,
  "quote_reads": 2411,
+ "reads_requested_after_the_next_boundary": 21,
  "missed_points": 2070,
  "failed_candle_reads": 82,
  "distinct_candles": 8970,
@@ -54,6 +55,66 @@
   -0.558,
   0.117
  ],
+ "decision_coverage": {
+  "hma": {
+   "eligible": 355,
+   "common": 291,
+   "common_evaluation": 149,
+   "long_history": {}
+  },
+  "ema-hma": {
+   "eligible": 2118,
+   "common": 1997,
+   "common_evaluation": 983,
+   "long_history": {}
+  },
+  "multiple-hma": {
+   "eligible": 355,
+   "common": 289,
+   "common_evaluation": 149,
+   "long_history": {
+    "known_before": 313
+   }
+  },
+  "sma": {
+   "eligible": 6012,
+   "common": 5840,
+   "common_evaluation": 2868,
+   "long_history": {}
+  },
+  "moving-average": {
+   "eligible": 6012,
+   "common": 5840,
+   "common_evaluation": 2868,
+   "long_history": {}
+  },
+  "hma@MINUTE_5": {
+   "eligible": 2118,
+   "common": 1997,
+   "common_evaluation": 983,
+   "long_history": {}
+  },
+  "hma@MINUTE_15": {
+   "eligible": 302,
+   "common": 267,
+   "common_evaluation": 132,
+   "long_history": {}
+  },
+  "ema-hma@MINUTE_30": {
+   "eligible": 355,
+   "common": 291,
+   "common_evaluation": 149,
+   "long_history": {}
+  },
+  "multiple-hma@MINUTE_5/HOUR": {
+   "eligible": 2118,
+   "common": 1980,
+   "common_evaluation": 972,
+   "long_history": {
+    "known_before": 1926
+   }
+  }
+ },
  "adaptive": {
   "adaptive_timeframe": {
    "MINUTE_5": 25,
