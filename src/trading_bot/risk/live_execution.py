@@ -6,14 +6,16 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import time
 
 from trading_bot.risk.live_risk import (IntegrationError, check_limits, dec, fingerprint,
                                require, risk_estimate)
 from trading_bot.risk.strategy_costs import strategy_costs
-from trading_bot.config.trading_config import ROOT, LIVE_URL
+from trading_bot.config.trading_config import ROOT, LIVE_URL, color_allowed
 from trading_bot.api.rest import SendWindowClosed
+from trading_bot.utils.colors import colors, paint
 from trading_bot.utils.network_recovery import fully_closed, log_order_confirmed, log_order_submitted
 
 
@@ -182,7 +184,8 @@ class LiveExecution:
         self.armed = False
         if self.lock is not None:
             if self.pending or self.owned:
-                print("LIVE execution stopped: review existing/uncertain exposure on Capital.com before restarting.")
+                print(paint("LIVE execution stopped: review existing/uncertain exposure on Capital.com before "
+                            "restarting.", colors.YELLOW, sys.stdout, allowed=color_allowed(self.args)))
             self.lock.close()
             self.lock = None
 

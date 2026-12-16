@@ -82,10 +82,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+import sys
 
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.config import strategy_defaults
-from trading_bot.config.trading_config import ConfigurationError, network_policies
+from trading_bot.config.trading_config import ConfigurationError, color_allowed, network_policies
+from trading_bot.utils.colors import paint_signal
 from trading_bot.utils.network_recovery import (
     CycleGuard,
     GracefulShutdown,
@@ -192,6 +194,7 @@ class SinglePositionExecution:
         self.live = args.real is True
         self.read_only = getattr(args, "read_only", False) is True
         self.verbose = getattr(args, "verbose", False) is True
+        self.color = color_allowed(args)
         self.retry_policy, recovery_policy = network_policies(args)
         self.shutdown = GracefulShutdown()
         self.ownership = Ownership()
@@ -217,7 +220,7 @@ class SinglePositionExecution:
     # --- lifecycle ---------------------------------------------------------
 
     def run(self):
-        with configure_runtime_logging(verbose=self.verbose):
+        with configure_runtime_logging(verbose=self.verbose, color=self.color):
             self._run()
 
     def _run(self):
@@ -316,8 +319,8 @@ class SinglePositionExecution:
         value = self.strategy.signal(api, self.guard.current)
         if value is None:
             return  # Signal unavailable for this boundary: no decision, no order.
-        print(f"\n{self.strategy.label or self.strategy.key}\n"
-              f"Signal: {self.strategy.format_signal(value)}", flush=True)
+        shown = paint_signal(self.strategy.format_signal(value), sys.stdout, allowed=self.color)
+        print(f"\n{self.strategy.label or self.strategy.key}\nSignal: {shown}", flush=True)
         verified = self.verified = self._verify(api)
         self._transition(api, verified, self.strategy.target(value, verified.side))
 

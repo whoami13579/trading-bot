@@ -2,7 +2,10 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import sys
 from typing import Any
+
+from trading_bot.utils.colors import colors, paint
 
 
 class SendWindowClosed(Exception):
@@ -22,6 +25,11 @@ class MutationAuthorization:
 
 
 class RestComponent:
+    color_errors = False  # Trading commands enable it; other tools print plain text.
+
+    def _print_error(self, text):
+        print(paint(text, colors.RED, sys.stdout, allowed=self.color_errors))
+
     def _api_call(
         self, method: str, path: str, *, params=None, payload=None, pair=False
     ):

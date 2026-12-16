@@ -390,6 +390,7 @@ loaded:
 | `--read-only` | DEMO only. Session and history reads per boundary; never calculates signals, reads positions or places orders. The client refuses mutations (`forbid_mutations`), also after recovery |
 | `--cycles N` | Stop after N attempted boundaries |
 | `--verbose` | Show candle, indicator, execution and scheduling diagnostics |
+| `--no-color` | Plain output on a terminal ([colors](cli.md#terminal-colors)) |
 | `--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`, `--network-retry-jitter` | Read-only GET retries |
 | `--recovery-interval`, `--max-outage`, `--no-network-recovery` | DEMO pause/resume |
 | `--max-signal-delay` | Stale-cycle limit, seconds |

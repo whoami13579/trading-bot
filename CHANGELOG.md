@@ -5,6 +5,16 @@ unless stated.
 
 ## Unreleased
 
+### Added: colored trading output and `--no-color` (issue #27)
+
+- On an interactive terminal, all five trading strategies color signals, order
+  events, warnings, errors and recovery, with and without `--verbose`. The text,
+  the messages shown and the trading behavior are unchanged.
+- stdout and stderr are checked separately. Redirected output, `--no-color` and a
+  non-empty `NO_COLOR` give plain text.
+- Log records and an application's own logging handlers stay plain. See
+  [terminal colors](docs/cli.md#terminal-colors).
+
 ### Changed: concise trading terminal output and shared `--verbose` (issue #22)
 
 - All five trading strategies report their configured indicator periods and

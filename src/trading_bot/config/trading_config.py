@@ -1,12 +1,14 @@
 """Shared, non-interpolating credential loading. Never load or persist session tokens."""
 
 from pathlib import Path
+import sys
 import unicodedata
 
 from dotenv.parser import parse_stream
 from trading_bot.config import strategy_defaults as defaults
 
 from trading_bot.config.paths import ROOT
+from trading_bot.utils.colors import colors, paint
 DEMO_URL = "https://demo-api-capital.backend-capital.com"
 LIVE_URL = "https://api-capital.backend-capital.com"
 CREDENTIAL_KEYS = ("X-CAP-API-KEY", "identifier", "password")
@@ -136,7 +138,15 @@ def add_execution_arguments(parser):
     parser.add_argument("--cycles", type=int, help="Stop after this many scheduled cycles")
     parser.add_argument("--verbose", action="store_true",
                         help="Show candle, indicator, execution and scheduling diagnostics")
+    parser.add_argument("--no-color", action="store_true",
+                        help="Plain terminal output. Colors are used only on an interactive terminal "
+                             "and never with the NO_COLOR environment variable set")
     add_network_arguments(parser)
+
+
+def color_allowed(args) -> bool:
+    """False with ``--no-color``; the stream and NO_COLOR are checked when writing."""
+    return getattr(args, "no_color", False) is not True
 
 
 def check_execution_arguments(parser, args):
@@ -197,11 +207,14 @@ def create_trading_api(args, *, symbol=None, size=None, order_execution=True):
 
     environment = "live" if args.real else "demo"
     if args.real:
-        print("\n!!! LIVE TRADING — REAL MONEY AT RISK !!!\n")
+        banner = paint("!!! LIVE TRADING — REAL MONEY AT RISK !!!", colors.YELLOW, sys.stdout,
+                       allowed=color_allowed(args))
+        print(f"\n{banner}\n")
     if args.real and order_execution:
         from trading_bot.risk.live_execution import LiveExecution
         LiveExecution.validate_options(args, symbol, size)
     api = TradingApi(environment=environment, account=args.account, auto_authenticate=False)
+    api.color_errors = color_allowed(args)
     if api.createNewSession() is None:
         from trading_bot.api.network_errors import TradingUnavailable
         if isinstance(getattr(api, "_unavailable", None), str):
@@ -213,7 +226,8 @@ def create_trading_api(args, *, symbol=None, size=None, order_execution=True):
     suffix = account_id[-4:]
     if len(account_id) <= 4 or not (suffix.isascii() and suffix.isalnum()):
         suffix = ""
-    print(f"Authenticated {environment.upper()} account ****{suffix}", flush=True)
+    print(paint(f"Authenticated {environment.upper()} account ****{suffix}", colors.GREEN, sys.stdout,
+                allowed=color_allowed(args)), flush=True)
     if args.real and order_execution:
         gate = LiveExecution(api, args, symbol, size)
         try:

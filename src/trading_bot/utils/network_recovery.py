@@ -36,6 +36,7 @@ from collections.abc import Callable
 
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.api.retry import is_transient, bounded_seconds
+from trading_bot.utils.colors import colors, paint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -705,8 +706,43 @@ class NetworkSupervisor:
         return client
 
 
+# INFO events shown in color, by the fixed start of their message. Others stay plain.
+_EVENT_COLORS = (
+    ("BUY order submitted", colors.BLUE),
+    ("SELL order submitted", colors.RED),
+    ("Position close submitted", colors.YELLOW),  # Acknowledged, not confirmed.
+    ("Order confirmed ", colors.GREEN),
+    ("Session reauthenticated ", colors.GREEN),
+    ("Broker state reconciled ", colors.GREEN),
+    ("Connectivity recovered ", colors.GREEN),
+    ("Scheduled trading resumed ", colors.GREEN),
+    ("Trading started after startup outage", colors.GREEN),
+)
+
+
+def _record_color(record) -> str | None:
+    if record.levelno >= logging.ERROR:
+        return colors.RED
+    if record.levelno >= logging.WARNING:
+        return colors.YELLOW
+    if record.levelno <= logging.DEBUG:
+        return colors.DARK_GRAY
+    message = record.getMessage()
+    return next((color for start, color in _EVENT_COLORS if message.startswith(start)), None)
+
+
 class _CurrentStderrHandler(logging.StreamHandler):
-    """Write to the current sys.stderr, including when it is redirected."""
+    """Write to the current sys.stderr, including when it is redirected.
+
+    Color is added to the formatted line only; the log record stays plain.
+    """
+
+    def __init__(self, *, color=True):
+        super().__init__()
+        self.color = color
+
+    def format(self, record):
+        return paint(super().format(record), _record_color(record), self.stream, allowed=self.color)
 
     @property
     def stream(self):
@@ -718,13 +754,16 @@ class _CurrentStderrHandler(logging.StreamHandler):
 
 
 @contextmanager
-def configure_runtime_logging(*, verbose=False):
-    """Show runtime events on stderr unless the application configured logging."""
+def configure_runtime_logging(*, verbose=False, color=True):
+    """Show runtime events on stderr unless the application configured logging.
+
+    ``verbose`` selects which events are shown; ``color`` only how they look.
+    """
     package = logging.getLogger("trading_bot")
     if logging.getLogger().handlers or package.handlers:
         yield
         return
-    handler = _CurrentStderrHandler()
+    handler = _CurrentStderrHandler(color=color)
     formatter = logging.Formatter(
         "%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%dT%H:%M:%SZ"
     )

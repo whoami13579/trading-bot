@@ -35,6 +35,7 @@ examples:
   tb-trade --strategy hma                              # DEMO (default)
   tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_30
   tb-trade --strategy hma --time-frame MINUTE --verbose # detailed diagnostics
+  tb-trade --strategy hma --no-color                   # plain text on a terminal
   tb-trade --strategy hma --read-only --cycles 1       # DEMO diagnostics, no orders
   tb-trade --strategy hma --REAL                       # LIVE, real money, guarded
 
