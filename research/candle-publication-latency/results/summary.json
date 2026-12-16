@@ -1,0 +1,390 @@
+{
+ "generated": "2026-12-16T13:02:35Z",
+ "runs": [
+  "expanded"
+ ],
+ "first_boundary": "2026-12-15T08:44:00Z",
+ "last_boundary": "2026-12-16T10:07:00Z",
+ "evaluation_from": "2026-12-15T21:21:00Z",
+ "fresh_from": "2026-12-16T02:32:30Z",
+ "scheduled_candle_reads": 78239,
+ "context_reads": 210,
+ "quote_reads": 2411,
+ "reads_requested_after_the_next_boundary": 21,
+ "missed_points": 2070,
+ "failed_candle_reads": 82,
+ "distinct_candles": 8970,
+ "distinct_candles_by_series": {
+  "AAPL/MINUTE_5": 304,
+  "AAPL/MINUTE_30": 51,
+  "AAPL/HOUR": 26,
+  "AAPL/HOUR_4": 6,
+  "AUDUSD/MINUTE": 1511,
+  "AUDUSD/MINUTE_5": 303,
+  "AUDUSD/MINUTE_30": 51,
+  "AUDUSD/HOUR": 26,
+  "AUDUSD/HOUR_4": 6,
+  "EURJPY/MINUTE_5": 303,
+  "EURJPY/MINUTE_30": 51,
+  "EURJPY/HOUR": 26,
+  "EURJPY/HOUR_4": 6,
+  "EURUSD/MINUTE": 1510,
+  "EURUSD/MINUTE_5": 303,
+  "EURUSD/MINUTE_15": 102,
+  "EURUSD/MINUTE_30": 51,
+  "EURUSD/HOUR": 26,
+  "EURUSD/HOUR_4": 6,
+  "GBPUSD/MINUTE_5": 303,
+  "GBPUSD/MINUTE_30": 51,
+  "GBPUSD/HOUR": 26,
+  "GBPUSD/HOUR_4": 6,
+  "GOLD/MINUTE": 1455,
+  "GOLD/MINUTE_5": 292,
+  "GOLD/MINUTE_15": 98,
+  "GOLD/MINUTE_30": 49,
+  "GOLD/HOUR": 25,
+  "GOLD/HOUR_4": 6,
+  "US500/MINUTE": 1503,
+  "US500/MINUTE_5": 303,
+  "US500/MINUTE_15": 102,
+  "US500/MINUTE_30": 51,
+  "US500/HOUR": 26,
+  "US500/HOUR_4": 6
+ },
+ "local_minus_server_clock_s": [
+  -0.558,
+  0.117
+ ],
+ "decision_coverage": {
+  "hma": {
+   "eligible": 355,
+   "common": 291,
+   "common_evaluation": 149,
+   "long_history": {}
+  },
+  "ema-hma": {
+   "eligible": 2118,
+   "common": 1997,
+   "common_evaluation": 983,
+   "long_history": {}
+  },
+  "multiple-hma": {
+   "eligible": 355,
+   "common": 289,
+   "common_evaluation": 149,
+   "long_history": {
+    "known_before": 313
+   }
+  },
+  "sma": {
+   "eligible": 6012,
+   "common": 5840,
+   "common_evaluation": 2868,
+   "long_history": {}
+  },
+  "moving-average": {
+   "eligible": 6012,
+   "common": 5840,
+   "common_evaluation": 2868,
+   "long_history": {}
+  },
+  "hma@MINUTE_5": {
+   "eligible": 2118,
+   "common": 1997,
+   "common_evaluation": 983,
+   "long_history": {}
+  },
+  "hma@MINUTE_15": {
+   "eligible": 302,
+   "common": 267,
+   "common_evaluation": 132,
+   "long_history": {}
+  },
+  "ema-hma@MINUTE_30": {
+   "eligible": 355,
+   "common": 291,
+   "common_evaluation": 149,
+   "long_history": {}
+  },
+  "multiple-hma@MINUTE_5/HOUR": {
+   "eligible": 2118,
+   "common": 1980,
+   "common_evaluation": 972,
+   "long_history": {
+    "known_before": 1926
+   }
+  }
+ },
+ "adaptive": {
+  "adaptive_timeframe": {
+   "MINUTE_5": 25,
+   "MINUTE_30": 20,
+   "HOUR": 60,
+   "HOUR_4": 60,
+   "MINUTE": 25,
+   "MINUTE_15": 20
+  },
+  "adaptive_instrument": {
+   "AAPL/MINUTE_5": 25,
+   "AAPL/MINUTE_30": 20,
+   "AAPL/HOUR": 60,
+   "AAPL/HOUR_4": 60,
+   "AUDUSD/MINUTE": 25,
+   "AUDUSD/MINUTE_5": 20,
+   "AUDUSD/MINUTE_30": 20,
+   "AUDUSD/HOUR": 60,
+   "AUDUSD/HOUR_4": 60,
+   "EURJPY/MINUTE_5": 25,
+   "EURJPY/MINUTE_30": 20,
+   "EURJPY/HOUR": 60,
+   "EURJPY/HOUR_4": 60,
+   "EURUSD/MINUTE": 25,
+   "EURUSD/MINUTE_5": 20,
+   "EURUSD/MINUTE_15": 20,
+   "EURUSD/MINUTE_30": 20,
+   "EURUSD/HOUR": 60,
+   "EURUSD/HOUR_4": 60,
+   "GBPUSD/MINUTE_5": 25,
+   "GBPUSD/MINUTE_30": 20,
+   "GBPUSD/HOUR": 60,
+   "GBPUSD/HOUR_4": 60,
+   "GOLD/MINUTE": 25,
+   "GOLD/MINUTE_5": 25,
+   "GOLD/MINUTE_15": 20,
+   "GOLD/MINUTE_30": 20,
+   "GOLD/HOUR": 40,
+   "GOLD/HOUR_4": 60,
+   "US500/MINUTE": 25,
+   "US500/MINUTE_5": 20,
+   "US500/MINUTE_15": 25,
+   "US500/MINUTE_30": 25,
+   "US500/HOUR": 60,
+   "US500/HOUR_4": 60
+  }
+ },
+ "events": [
+  {
+   "k": "event",
+   "type": "segment_start",
+   "seg": 1,
+   "at": 1797324139.081326
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797333602.703465,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797342932.953163,
+   "seconds": -0.5
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797352142.591495,
+   "seconds": -0.5
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797363543.548221,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797372011.233119,
+   "cause": "http_429",
+   "attempts": 1
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797372844.388361,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797382083.947096,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797391593.44568,
+   "cause": "dns_resolution_failed",
+   "attempts": 1
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797392011.033885,
+   "cause": "dns_resolution_failed",
+   "attempts": 1
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797392062.375612,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797392075.638755,
+   "cause": "dns_resolution_failed",
+   "attempts": 2
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797392133.313445,
+   "cause": "dns_resolution_failed",
+   "attempts": 1
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797392165.322794,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797392203.83304,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797392273.916683,
+   "attempt": 2,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797392337.132987,
+   "cause": "dns_resolution_failed",
+   "attempts": 3
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797392424.897685,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797392488.115224,
+   "cause": "dns_resolution_failed",
+   "attempts": 2
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797393610.528911,
+   "cause": "http_429",
+   "attempts": 1
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797401865.154989,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797401873.356586,
+   "cause": "dns_resolution_failed",
+   "attempts": 2
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797402282.533101,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797402307.548252,
+   "attempt": 2,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797402327.640098,
+   "attempt": 3,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797402368.420882,
+   "attempt": 4,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797402411.62413,
+   "cause": "dns_resolution_failed",
+   "attempts": 5
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797402425.40019,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "recovery_failed",
+   "at": 1797402546.869109,
+   "attempt": 1,
+   "reason": "dns_resolution_failed"
+  },
+  {
+   "k": "event",
+   "type": "recovered",
+   "at": 1797402610.071613,
+   "cause": "dns_resolution_failed",
+   "attempts": 2
+  },
+  {
+   "k": "event",
+   "type": "clock_step",
+   "at": 1797412056.3659,
+   "seconds": -0.501
+  },
+  {
+   "k": "event",
+   "type": "segment_end",
+   "seg": 1,
+   "at": 1797415901.387628,
+   "reason": "completed",
+   "requests": 81082,
+   "endpoints": {
+    "POST /session": 18,
+    "GET /session": 16,
+    "GET /accounts": 14,
+    "GET /time": 174,
+    "GET /prices": 78449,
+    "GET /markets": 2411
+   }
+  }
+ ]
+}

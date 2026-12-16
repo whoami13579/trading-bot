@@ -1,0 +1,7 @@
+strategy,case,delay_s,history_requests,deadline_s,inputs_ready_median_s,inputs_ready_p95_s,left_at_p95_s,left_after_slowest_request_s
+hma,every boundary,30,1,120,30.9,31.0,89.0,87.5
+ema-hma,every boundary,30,1,120,31.2,31.2,88.8,86.0
+multiple-hma,short input completes,30,2,120,32.1,32.2,87.8,85.1
+multiple-hma,both inputs complete,75,2,120,77.1,77.2,42.8,40.1
+sma,every boundary,30,1,60,30.7,30.8,29.2,19.2
+moving-average,every boundary,30,1,60,30.7,30.8,29.2,19.2

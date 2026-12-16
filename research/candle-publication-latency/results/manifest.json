@@ -1,0 +1,422 @@
+{
+ "analysis_version": 2,
+ "analysis_commit": "d22ee9251f8ce38f7f7ff8a376438f5e86005bf2",
+ "analysis_code_modified_since_commit": false,
+ "collection_code_first_committed_in": "a77faf8e65c0b39af22e1c4ec1d5eb37b0145c45",
+ "raw_data": "local and git-ignored: .cache/candle-latency/<run>/. Not published.",
+ "runs": {
+  "smoke": {
+   "use": "trial of the harness; in no table",
+   "configuration": "pilot",
+   "configuration_sha256_12": "a3e70437fca7",
+   "collection_started": "2026-12-15T06:43:41Z",
+   "collection_ended": "2026-12-15T06:55:19Z",
+   "status": "completed",
+   "boundary_of_last_request": "2026-12-15T06:50:00Z",
+   "requests": 133,
+   "records": {
+    "clock": 4,
+    "context": 22,
+    "event": 2,
+    "obs": 90,
+    "quote": 14
+   },
+   "files": {
+    "observations.jsonl": {
+     "bytes": 1746416,
+     "sha256": "ef3c451faae9c9c5fdea99c9410b56387f20e7cb4e562584f489502c6e9ace70"
+    },
+    "state.json": {
+     "bytes": 577,
+     "sha256": "ca562608b8de8ac9a256152e7020bb5e79c107c53d0733d9ada10051d913ecdc"
+    }
+   }
+  },
+  "pilot": {
+   "use": "exploration; in no table",
+   "configuration": "pilot",
+   "configuration_sha256_12": "7e7463427459",
+   "collection_started": "2026-12-15T07:11:00Z",
+   "collection_ended": "2026-12-15T08:40:48Z",
+   "status": "completed",
+   "boundary_of_last_request": "2026-12-15T08:35:00Z",
+   "requests": 1387,
+   "records": {
+    "clock": 11,
+    "context": 22,
+    "event": 2,
+    "obs": 1215,
+    "quote": 136
+   },
+   "files": {
+    "observations.jsonl": {
+     "bytes": 5551963,
+     "sha256": "fef45d1be74f215bb289f9102b041b59684f1231d4e8e7806756d19d333adbd3"
+    },
+    "state.json": {
+     "bytes": 585,
+     "sha256": "454b44da8bd3117ce386a4402e1ef2097fe066183b5c84f7afb2bd4b40a23479"
+    }
+   }
+  },
+  "expanded": {
+   "use": "every published table",
+   "configuration": "expanded",
+   "configuration_sha256_12": "cba05ddf445e",
+   "collection_started": "2026-12-15T08:42:16Z",
+   "collection_ended": "2026-12-16T10:11:41Z",
+   "status": "completed",
+   "boundary_of_last_request": "2026-12-16T10:05:00Z",
+   "requests": 81082,
+   "records": {
+    "clock": 153,
+    "context": 210,
+    "event": 32,
+    "miss": 2070,
+    "obs": 78157,
+    "obs_error": 82,
+    "quote": 2410,
+    "quote_error": 1
+   },
+   "files": {
+    "observations.jsonl": {
+     "bytes": 233556257,
+     "sha256": "1071d66041fc82fa15480156141413e0ca483066821e18b426cbd65e7330f1f9"
+    },
+    "state.json": {
+     "bytes": 659,
+     "sha256": "da0c10b5026b42c00a430bbd7434e557800fb76ca8a72406821de1d8fd92f563"
+    }
+   }
+  }
+ },
+ "configurations": {
+  "expanded.json": {
+   "bytes": 1234,
+   "sha256": "cba05ddf445e01967155efb6531cf94629a10c21514719d6bbf5465986f07c93",
+   "instruments": [
+    "AAPL",
+    "AUDUSD",
+    "EURJPY",
+    "EURUSD",
+    "GBPUSD",
+    "GOLD",
+    "US500"
+   ],
+   "timeframes": [
+    "HOUR",
+    "HOUR_4",
+    "MINUTE",
+    "MINUTE_15",
+    "MINUTE_30",
+    "MINUTE_5"
+   ],
+   "series": 35,
+   "content": {
+    "name": "expanded",
+    "series": {
+     "EURUSD": [
+      "MINUTE",
+      "MINUTE_5",
+      "MINUTE_15",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "GBPUSD": [
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "AUDUSD": [
+      "MINUTE",
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "EURJPY": [
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "GOLD": [
+      "MINUTE",
+      "MINUTE_5",
+      "MINUTE_15",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "US500": [
+      "MINUTE",
+      "MINUTE_5",
+      "MINUTE_15",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "AAPL": [
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ]
+    },
+    "offsets": {
+     "default": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      40,
+      50,
+      60,
+      120,
+      300
+     ],
+     "MINUTE": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30
+     ],
+     "MINUTE_5": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      40,
+      50,
+      60,
+      120,
+      285
+     ],
+     "HOUR": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40,
+      45,
+      50,
+      55,
+      60,
+      75,
+      90,
+      120,
+      180,
+      300
+     ],
+     "HOUR_4": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40,
+      45,
+      50,
+      55,
+      60,
+      75,
+      90,
+      120,
+      180,
+      300
+     ]
+    },
+    "rows": {
+     "default": 6,
+     "MINUTE": 22,
+     "EURUSD/MINUTE_5": 201,
+     "GOLD/MINUTE_5": 201,
+     "EURUSD/MINUTE_30": 61,
+     "EURUSD/HOUR_4": 211
+    },
+    "quotes": {
+     "epics": [
+      "EURUSD",
+      "GBPUSD",
+      "AUDUSD",
+      "EURJPY",
+      "GOLD",
+      "US500",
+      "AAPL"
+     ],
+     "offsets": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      60
+     ]
+    },
+    "workers": 10,
+    "max_rate": 7.5,
+    "context_hours": 6
+   }
+  },
+  "pilot.json": {
+   "bytes": 571,
+   "sha256": "7e7463427459100bfdfd473579fe650e9606d538565f09701416783cd2249e5e",
+   "instruments": [
+    "AUDUSD",
+    "EURUSD",
+    "GOLD"
+   ],
+   "timeframes": [
+    "HOUR",
+    "HOUR_4",
+    "MINUTE",
+    "MINUTE_30",
+    "MINUTE_5"
+   ],
+   "series": 11,
+   "content": {
+    "name": "pilot",
+    "series": {
+     "EURUSD": [
+      "MINUTE",
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "AUDUSD": [
+      "MINUTE_5",
+      "MINUTE_30",
+      "HOUR",
+      "HOUR_4"
+     ],
+     "GOLD": [
+      "MINUTE_5",
+      "HOUR"
+     ]
+    },
+    "offsets": {
+     "default": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      60,
+      120,
+      300
+     ],
+     "MINUTE": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30
+     ]
+    },
+    "rows": {
+     "default": 6,
+     "MINUTE": 8,
+     "EURUSD/MINUTE_5": 201,
+     "EURUSD/MINUTE_30": 61,
+     "EURUSD/HOUR_4": 211
+    },
+    "quotes": {
+     "epics": [
+      "EURUSD",
+      "AUDUSD",
+      "GOLD"
+     ],
+     "offsets": [
+      2,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      60
+     ]
+    },
+    "workers": 10,
+    "max_rate": 8.7,
+    "context_hours": 6
+   }
+  }
+ },
+ "code_sha256": {
+  "collect.py": "80cd6d4053f0ae80a2ea01bb624404bbcb50ce3575e0db5adb4f8e43b43b176c",
+  "candle_latency/guard.py": "66812650aba5213be81170098568e05e0bf8b3f07383183e79c4a1b664023c5e",
+  "candle_latency/plan.py": "4135444855b3340dd89ad721ca7e1066e93faaa9bad94fb5a6ed7137fac3cd70",
+  "candle_latency/collector.py": "04464b7127e40e5cf023ce0d09ab7c3d68927671a1cc950c4b9acf96dc2c2a55",
+  "candle_latency/candles.py": "dc4d01c02c158b9659d24c9a8e38fde8b1a11e68f8835f2dee99869f291319e9",
+  "analyze.py": "520220964d9fb69873e51e6ce910ed4d7dea04bf54a708cff19bcaaba6e55e20",
+  "charts.py": "fd8ce260754832b6bf8683e0bb4de0e57f14c622ac2037b74ca72f090c71eb67",
+  "manifest.py": "ad71aa5597917687462c188afef4b3713ad70e3add204a0c6b2e0917bd4484c1",
+  "candle_latency/observations.py": "fd0f4bb8c147ef2a6edf07a38e8471bdde69b94577be12a4da1634a9a9eb7210",
+  "candle_latency/policies.py": "438c6e81be1bfc383a7e827f479984fb683cd8d13cd02b8a3d2831757b21ccce",
+  "candle_latency/replay.py": "f7b16467d9147e4573bff6d802219e6de7822ca487c61fe0996990f0353c83b8",
+  "candle_latency/study.py": "41c51f34ec6a28432d1c8df240835c67474d0890069749ef917cf743caf4e4b2"
+ },
+ "commands": [
+  "uv run --locked python research/candle-publication-latency/analyze.py --run expanded",
+  "uv run --locked --with matplotlib==3.10.8 python research/candle-publication-latency/charts.py",
+  "uv run --locked python research/candle-publication-latency/manifest.py"
+ ],
+ "results_sha256": {
+  "availability_summary.csv": "38ff820b552511558d83c5c1d819f9805008b0b39a481a1703f7b2ead51c1aac",
+  "candle_summary.csv": "84c308fa48fe5b5c9434131fd27edfff5b6fd45cf3d438a4eb5711d75efbb25d",
+  "causal_reconstruction.csv": "26a4158cbace015708d3d17d1229be4e17270471c7b0924bb93e7690895d462e",
+  "charts/availability_vs_elapsed.png": "12a960f468620e44090217070fc24d48dd8426027aecb2d76eccbf035df1ea09",
+  "charts/discrepancy_layers.png": "802f988b98cc699ec5059ffd5597eae8b0380c9a78ae69fabae55ae0a66e76dc",
+  "charts/instrument_timeframe.png": "972585f9214a5c50ac38fb29faf8a542e60b615247fbd42932a0db9526845d9a",
+  "charts/reliability_vs_latency.png": "51f0fc78f63258a3e430de4bc2d8af8436b5bd29be78b4dfb8df450de3333d7d",
+  "charts/requests_vs_latency.png": "95395a8f8d3ad0b6f358596583e5931d12228f542d8a4e79214ccb08ab22ca7d",
+  "charts/revision_vs_elapsed.png": "e1463fd66c3d123d84ac3f988b3e241edb5dc8657f689556061623dcb263e0ce",
+  "charts/signal_disagreement.png": "157061ddc106ec1896b241311962f709e8383dd8ba380615adaf77b2bc84e1f3",
+  "charts/signals_vs_latency.png": "41bbaf188f7801008268c6e16a6d4a24045a95bdb258e91f52717db980f4aa60",
+  "charts/stabilization_latency.png": "f4ed02d8f712e15118692536b8bab9df7d40a4bdd9c0cb73c53e5b4028e16b1a",
+  "charts/timeframe_designs.png": "e7f795dea833467ee79ae53f5894b5509f7aaec391f4cabd205330e0a1828b95",
+  "delay_budget.csv": "cf136762c483c501d304c8803c80d2d47d3e81443c4f66fb89e49db9fecca531",
+  "integrity_checks.csv": "3522f9d20d0c8e02684a39109e99463ffff4783e792dd39dc819e676a2831f0e",
+  "integrity_classification.csv": "0fdb877157bf52f73d8e51fc9a20ad70d4bfd7b92af213c112a1275fb78010b5",
+  "late_anomalies.csv": "afa51ff7f4c6b66d59185f63e7147592766af6811c618abe0859e08d7e72423a",
+  "market_conditions.csv": "e01ddc0d3c94fdc18fbe7979b683ae734f4b54125c539d5d39a5c4903d441214",
+  "mitigation_by_evidence.csv": "c36f048318fd48ed43b1a24ef19a20743b595c86d68c890428b46f039733d4bf",
+  "mitigation_comparison.csv": "2951e5144a07a5234e9307c0fa2f06cf65e14e0d6bd1782b55a11d24b91bd11d",
+  "multiple_hma_decisions.csv": "ec2f151979583c01befaa22ee00ddb3c09b06645bc8529ed92c12218da385b9b",
+  "primary_comparison.csv": "668d6854523c88188f7de79bec694d3ebf911b8e521d8d53cb2dcc29e237fa85",
+  "quote_moves.csv": "698a99ddbc984f75ca91117120199740a5274fde60345fe3c70dc76e5f8d9be1",
+  "reference_consistency.csv": "a9ccdb47f0a2bfc32ac59ff741a25ab784301828411efb100770a01569b8867f",
+  "response_associations.csv": "c2c18b25e367bc8debf923f06966162199f535749bf5fa2a11b91087f9b802c5",
+  "revision_summary.csv": "7d070f06c8a78eb939763d9310b625e1cdd378ea446223daa95082ff4cf261f7",
+  "signal_disagreements.csv": "d5727af5c7752b3264c3e44645ebc1533211fc856dd60a3351e0cdbfac7bd007",
+  "stabilization_latency.csv": "72b5651f249bd98fa05fbc31ef0e7f9832195745a153b15ae59b226c89fec808",
+  "summary.json": "e7d79a1189c9af478cdb9ecfe64f7900b16d2678151c10bcf5a938862dbd96cf",
+  "timeframe_policies.csv": "96fe45b72b69143beda96255d6912264f38165734e34d776c6c08cabb2431e06"
+ }
+}
