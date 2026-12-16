@@ -281,7 +281,7 @@ class PolicyTests(unittest.TestCase):
                 for item in self.reads(1.1, 1.1, 1.2, 1.2).values():
                     pulled.append(item)
                     yield item
-            outcome = policy.decide(supply(), self.need)
+            outcome = policies.decide(policy, [supply()], [self.need])
             self.assertEqual(len(pulled), pulls)
             self.assertIs(outcome.read, pulled[-1])
 
@@ -299,13 +299,13 @@ class StudyTests(unittest.TestCase):
             listed = [p for p in found if not isinstance(p, policies.AdaptiveDelay)]
             self.assertLessEqual({o for p in listed for o in p.offsets}, set(offsets))
             self.assertEqual(sum(isinstance(p, policies.FixedDelay) for p in found), len(offsets))
-            self.assertIn(analyze.BY_TIMEFRAME, found)
+            self.assertLessEqual({p.name for p in analyze.CANDIDATES}, {p.name for p in found})
 
     def test_integrity_counts_each_check_by_what_the_response_was(self):
         stale = [*SERIES[:5], row(LAST, 9.9)]
         result = study.Study(data(read(5, *stale), read(10, *joined(-1)), read(30, *SERIES[:7]),
                                   context=[settled_context(*SERIES)]))
-        table = {x["response"]: x for x in result.integrity(windows=(5,))}
+        table = {x["response"]: x for x in result.integrity()}
         self.assertEqual({k: (x["reads"], x["next_candle_listed"], x["sides_flagged_recorded"])
                           for k, x in table.items()},
                          {"stale": (1, 0, 0), "shifted": (1, int(joined(-1)[-1][0] >= B), 1),
@@ -343,15 +343,16 @@ class StudyTests(unittest.TestCase):
         result = study.Study(data(read(10, *history[-8:-1]), read(30, *history[-8:-1]),
                                   context=[settled_context(*history)]))
         strategy = replay.Strategy("hma@MINUTE_5", "hma", ("MINUTE_5",), False)
-        (record,), dropped = result.decisions(strategy, "EURUSD", [policies.FixedDelay(5), policies.FixedDelay(10)])
-        self.assertEqual((set(record["policies"]), record["common"], dict(dropped)),
-                         ({"fixed_10s"}, False, {"fixed_5s": 1}))
-        self.assertIsNone(study.evaluate(strategy, [record], "fixed_5s"))
-        measured = study.evaluate(strategy, [record], "fixed_10s")
-        self.assertEqual((measured["decisions"], measured["candle_wrong_rate"]), (1, 0))
+        five, ten = (("fixed_5s", study.SINGLE), ("fixed_10s", study.SINGLE))
+        (record,) = result.decisions(strategy, "EURUSD", [policies.FixedDelay(5), policies.FixedDelay(10)])
+        self.assertEqual((set(record["policies"]), record["unevaluable"]), ({ten}, {five: "read_not_recorded"}))
+        self.assertIsNone(study.evaluate(strategy, [record], five))
+        measured = study.evaluate(strategy, [record], ten)
+        self.assertEqual((measured["decisions"], measured["latest_candle_discrepancies"],
+                          measured["input_discrepancies"]), (1, 0, 0))
         table = {x["policy"]: x for x in result.timeframe_policies(
             lambda offsets: [("A_fixed", policies.FixedDelay(o)) for o in (5, 10)], {"all": lambda b: True})}
-        self.assertEqual({k: (x["decisions"], x["wrong_accepted"]) for k, x in table.items()},
+        self.assertEqual({k: (x["decisions"], x["latest_candle_discrepancies"]) for k, x in table.items()},
                          {"fixed_10s": (1, 0)})
 
 

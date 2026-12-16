@@ -5,6 +5,7 @@ an unknown moment between the request start (``lo``) and the response completion
 (``hi``), so every age is an interval and every stabilization time is interval-censored.
 """
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import json
@@ -152,20 +153,33 @@ class Reference:
         final. ``ask_older``: bid prices are right, and each ask price is that of the
         candle before; ``ask_newer``: that of the candle after.
         """
-        newest_completed = int(read.sent) // self.step * self.step - self.step
-        older = [row for row in read.rows if row[START] < newest_completed and row[START] in self.rows]
-        if not older:
-            return UNKNOWN
-        if all(row[1:9] == self.rows[row[START]][1:9] for row in older):
-            return ALIGNED
-        if all(row[BID] == self.rows[row[START]][BID] for row in older):
-            for distance, label in ((-1, OLDER), (1, NEWER)):
-                pairs = [(row, self.neighbour(row[START], distance)) for row in older]
-                pairs = [(row, other) for row, other in pairs if other is not None]
-                # The newest pair may itself lack final ticks.
-                if pairs and all(row[ASK] == other[ASK] for row, other in pairs[:-1] or pairs):
-                    return label
-        return MIXED
+        return associate(read, self.rows, self.step, self.neighbour)
+
+
+def associate(read, rows, step, neighbour=None) -> str:
+    """``Reference.association`` against any known candles ``rows`` ({start: row})."""
+    if neighbour is None:
+        starts = []
+
+        def neighbour(start, distance):
+            if not starts:
+                starts.extend(sorted(rows))
+            i = bisect_left(starts, start) + distance
+            return rows[starts[i]] if 0 <= i < len(starts) else None
+    newest_completed = int(read.sent) // step * step - step
+    older = [row for row in read.rows if row[START] < newest_completed and row[START] in rows]
+    if not older:
+        return UNKNOWN
+    if all(row[1:9] == rows[row[START]][1:9] for row in older):
+        return ALIGNED
+    if all(row[BID] == rows[row[START]][BID] for row in older):
+        for distance, label in ((-1, OLDER), (1, NEWER)):
+            pairs = [(row, neighbour(row[START], distance)) for row in older]
+            pairs = [(row, other) for row, other in pairs if other is not None]
+            # The newest pair may itself lack final ticks.
+            if pairs and all(row[ASK] == other[ASK] for row, other in pairs[:-1] or pairs):
+                return label
+    return MIXED
 
 
 @dataclass(frozen=True)

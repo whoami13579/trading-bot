@@ -17,6 +17,7 @@ TIMEFRAMES = ("MINUTE", "MINUTE_5", "MINUTE_15", "MINUTE_30", "HOUR", "HOUR_4")
 INK, MUTED, GRID, SURFACE = "#191919", "#666666", "#e4e4e4", "#ffffff"
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 METHODS = {"baseline": (INK, "o", "Baseline (+5 s)"), "A_fixed": (BLUE, "s", "A: fixed delay"),
+           "A_fixed_guard": (BLUE, "s", "A: fixed delay"),
            "B_adaptive": (AQUA, "^", "B: adaptive delay"),
            "C_verification": (ORANGE, "D", "C: verification from +5 s"),
            "D_hybrid": (ORANGE, "P", "D: delay, then verification")}
@@ -63,8 +64,8 @@ def revision_chart(results, out):
         mine = [r for r in rows if r["group"] == timeframe and num(r, "offset") <= 60]
         x = [num(r, "offset") for r in mine]
         share = lambda key: [100 * num(r, key) / num(r, "candles") for r in mine]  # noqa: E731
-        axis.fill_between(x, [100 * num(r, "wrong_ci95_low") for r in mine],
-                          [100 * num(r, "wrong_ci95_high") for r in mine], color=INK, alpha=.08, lw=0)
+        axis.fill_between(x, [100 * num(r, "wrong_ci95_low_by_boundary") for r in mine],
+                          [100 * num(r, "wrong_ci95_high_by_boundary") for r in mine], color=INK, alpha=.08, lw=0)
         axis.plot(x, [100 * num(r, "wrong_rate") for r in mine], color=INK, label="any difference")
         axis.plot(x, share("stale"), color=BLUE, label="final ticks missing")
         axis.plot(x, share("shifted"), color=ORANGE, label="ask prices one candle off")
@@ -75,7 +76,8 @@ def revision_chart(results, out):
         axis.set_ylabel("% of reads")
     axes[0].legend(loc="upper right", fontsize=9)
     save(fig, out, "revision_vs_elapsed.png", "Just-completed candles read differently from their settled values",
-         "Intended sampling offsets; shaded: 95% Wilson interval of 'any difference'. Reference: the latest settled reading.")
+         "The completed candle alone, as recorded. Shaded: 95% interval of 'any difference', counting each boundary once "
+         "however many instruments share it.")
 
 
 def availability_chart(results, out):
@@ -153,85 +155,133 @@ def instrument_chart(results, out):
          "Blank: not sampled. Small samples for HOUR and HOUR_4; see candle_summary.csv.")
 
 
+def single_delays(results, sample):
+    """{strategy: rows} of the plain fixed delays, every input read at the same moment."""
+    found = {}
+    for r in read(results, "mitigation_comparison.csv"):
+        if (r["split"] == "all" and r["sample"] == sample and r["policy"][6:-1].isdigit()  # fixed_<N>s
+                and r["timing"] != "independent"):
+            found.setdefault(r["strategy"], []).append(r)
+    return found
+
+
+def coverage(row):
+    """How much of a panel rests on complete recorded responses."""
+    n, seen = int(row["decisions"]), int(row["observed_decisions"])
+    return f"n={n}, {100 * seen / n:.0f}% fully observed"
+
+
 def signal_chart(results, out):
-    rows = [r for r in read(results, "mitigation_comparison.csv")
-            if r["split"] == "all" and r["sample"] == "own" and r["policy"][6:-1].isdigit()]  # fixed_<N>s
-    names = list(dict.fromkeys(r["strategy"] for r in rows))
-    fig, axes = facets(names)
-    for axis, name in zip(axes, names):
-        mine = [r for r in rows if r["strategy"] == name]
+    rows = single_delays(results, "own")
+    fig, axes = facets(list(rows))
+    for axis, (name, mine) in zip(axes, rows.items()):
         x = [int(r["policy"].split("_")[1][:-1]) for r in mine]
         axis.fill_between(x, [100 * num(r, "signal_ci95_low") for r in mine],
                           [100 * num(r, "signal_ci95_high") for r in mine], color=BLUE, alpha=.12, lw=0)
         axis.plot(x, [100 * num(r, "signal_disagreement_rate") for r in mine], color=BLUE, marker="o",
                   markersize=6, markeredgecolor=SURFACE)
-        axis.set_title(f"{name}  (n={mine[0]['decisions']})")
+        axis.set_title(f"{name}\n({coverage(mine[0])})", fontsize=10)
         axis.set_ylim(0, max(5, axis.get_ylim()[1]))
         axis.set_xlabel("fixed read delay (s)")
         axis.set_ylabel("signal differs (%)")
     save(fig, out, "signal_disagreement.png", "Signals that differ from those on settled candles",
-         "n: decisions. Shaded: 95% bootstrap interval over boundaries. '@' marks non-default timeframes, added for sample size only.")
+         "n: decisions at +5 s. Shaded: 95% interval, each boundary counted once. The rest of n was completed from the "
+         "reference history. '@': non-default timeframes, for sample size only.")
+
+
+def layers_chart(results, out):
+    """The four questions the first version answered with one number."""
+    rows = {k: v for k, v in single_delays(results, "common").items() if v[0]["online_default"] == "True"}
+    fig, axes = facets(list(rows), height=3.1)
+    lines = (("response_discrepancy_rate", MUTED, "anything in the response"),
+             ("latest_candle_discrepancy_rate", AQUA, "newest required candle"),
+             ("input_discrepancy_rate", BLUE, "prices the strategy uses"),
+             ("signal_disagreement_rate", ORANGE, "signal"))
+    for axis, (name, mine) in zip(axes, rows.items()):
+        x = [int(r["policy"].split("_")[1][:-1]) for r in mine]
+        for key, color, label in lines:
+            axis.plot(x, [100 * num(r, key) for r in mine], color=color, marker="o", markersize=5,
+                      markeredgecolor=SURFACE, label=label)
+        axis.set_title(f"{name}\n({coverage(mine[0])})", fontsize=10)
+        axis.set_ylim(0, 100)
+        axis.set_xlim(0, max(x) + 2)
+        axis.set_xlabel("fixed read delay (s)")
+        axis.set_ylabel("% that differ")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower right", bbox_to_anchor=(0.97, 0.18), fontsize=10)
+    save(fig, out, "discrepancy_layers.png", "What differs from the settled data: response, candle, input, signal",
+         "Paired decisions: every policy evaluable. sma and moving-average use opening prices, so a response can be right "
+         "while the candle they need is not listed yet. Coinciding lines cover each other.")
 
 
 def policy_charts(results, out):
     rows = [r for r in read(results, "mitigation_comparison.csv")
-            if r["split"] == "evaluation" and r["sample"] == "common" and r["online_default"] == "True"]
+            if r["split"] == "evaluation" and r["sample"] == "common" and r["online_default"] == "True"
+            and r["timing"] != "independent" and "hours_75s" not in r["policy"]]
     names = list(dict.fromkeys(r["strategy"] for r in rows))
-    for filename, x, y, scale, title, xlabel, ylabel in (
-            ("reliability_vs_latency.png", "latency_mean_s", "candle_wrong_rate", 100,
-             "Wrong input candles accepted, against decision latency", "mean decision latency (s)",
-             "accepted candles that are wrong (%)"),
-            ("signals_vs_latency.png", "latency_mean_s", "signal_disagreement_rate", 100,
-             "Signal reliability against decision latency", "mean decision latency (s)", "signal differs (%)"),
-            ("requests_vs_latency.png", "latency_mean_s", "requests_per_decision", 1,
-             "API requests against decision latency", "mean decision latency (s)", "requests per decision")):
+    for filename, y, scale, title, ylabel in (
+            ("reliability_vs_latency.png", "input_discrepancy_rate", 100,
+             "Accepted strategy inputs that differ, against waiting time", "inputs that differ (%)"),
+            ("signals_vs_latency.png", "same_signal_rate_all_decisions", 100,
+             "Decisions with the settled signal, skips counted as failures, against waiting time",
+             "of all decisions (%)"),
+            ("requests_vs_latency.png", "requests_per_decision", 1,
+             "API requests against waiting time", "requests per decision")):
         fig, axes = facets(names, height=3.2)
         for axis, name in zip(axes, names):
             for method, (color, marker, label) in METHODS.items():
                 mine = [r for r in rows if r["strategy"] == name and r["method"] == method]
                 for checked in (False, True):
-                    part = [r for r in mine if ("_complete" in r["policy"] or r["policy"].endswith("_sides_wide")) == checked]
+                    part = [r for r in mine if checked == any(
+                        word in r["policy"] for word in ("_complete", "_guard", "_sides", "_forming", "_history"))]
                     if part:
-                        axis.scatter([num(r, x) for r in part], [scale * num(r, y) for r in part], s=64,
+                        axis.scatter([num(r, "measured_latency_mean_s") for r in part],
+                                     [scale * num(r, y) for r in part], s=64,
                                      marker=marker, facecolor=color if not checked else SURFACE,
                                      edgecolor=color, linewidth=1.8, zorder=3, clip_on=False,
                                      label=label + (" + checks" if checked else ""))
             axis.set_title(name)
             axis.set_xlim(left=0)
-            axis.set_ylim(0, max(5, axis.get_ylim()[1]))
-            axis.set_xlabel(xlabel)
+            if y == "same_signal_rate_all_decisions":
+                axis.set_ylim(min(95, axis.get_ylim()[0]), 100.2)
+            else:
+                axis.set_ylim(0, max(5, axis.get_ylim()[1]))
+            axis.set_xlabel("mean measured latency (s)")
             axis.set_ylabel(ylabel)
         handles = {}
         for axis in axes:
             handles.update(zip(*axis.get_legend_handles_labels()[::-1]))
         fig.legend(handles.values(), handles.keys(), loc="lower right", bbox_to_anchor=(0.99, 0.08), fontsize=9)
-        save(fig, out, filename, title, "Evaluation half only (chronologically later), boundaries at which every policy can be evaluated. "
-             "Open markers: the response must pass an integrity check.")
+        save(fig, out, filename, title, "Evaluation half, paired decisions. Open markers: an integrity check decides; "
+             "most of those, and most hma and multiple-hma decisions, use reconstructed history.")
 
 
 def timeframe_chart(results, out):
-    """Three designs per timeframe: wrong candles accepted, skips and waiting time."""
+    """Four designs per timeframe: wrong candles accepted, skips and waiting time."""
     rows = [r for r in read(results, "timeframe_policies.csv") if r["split"] == "all"]
     used = [t for t in TIMEFRAMES if any(r["timeframe"] == t for r in rows)]
 
     def pick(timeframe, kind):
+        """One design, its observed and reconstructed decisions added up."""
         mine = [r for r in rows if r["timeframe"] == timeframe]
-        if kind != "checked":
-            delay = "fixed_75s" if kind == "recommended" and timeframe.startswith("HOUR") else (
-                "fixed_30s" if kind == "recommended" else kind)
-            return next(r for r in mine if r["policy"] == delay)
-        # The longest re-reading range that starts at +15 s.
-        found = [r for r in mine if r["policy"].startswith("match1_15_") and r["policy"].endswith("_complete_wide")]
-        return max(found, key=lambda r: len(r["policy"]))
-    designs = (("fixed_5s", INK, "read once at +5 s (today)"), ("recommended", BLUE, "read once at +30 s (HOUR, HOUR_4: +75 s)"),
+        if kind == "checked":  # The longest re-reading range that starts at +15 s.
+            name = max((r["policy"] for r in mine if r["policy"].startswith("match1_15_")
+                        and r["policy"].endswith("_complete_wide")), key=len)
+        else:
+            name = {"today": "fixed_5s", "delay": "fixed_30s_hours_75s", "guard": "fixed_30s_hours_75s_guard"}[kind]
+        mine = [r for r in mine if r["policy"] == name]
+        total = lambda key: sum(num(r, key) for r in mine)  # noqa: E731
+        return {"wrong": 100 * total("latest_candle_discrepancies") / total("accepted"),
+                "skipped": 100 * total("skipped") / total("decisions"),
+                "wait": sum(num(r, "latency_mean_s") * num(r, "decisions") for r in mine) / total("decisions")}
+    designs = (("today", INK, "read once at +5 s (today)"), ("delay", BLUE, "read once at +30 s (HOUR, HOUR_4: +75 s)"),
+               ("guard", AQUA, "the same, refused if the guard objects"),
                ("checked", ORANGE, "from +15 s, re-read until the checks pass"))
-    fig, axes = plt.subplots(1, 3, figsize=(12, 0.6 * len(used) + 2.2), sharey=True)
-    measures = (("wrong_rate", 100, "wrong candles accepted (%)"), ("skipped_rate", 100, "decisions skipped (%)"),
-                ("latency_mean_s", 1, "mean wait (s)"))
-    for axis, (key, scale, label) in zip(axes, measures):
-        for shift, (kind, color, name) in zip((-.26, 0, .26), designs):
-            values = [scale * num(pick(t, kind), key) for t in used]
-            axis.barh([y + shift for y in range(len(used))], values, height=.22, color=color, label=name)
+    fig, axes = plt.subplots(1, 3, figsize=(12, 0.75 * len(used) + 2.3), sharey=True)
+    measures = (("wrong", "wrong candles accepted (%)"), ("skipped", "decisions skipped (%)"), ("wait", "mean wait (s)"))
+    for axis, (key, label) in zip(axes, measures):
+        for shift, (kind, color, name) in zip((-.33, -.11, .11, .33), designs):
+            values = [pick(t, kind)[key] for t in used]
+            axis.barh([y + shift for y in range(len(used))], values, height=.19, color=color, label=name)
             for y, value in enumerate(values):
                 axis.text(value, y + shift, f" {value:.1f}", va="center", fontsize=8, color=INK)
         axis.set_xlabel(label)
@@ -239,11 +289,11 @@ def timeframe_chart(results, out):
         axis.grid(axis="y", visible=False)
         axis.set_yticks(range(len(used)), used)
     axes[0].invert_yaxis()
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.005, 0.94),
-               ncols=3, fontsize=9)
-    save(fig, out, "timeframe_designs.png", "Three ways of reading the completed candle, by timeframe",
-         "All boundaries whose reads were recorded. MINUTE re-reads end at +30 s, HOUR and HOUR_4 at +90 s, others at +60 s.",
-         top=0.91)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.005, 0.95),
+               ncols=2, fontsize=9)
+    save(fig, out, "timeframe_designs.png", "Four ways of reading the completed candle, by timeframe",
+         "Newest candle only. 0.0 means none was seen (HOUR_4: six boundaries), not that none can occur. Checks see 48 or "
+         "201 candles, mostly completed from the reference.", top=0.88)
 
 
 def main(argv=None):
@@ -253,7 +303,7 @@ def main(argv=None):
     out = args.results / "charts"
     out.mkdir(parents=True, exist_ok=True)
     for chart in (revision_chart, availability_chart, stabilization_chart, instrument_chart,
-                  signal_chart, policy_charts, timeframe_chart):
+                  signal_chart, layers_chart, policy_charts, timeframe_chart):
         chart(args.results, out)
     print(f"charts written to {out}")
 

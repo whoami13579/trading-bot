@@ -1,12 +1,12 @@
 """Replay the online strategies on recorded reads with the production signal code.
 
-The inputs of one decision are the candles of the recorded read, preceded by older
-candles from the reference history, because most recorded reads hold only the newest
-few. When the response joined the ask prices of a neighbouring candle to each timestamp,
-the older candles are shifted the same way: full-depth reads show that the whole
-response is (see RESULTS.md). They are handed to the unchanged production functions through a minimal
-``getHistoricalPrices`` stand-in, so selection, alignment, indicators and position rules
-are the online ones.
+The inputs of one decision are the candles of the recorded read when it holds as many as
+the strategy requests (``recorded``). Most recorded reads hold only the newest few. Then
+the older candles are **reconstructed** (``served``) from the reference history, shifted
+as the response was, which uses later information and is reported separately.
+``Earlier`` does the same from responses received before the read. The candles are handed
+to the unchanged production functions through a minimal ``getHistoricalPrices`` stand-in,
+so selection, alignment, indicators and position rules are the online ones.
 """
 
 from bisect import bisect_left, bisect_right
@@ -21,8 +21,8 @@ from trading_bot.utils.candles import completed_closes, newest_opens
 
 from datetime import datetime, timezone
 
-from candle_latency.candles import CLOSE_ASK, OPEN_ASK, START, iso
-from candle_latency.observations import ALIGNED, ASK, NEWER, OLDER
+from candle_latency.candles import CLOSE_ASK, OPEN_ASK, START, iso, span
+from candle_latency.observations import ALIGNED, ASK, NEWER, OLDER, SETTLED_PHASE, associate, settled
 
 BUY, SELL, FLAT = "BUY", "SELL", None
 
@@ -93,11 +93,19 @@ def with_ask_of(row, other):
     return tuple(mixed)
 
 
+def recorded(read, count):
+    """The newest ``count`` candles of the response as it was received; None when it held
+    fewer. Nothing else is consulted: no reference, no association, no later read."""
+    return Served(list(read.rows[-count:])) if len(read.rows) >= count else None
+
+
 def served(read, history, count, association=ALIGNED):
-    """The full response a production read would have returned at that moment."""
+    """``recorded``, or a reconstruction of the response a request for ``count`` candles
+    would have returned. ``history`` and ``association`` are later knowledge."""
+    found = recorded(read, count)
+    if found is not None:
+        return found
     missing = count - len(read.rows)
-    if missing <= 0:
-        return Served(list(read.rows))
     older = history.before(read.rows[0][START], missing + 1)
     distance = SHIFT.get(association, 0)
     if distance:
@@ -107,45 +115,113 @@ def served(read, history, count, association=ALIGNED):
     return Served(list(older) + list(read.rows))
 
 
+class Earlier:
+    """What responses received before a moment said about one series.
+
+    ``advance(moment)`` must be called with non-decreasing moments. Only responses that
+    were requested outside the transition window count, and none that their own
+    predecessors show to be misaligned: both rules use nothing later than the response.
+    """
+
+    def __init__(self, reads, timeframe):
+        self.step = span(timeframe)
+        self.waiting = sorted((r for r in reads if r.error is None and r.rows and settled(r)),
+                              key=lambda r: r.done, reverse=True)
+        self.known, self.ordered = {}, None
+
+    def advance(self, moment):
+        while self.waiting and self.waiting[-1].done < moment:
+            read = self.waiting.pop()
+            if self.association(read) not in (OLDER, NEWER):
+                self.known.update((row[START], row) for row in read.rows
+                                  if read.sent - row[START] - self.step >= SETTLED_PHASE)
+                self.ordered = None
+        return self
+
+    def _history(self):
+        self.ordered = self.ordered or History(self.known.values())
+        return self.ordered
+
+    def association(self, read):
+        return associate(read, self.known, self.step)
+
+    def window(self, read, count):
+        """``served`` without later knowledge; None when too little was known."""
+        rows = served(read, self._history(), count, self.association(read)).rows
+        return Served(rows[-count:]) if len(rows) >= count else None
+
+    def history(self, newest, count):
+        """The ``count`` candles up to the one starting at ``newest``, or None."""
+        rows = self._history().until(newest, count)
+        return Served(rows) if len(rows) == count and rows[-1][START] == newest else None
+
+
 def reference(history, boundary, count, *, include_forming):
     """The settled view of a boundary: every candle final, none newer than allowed."""
     newest = boundary if include_forming else boundary - 1
     return Served(history.until(newest, count))
 
 
-def closes(api, timeframe, count, boundary):
-    return completed_history(api, "", timeframe, count, datetime.fromtimestamp(boundary, timezone.utc))
+def selected(strategy, apis, boundary):
+    """The prices that reach the indicators, one tuple per input, selected by the
+    production functions from one response per input. None skips the cycle."""
+    when = datetime.fromtimestamp(boundary, timezone.utc)
+    first, timeframe = apis[0], strategy.inputs[0]
+    if strategy.rule == "hma":  # As calculate_hma_result(completed_by=...).
+        payload, _ = first.getHistoricalPrices("", timeframe, 3 * hma.DEFAULT_HMA_PERIOD)
+        prices = (completed_closes(payload, timeframe, when),)
+    elif strategy.rule == "ema-hma":
+        count = signals.ema_hma_history(signals.EMA_HMA_LONG_PERIOD, signals.EMA_HMA_HMA_PERIOD)
+        prices = (completed_history(first, "", timeframe, count, when),)
+    elif strategy.rule == "multiple-hma":
+        prices = (completed_history(first, "", timeframe, 3 * signals.MULTIPLE_HMA_HMA_PERIOD, when),
+                  completed_history(apis[1], "", strategy.inputs[1], MULTIPLE_HISTORY, when))
+    else:
+        count = signals.SMA_SLOW_PERIOD if strategy.rule == "sma" else signals.MOVING_AVERAGE_PERIOD
+        payload, _ = first.getHistoricalPrices("", timeframe, count)
+        prices = (newest_opens(payload, count),)
+    return None if None in prices else tuple(map(tuple, prices))
+
+
+def decided(strategy, prices):
+    """The strategy value from ``selected`` prices. For sma and moving-average it is the
+    price window itself, as online."""
+    if strategy.rule == "hma":
+        return _hma(prices[0], hma.DEFAULT_HMA_PERIOD)
+    if strategy.rule == "ema-hma":  # The two calls of signals.ema_hma_signals.
+        long_, period = signals.EMA_HMA_LONG_PERIOD, signals.EMA_HMA_HMA_PERIOD
+        return (_ema(prices[0][-long_:], long_, signals.EMA_HMA_SHORT_PERIOD),
+                _hma(prices[0][-3 * period:], period))
+    if strategy.rule == "multiple-hma":  # The two calls of signals.multiple_hma_signals.
+        period = signals.MULTIPLE_HMA_HMA_PERIOD
+        return _vote(prices[1][-MULTIPLE_HISTORY:]), _hma(prices[0][-3 * period:], period)
+    return list(prices[0])
 
 
 def signal(strategy, apis, boundary):
-    """The strategy value from one response per input timeframe; None skips the cycle.
+    """The strategy value from one response per input timeframe; None skips the cycle."""
+    prices = selected(strategy, apis, boundary)
+    return None if prices is None else decided(strategy, prices)
 
-    For sma and moving-average the value is the price window itself, as online.
-    """
-    when = datetime.fromtimestamp(boundary, timezone.utc)
-    first = apis[0]
-    if strategy.rule == "hma":
-        period = hma.DEFAULT_HMA_PERIOD  # As calculate_hma_result(completed_by=...).
-        payload, _ = first.getHistoricalPrices("", strategy.inputs[0], 3 * period)
-        prices = completed_closes(payload, strategy.inputs[0], when)
-        return None if prices is None else _hma(tuple(prices), period)
-    if strategy.rule == "ema-hma":
-        long_, short, period = (signals.EMA_HMA_LONG_PERIOD, signals.EMA_HMA_SHORT_PERIOD,
-                                signals.EMA_HMA_HMA_PERIOD)
-        prices = closes(first, strategy.inputs[0], signals.ema_hma_history(long_, period), boundary)
-        if prices is None:
-            return None  # The two calls below are signals.ema_hma_signals.
-        return _ema(tuple(prices[-long_:]), long_, short), _hma(tuple(prices[-3 * period:]), period)
-    if strategy.rule == "multiple-hma":
-        period = signals.MULTIPLE_HMA_HMA_PERIOD
-        long_ = closes(apis[1], strategy.inputs[1], MULTIPLE_HISTORY, boundary)
-        short = None if long_ is None else closes(first, strategy.inputs[0], 3 * period, boundary)
-        if short is None:
-            return None  # The two calls below are signals.multiple_hma_signals.
-        return _vote(tuple(long_[-MULTIPLE_HISTORY:])), _hma(tuple(short[-3 * period:]), period)
-    count = signals.SMA_SLOW_PERIOD if strategy.rule == "sma" else signals.MOVING_AVERAGE_PERIOD
-    payload, _ = first.getHistoricalPrices("", strategy.inputs[0], count)
-    return newest_opens(payload, count)
+
+def consumed(strategy, apis, boundary, prices):
+    """(start, price) of every ``selected`` price, one tuple per input, so that windows
+    are compared by timestamp and not by position."""
+    opening, found = strategy.rule in ("sma", "moving-average"), []
+    for api, timeframe, used in zip(apis, strategy.inputs, prices):
+        rows = api.rows if opening else [r for r in api.rows if r[START] + span(timeframe) <= boundary]
+        pairs = tuple((row[START], row[OPEN_ASK if opening else CLOSE_ASK]) for row in rows[-len(used):])
+        if tuple(price for _, price in pairs) != used:
+            raise AssertionError("selection_differs_from_production")
+        found.append(pairs)
+    return tuple(found)
+
+
+def inputs_differ(candidate, settled_inputs) -> list[bool]:
+    """Per input: does any consumed price, or the candle it belongs to, differ from the
+    settled window? hma uses every completed candle of its response, 47 or 48 closes, so
+    windows are aligned at their newest end; an older end is not a difference."""
+    return [own != ref[-len(own):] for own, ref in zip(candidate, settled_inputs)]
 
 
 def needed(strategy, timeframe):
@@ -198,6 +274,9 @@ class Position:
 
 def compare_paths(boundaries, candidate, reference_path):
     """Classify position differences between two sequential paths over ``boundaries``.
+
+    Both paths know only these boundaries. Where others were left out, each simply keeps
+    its position, so the result is not the history of a bot that ran without a break.
 
     Each reference entry is matched, delayed (the candidate takes that side later while
     the reference still holds it) or missed; each reference exit is matched, delayed or
