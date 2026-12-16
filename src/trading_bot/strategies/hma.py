@@ -6,7 +6,9 @@ from trading_bot.config.trading_config import (
     network_policies,
 )
 from trading_bot.strategies import signals
-from trading_bot.strategies.indicators import calculate_hma_result
+from trading_bot.strategies.indicators import (
+    calculate_hma_result, check_completed_history, completed_history_probe,
+)
 import argparse
 import logging
 from trading_bot.utils.scheduler import (
@@ -34,10 +36,11 @@ def main(*, simulation_help: bool = True) -> None:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     add_trading_arguments(parser)
     from trading_bot.backtesting.cli import SIMULATION_OPTIONS, add_arguments, execute
-    from trading_bot.backtesting.timeframes import MINUTES
+    from trading_bot.backtesting.timeframes import HOUR_2, MINUTES
     add_arguments(parser, hidden=not simulation_help)
     parser.add_argument("--hma_period", "--hma-period", type=int)
-    parser.add_argument("--time_frame", "--time-frame", choices=MINUTES)
+    parser.add_argument("--time_frame", "--time-frame", choices=MINUTES,
+                        help="Candle timeframe; HOUR_2 uses completed UTC pairs of HOUR candles")
     parser.add_argument("--schedule-time-frame", choices=SCHEDULE_TIMEFRAMES,
                         help="Override scheduling only; candle timeframe stays unchanged")
     parser.add_argument("--days", type=int)
@@ -74,6 +77,17 @@ def main(*, simulation_help: bool = True) -> None:
     else:
         TIMEFRAME: str = DEFAULT_TIMEFRAME
 
+    history = HMA_PERIOD * 3
+    probe = (TIMEFRAME, history)
+    if TIMEFRAME == HOUR_2:
+        try:
+            if args.hma_period is not None:
+                signals.check_period(args.hma_period, "--hma-period", 2)
+            check_completed_history(history, "HMA (3 x --hma-period)", time_frame=TIMEFRAME)
+        except ValueError as error:
+            parser.error(str(error))
+        probe = completed_history_probe(TIMEFRAME, history)
+
     if args.days:
         DAYS: str = args.days
     else:
@@ -102,7 +116,7 @@ def main(*, simulation_help: bool = True) -> None:
         signal=signal,
         # The configured side while the HMA slope agrees, otherwise flat.
         target=lambda signal, position: signals.configured_side_target(signal, DIRECTION) or FLAT,
-        probes=((TIMEFRAME, HMA_PERIOD * 3),),
+        probes=(probe,),
         days=DAYS,
         label=f"HMA({HMA_PERIOD}) | {TIMEFRAME}",
     )

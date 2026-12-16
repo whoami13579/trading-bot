@@ -4,7 +4,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 from .models import DataError, utc
 from datetime import datetime, timezone
-from .timeframes import duration, floor_time, resample
+from .timeframes import HOUR_2, duration, floor_time, hour_two_groups, resample
 
 
 def expected_open(stamp, source):
@@ -34,9 +34,10 @@ def audit_coverage(
     missing = []
     cursor = floor_time(start, timeframe)
     step = duration(timeframe)
+    active_slots = all if timeframe == HOUR_2 else any
     while cursor + step <= end:
-        # Daily/H4 buckets intersecting the open session are required even if they start closed.
-        active = any(
+        # Native buckets can intersect a session edge. Synthetic pairs need both hours.
+        active = active_slots(
             expected_open(cursor + timedelta(minutes=m), source)
             for m in range(0, int(step.total_seconds() / 60), 60)
         )
@@ -87,16 +88,16 @@ def active_gap(start, end, timeframe="MINUTE_30"):
     Session boundaries fall on whole New York hours, so probing each slot every
     min(timeframe, 30 minutes) is exact. For MINUTE_30, HOUR and HOUR_4 slots
     aligned to their timeframe the probes are identical to the original 30m scan.
+    HOUR_2 requires a full session in both of its source hours.
     """
     step = duration(timeframe)
-    probe = min(step, timedelta(minutes=30))
     cursor = start
     while cursor + step <= end:
-        moment = cursor
-        while moment < cursor + step:
-            if expected_open(moment, "dukascopy"):
+        if timeframe == HOUR_2:
+            if all(expected_open(cursor + timedelta(hours=h), "dukascopy") for h in (0, 1)):
                 return True
-            moment += probe
+        elif slot_expected(cursor, step):
+            return True
         cursor += step
     return False
 
@@ -125,8 +126,11 @@ def completed_groups(candles, timeframe, *, as_of):
     ``as_of`` and every finer slot inside it that the FX calendar expects to
     trade is present. A bucket still in progress at ``as_of``, a bucket cut off
     by the first candle and a bucket with a missing candle are excluded. Nothing
-    is filled, and no candle after ``as_of`` is read.
+    is filled, and no candle after ``as_of`` is used. HOUR_2 requires both full
+    hours even across a session boundary.
     """
+    if timeframe == HOUR_2:
+        return hour_two_groups(candles, completed_before=as_of)
     if not candles:
         return ()
     step = duration(candles[0].timeframe)

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import math
 from ..calendar import audit_coverage
 from ..models import Candle, Dataset, DataError, OHLC, utc
-from ..timeframes import duration, normalize, resample
+from ..timeframes import HOUR_2, duration, normalize, resample
 
 
 class YahooProvider:
@@ -18,13 +18,14 @@ class YahooProvider:
             raise DataError("Yahoo contract mapping supports EURUSD (EURUSD=X) only")
         start, end = utc(start), utc(end)
         # Request 15m for 30m and perform our own UTC aggregation instead of yfinance's
-        # exchange-local 30m workaround. H4/day aggregate unadjusted hourly data where applicable.
+        # exchange-local 30m workaround. Longer bars aggregate unadjusted hourly data.
         interval, resolution, retention, chunk = {
             "MINUTE": ("1m", "MINUTE", 30, 7),
             "MINUTE_5": ("5m", "MINUTE_5", 60, 30),
             "MINUTE_15": ("15m", "MINUTE_15", 60, 30),
             "MINUTE_30": ("15m", "MINUTE_15", 60, 30),
             "HOUR": ("1h", "HOUR", 730, 60),
+            HOUR_2: ("1h", "HOUR", 730, 60),
             "HOUR_4": ("1h", "HOUR", 730, 60),
             "DAY": ("1h", "HOUR", 730, 60),
         }[timeframe]

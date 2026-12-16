@@ -21,6 +21,8 @@ from trading_bot.api.session import SessionAPI
 from trading_bot.api.positions import PositionsAPI
 from trading_bot.api.watchlists import WatchlistsAPI
 from trading_bot.api.working_orders import WorkingOrdersAPI
+from trading_bot.backtesting.models import DataError
+from trading_bot.backtesting.timeframes import HOUR_2
 
 _LOGGER = logging.getLogger(__name__)
 _HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch", "head", "options"})
@@ -406,16 +408,13 @@ class TradingApi(
     def getHistoricalPricesList(
         self, symbol: str, time_frame: str, period: int
     ) -> list[float]:
-        if time_frame == "HOUR_2":
-            result, code = self.getHistoricalPrices(symbol, "HOUR", period * 2)
+        if time_frame == HOUR_2:
+            from trading_bot.api.candle_history import read_hour_two_closes
 
-            if code != 200:
-                self._stop(f"http_{code}")
-
-            prices: List[float] = [
-                item["closePrice"]["ask"] for item in result["prices"]
-            ]
-            return prices[1::2]
+            closes = read_hour_two_closes(self, symbol, period, datetime.now(timezone.utc))
+            if closes is None:
+                raise DataError("Missing or insufficient completed HOUR_2 history")
+            return closes
 
         result, code = self.getHistoricalPrices(symbol, time_frame, period)
 

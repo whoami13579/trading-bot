@@ -88,7 +88,8 @@ DST-aware New York Sunday 17:00 – Friday 17:00 week, so 1m/5m/15m gaps are
 detected and a 4H slot that straddles the Sunday open or Friday close counts.
 Scheduled weekend closures are not gaps. Session edges fall on whole New York
 hours, so each slot is probed every min(timeframe, 30 minutes); for aligned
-30m/1H/4H slots this is exactly the original 30-minute scan. Nothing is filled.
+30m/1H/4H slots this is exactly the original 30-minute scan. A missing `HOUR_2`
+slot is unexpected when both constituent hours fall within the modeled session.
 On 1m data, provider no-quote minutes inside the session are missing candles and
 therefore reset research windows; `--allow-data-gaps` still only controls whether
 the data audit accepts such gaps. A third policy, `LEGACY_OBSERVED_CLOSE`, exists only for the deprecated
@@ -103,8 +104,12 @@ the data audit accepts such gaps. A third policy, `LEGACY_OBSERVED_CLOSE`, exist
   exactly as before. Existing HMA cache entries remain valid.
 - `--data-source snapshot`: `load_snapshot` verifies the snapshot fingerprint and
   applies the study's audited 30m → 1H/4H aggregation (aggregates with missing 30m
-  constituents are excluded, never filled). Supports `MINUTE_30`, `HOUR`, `HOUR_4`
-  within the snapshot interval. 5m/15m require provider data.
+  constituents are excluded, never filled). Supports `MINUTE_30`, `HOUR`,
+  `HOUR_2`, and `HOUR_4` within the snapshot interval. 5m/15m require provider data.
+- `HOUR_2` requires both aligned UTC hours, sourced from native hourly history on
+  Dukascopy and Yahoo. Snapshots require all four 30-minute observations that
+  make up those hours. Partial session-edge bars and bars interrupted by missing
+  observations produce gaps. Yahoo two-hour prices are indicative OHLC.
 - Every dataset records `data_sha256` of the exact candles used.
 
 ## CLI

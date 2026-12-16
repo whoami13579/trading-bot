@@ -15,7 +15,7 @@ from .calendar import active_gap, expected_open
 from .engine import (Ledger, SimulationConfig, RESEARCH_WINDOW, statistics, PIP, ZERO,
                      simulate as run_policy)
 from .models import OHLC, dec
-from .timeframes import duration, normalize, resample
+from .timeframes import HOUR_2, duration, floor_time, normalize, resample
 
 __all__ = ["CostCase", "COSTS", "execution_candle", "RolloverLedger", "active_gap",
            "prepare_frames", "research_config", "research_quotes", "simulate",
@@ -95,7 +95,7 @@ class RolloverLedger(Ledger):
             self.entry_mid = (candle.quote("ask", field) + candle.quote("bid", field)) / 2
 
 
-def prepare_frames(candles, start, end):
+def prepare_frames(candles, start, end, *, timeframes=("MINUTE_30", "HOUR", "HOUR_4")):
     """Audit finest bars; exclude aggregates with absent expected 30m constituents."""
     raw = tuple(candles)
     series = normalize(raw, completed_before=end)
@@ -108,17 +108,22 @@ def prepare_frames(candles, start, end):
             missing.append(cursor)
         cursor += timedelta(minutes=30)
     frames, audits = {}, {}
-    for tf in ("MINUTE_30", "HOUR", "HOUR_4"):
+    for tf in timeframes:
         aggregated = resample(series, tf, completed_before=end)
         # An absent active source bar cannot be hidden in an apparently complete H4 bar.
         bad = {int(t.timestamp()) // int(duration(tf).total_seconds()) for t in missing}
         filtered = tuple(c for c in aggregated if
                          int(c.timestamp.timestamp()) // int(duration(tf).total_seconds()) not in bad)
+        discarded = len(aggregated) - len(filtered)
+        if tf == HOUR_2:
+            # Strict resampling already excluded partial pairs, even at session edges.
+            candidates = {floor_time(c.timestamp, tf) for c in series}
+            discarded = sum(stamp + duration(tf) <= end for stamp in candidates) - len(filtered)
         scored = [c for c in filtered if c.timestamp >= start]
         frames[tf] = filtered
         audits[tf] = {
             "bars": len(scored), "first_start": scored[0].timestamp if scored else None,
-            "last_end": scored[-1].end if scored else None, "discarded_incomplete_aggregates": len(aggregated) - len(filtered),
+            "last_end": scored[-1].end if scored else None, "discarded_incomplete_aggregates": discarded,
             "unexpected_gap_count": sum(active_gap(a.end, b.timestamp, tf)
                                         for a, b in zip(scored, scored[1:])),
             "too_little_coverage": not scored or (scored[-1].end - scored[0].timestamp).days < 365 * 3 - 7,

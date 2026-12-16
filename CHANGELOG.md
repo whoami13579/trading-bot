@@ -5,6 +5,15 @@ unless stated.
 
 ## Unreleased
 
+### Added: synthetic `HOUR_2` candles (issue #25)
+
+- Online HMA, EMA-HMA and multiple-HMA can use two-hour candles made from two
+  completed, aligned Capital.com `HOUR` candles. Choose a minute-based schedule
+  for two-hour primary or trigger inputs.
+- Backtesting accepts `HOUR_2` from provider history and verified snapshots, and
+  as the multiple-HMA long-term input. Incomplete pairs are excluded, including
+  at market closures. See [two-hour CLI options](docs/cli.md#synthetic-two-hour-candles).
+
 ### Added: colored trading output and `--no-color` (issue #27)
 
 - On an interactive terminal, all five trading strategies color signals, order
@@ -111,8 +120,7 @@ boundary, through the `completed_closes` selection HMA already uses:
 - multiple-hma therefore makes no decision after the weekend reopening until the
   first 4H candle of the new session completes (Sunday 22:30–23:30 UTC in winter);
 - `--long_term` must be a candle timeframe up to `DAY` and a whole multiple of
-  `--short_term`; other values (such as `HOUR_2` or `WEEK`) are refused before
-  login, because a candle's completion needs its duration.
+  `--short_term`. `WEEK` is refused before login.
 
 Signal rules, indicator formulas, periods, default timeframes and sizing are
 unchanged, and hma is unchanged. Online and backtest signals are now identical for

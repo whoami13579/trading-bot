@@ -2,6 +2,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import requests
@@ -107,10 +108,18 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((self.api.cst, self.api.x_security_token), ("new-cst", "new-token"))
 
     def test_two_hour_prices_return_requested_two_hour_samples(self):
-        payload = {"prices": [{"closePrice": {"ask": p}} for p in range(1, 9)]}
-        with patch.object(self.api, "getHistoricalPrices", return_value=(payload, 200)) as history:
+        start = datetime(2026, 11, 17, tzinfo=timezone.utc)
+        payload = {"prices": [
+            {"snapshotTimeUTC": (start + timedelta(hours=i)).isoformat(),
+             **{field: {"bid": i + 0.5, "ask": i + 1}
+                for field in ("openPrice", "highPrice", "lowPrice", "closePrice")}}
+            for i in range(9)
+        ]}
+        with patch.object(self.api, "getHistoricalPrices", return_value=(payload, 200)) as history, \
+                patch("trading_bot.api.client.datetime") as clock:
+            clock.now.return_value = start + timedelta(hours=8)
             self.assertEqual(self.api.getHistoricalPricesList("EURUSD", "HOUR_2", 4), [2, 4, 6, 8])
-        history.assert_called_once_with("EURUSD", "HOUR", 8)
+        history.assert_called_once_with("EURUSD", "HOUR", 12)
 
     def test_read_only_endpoint_wrappers_with_mocked_responses(self):
         for name, arguments, path in (("getServerTime", (), "/time"),

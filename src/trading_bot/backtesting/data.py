@@ -12,14 +12,14 @@ import math
 from .calendar import audit_coverage
 from .models import Candle, Dataset, DataError, json_value, utc
 from .providers import provider
-from .timeframes import duration, floor_time, normalize
+from .timeframes import HOUR_2, duration, floor_time, normalize
 
 
 # Download padding never depends on a strategy's smaller warm-up, so strategies
 # sharing a source/symbol/timeframe/range reuse one cached normalized download.
 # 48 is the HMA16 window, so existing HMA cache entries remain valid.
 SHARED_WARMUP_FLOOR = 48
-SNAPSHOT_TIMEFRAMES = ("MINUTE_30", "HOUR", "HOUR_4")
+SNAPSHOT_TIMEFRAMES = ("MINUTE_30", "HOUR", HOUR_2, "HOUR_4")
 
 
 def warmup_start(start, timeframe, candles):
@@ -186,11 +186,11 @@ def load_snapshot(path, symbol, timeframe, start, end, warmup, *, required_warmu
     if any(floor_time(t, timeframe) != t for t in (start, end)):
         raise DataError(f"Start and end must align to completed UTC {timeframe} candles")
     candles, snapshot = read_snapshot(path)
-    frames, audit = prepare_frames(candles, start, end)
+    frames, audit = prepare_frames(candles, start, end, timeframes=(timeframe,))
     bars = frames[timeframe]
     prior = [c for c in bars if c.end <= start]
     performance = [c for c in bars if start <= c.timestamp and c.end <= end]
-    label = {"MINUTE_30": "30m", "HOUR": "1H", "HOUR_4": "4H"}[timeframe]
+    label = {"MINUTE_30": "30m", "HOUR": "1H", HOUR_2: "2H", "HOUR_4": "4H"}[timeframe]
     if len(prior) < required:
         raise DataError(
             f"Insufficient {label} warm-up: need {required} completed bars before "

@@ -117,12 +117,12 @@ POLLED_OPENS = (
 )
 LONG_TERM_CANDLES = (
     "Higher timeframe: both use a long-term candle only once it has fully closed (online "
-    "since issue #11). Online reads the broker's own long-term candles; this simulation "
-    "aggregates completed signal-timeframe candles into UTC-aligned buckets and skips a "
-    "bucket with a missing constituent, which a broker candle cannot reveal. After the "
-    "weekend reopening, online makes no decision until the first long-term candle of the "
-    "new session has completed (the candle it expects does not exist before then); this "
-    "simulation already decides from the last long-term candle before the weekend."
+    "since issue #11). For native timeframes, online reads the broker's long-term candles "
+    "and the simulation aggregates completed signal-timeframe candles. After a weekend, "
+    "online waits for the first long-term candle of the new session and the simulation "
+    "can use Friday's long-term candle. For HOUR_2, online pairs native HOUR candles. "
+    "The simulation requires full source coverage for both UTC hours. Both require the "
+    "expected complete pair at decision time."
 )
 
 def _hma(hma_period, direction):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import math
+from trading_bot.backtesting.timeframes import HOUR_2
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from trading_bot.api.client import TradingApi
@@ -137,8 +138,10 @@ def multiple_signal(prices: list[float], *, diagnostics=False) -> str:
 
 
 def calculate_multiple(tradingApi: TradingApi, symbol: str, time_frame: str)->str:
-    """Legacy helper: the vote over the newest broker candles, the one still forming
-    included. The online strategies use ``completed_history`` instead (issue #11)."""
+    """Legacy vote helper. Native history may include the forming candle.
+
+    Online strategies use ``completed_history`` with the cycle boundary.
+    """
     prices = tradingApi.getHistoricalPricesList(symbol, time_frame, MULTIPLE_HISTORY)
     return multiple_signal(prices)
 
@@ -160,6 +163,9 @@ def calculate_hma_result(tradingApi: TradingApi, symbol: str, time_frame: str, h
     if completed_by is None:
         prices = tradingApi.getHistoricalPricesList(symbol, time_frame, hma_period * 3)
         return hma_signal(prices, hma_period, diagnostics=diagnostics)
+    if time_frame == HOUR_2:
+        prices = completed_history(tradingApi, symbol, time_frame, hma_period * 3, completed_by)
+        return None if prices is None else hma_signal(prices, hma_period, diagnostics=diagnostics)
     from trading_bot.utils.candles import completed_closes
 
     history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, hma_period * 3)
@@ -173,11 +179,26 @@ def completed_history_request(count: int) -> int:
     return count + 1
 
 
-def check_completed_history(count: int, needed_for: str) -> None:
+def completed_history_probe(time_frame: str, count: int) -> tuple[str, int]:
+    """The native history request used for a completed-candle window."""
+    if time_frame == HOUR_2:
+        from trading_bot.api.candle_history import hour_two_request
+
+        return hour_two_request(count)
+    return time_frame, completed_history_request(count)
+
+
+def check_completed_history(count: int, needed_for: str, *, time_frame: str | None = None) -> None:
     """Raise ValueError, before any broker request, when ``count`` completed candles
     cannot be read in one Capital.com price request (at most 1000 candles)."""
     from trading_bot.api.markets import MAX_HISTORICAL_PRICES
 
+    if time_frame == HOUR_2:
+        try:
+            completed_history_probe(time_frame, count)
+        except ValueError as error:
+            raise ValueError(f"{needed_for}: {error}") from None
+        return
     requested = completed_history_request(count)
     if requested > MAX_HISTORICAL_PRICES:
         raise ValueError(
@@ -198,9 +219,13 @@ def completed_history(tradingApi: TradingApi, symbol: str, time_frame: str, coun
     The strict alignment policy of ``completed_closes`` applies: every selected candle
     starts on its UTC timeframe grid and the newest is exactly the expected one.
     """
-    from trading_bot.utils.candles import completed_closes
+    if time_frame == HOUR_2:
+        from trading_bot.api.candle_history import read_hour_two_closes
 
-    history, _ = tradingApi.getHistoricalPrices(symbol, time_frame, completed_history_request(count))
+        return read_hour_two_closes(tradingApi, symbol, count, completed_by)
+
+    from trading_bot.utils.candles import completed_closes
+    history, _ = tradingApi.getHistoricalPrices(symbol, *completed_history_probe(time_frame, count))
     return completed_closes(history, time_frame, completed_by, count=count, aligned=True)
 
 
@@ -222,7 +247,9 @@ def two_ema_signal(prices: list[float], long_period: int, short_period: int, *, 
 
 
 def calculate_two_ema_result(tradingApi: TradingApi, symbol: str, time_frame: str, long_period: int, short_period: int)->str:
-    """Legacy helper: the trend over the newest broker candles, the one still forming
-    included. The online strategies use ``completed_history`` instead (issue #11)."""
+    """Legacy trend helper. Native history may include the forming candle.
+
+    Online strategies use ``completed_history`` with the cycle boundary.
+    """
     prices = tradingApi.getHistoricalPricesList(symbol, time_frame, long_period)
     return two_ema_signal(prices, long_period, short_period)

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from trading_bot.strategies import signals
 from trading_bot.strategies.indicators import MULTIPLE_HISTORY, hma_signal
 from .calendar import completed_groups
-from .timeframes import MINUTES
+from .timeframes import HOUR_2, MINUTES, duration, floor_time
 
 
 _period = signals.check_period
@@ -130,9 +130,8 @@ class MultipleHmaStrategy:
     time, with no missing constituent, are used. Until 210 such buckets exist,
     no decision is made and the current position is held, as the online strategy
     skips a cycle with fewer than 210 completed long-term broker candles.
-    Online, the broker's own long-term candles are used once completed; on
-    Capital.com DEMO they were verified to be this UTC-aligned aggregation of
-    the signal-timeframe ask candles (issue #11).
+    Online reads native long-term candles or pairs native HOUR candles for HOUR_2.
+    Both paths require the latest expected pair when using HOUR_2.
     """
 
     hma_period: int = signals.MULTIPLE_HMA_HMA_PERIOD
@@ -160,12 +159,21 @@ class MultipleHmaStrategy:
     def warmup(self):
         # 210 complete long-term buckets, plus the bucket still in progress at
         # the newest close and the bucket cut off at the oldest one.
-        return max(3 * self.hma_period, self.ratio * (MULTIPLE_HISTORY + 2))
+        long_history = self.ratio * (MULTIPLE_HISTORY + 2)
+        if self.long_term == HOUR_2:
+            # Reserve finer candles consumed by unpaired hours at session edges.
+            long_history += (MINUTES["HOUR"] // MINUTES[self.time_frame]) * (MULTIPLE_HISTORY // 2)
+        return max(3 * self.hma_period, long_history)
 
     def long_term_closes(self, candles):
         """Closes of the newest 210 complete long-term candles: each bucket's close
         is the close of its last constituent, as in the OHLC aggregation."""
-        groups = completed_groups(candles, self.long_term, as_of=candles[-1].end)
+        as_of = candles[-1].end
+        groups = completed_groups(candles, self.long_term, as_of=as_of)
+        if self.long_term == HOUR_2:
+            expected = floor_time(as_of, HOUR_2) - duration(HOUR_2)
+            if not groups or groups[-1][0].timestamp != expected:
+                return []
         return _ask_closes(members[-1] for members in groups[-MULTIPLE_HISTORY:])
 
     def target(self, candles, position):

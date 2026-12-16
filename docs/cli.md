@@ -146,7 +146,7 @@ The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 | --- | --- | --- | --- |
 | Command options | `--strategy`, `--list-strategies`, `--help` | own | own |
 | Shared by both commands, every strategy | `--symbol`, `--size` (grid: `--level-size`) | forwarded | yes |
-| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network options (all order-capable strategies); `--days`, hma `--schedule-time-frame`, multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
+| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network options (all order-capable strategies); `--days`, `--schedule-time-frame` (hma, ema-hma, multiple-hma), multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
 | Backtesting only | `--start`, `--end`, `--data-source`, `--initial-balance`, cost options, `--execution-model`, `--snapshot`, `--average-period`, `--fast-period`, … | refused (exit 2) | yes |
 | Strategy-specific, in both commands | hma `--hma-period`/`--hma_period`, `--direction`, `--time-frame`/`--time_frame`; ema-hma `--long_period`, `--short_period`, `--hma_period`, `--time_frame`; multiple-hma `--hma_period`, `--long_term` | forwarded for that strategy only | for that strategy only |
 
@@ -162,8 +162,8 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `moving-average` | none; newest 20 one-minute ask opens, decided at each one-minute boundary |
 | `sma` | none; newest 21 one-minute ask opens, SMA 9/21, decided at each one-minute boundary |
 | `hma` | `--hma-period`/`--hma_period` (16), `--time-frame`/`--time_frame` (`MINUTE_30`), `--schedule-time-frame`, `--direction` (`BUY`), `--days` (7; 5 waits for market open) |
-| `ema-hma` | `--long_period` (200; at least 2), `--short_period` (20; at least 1 and below `--long_period`), `--hma_period` (16; at least 2), with max(`--long_period`, 3 × `--hma_period`) at most 999; `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`), `--days` (7) |
-| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20; 2 to 333), `--days` (5) |
+| `ema-hma` | `--long_period` (200; at least 2), `--short_period` (20; at least 1 and below `--long_period`), `--hma_period` (16; at least 2), with max(`--long_period`, 3 × `--hma_period`) at most 999 for native candles or 499 for `HOUR_2`; `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`, `HOUR_2`), `--schedule-time-frame`, `--days` (7) |
+| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, including `HOUR_2`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a minute schedule timeframe or `HOUR_2`), `--schedule-time-frame`, `--hma_period` (20; 2 to 333 for native candles or 2 to 166 for an `HOUR_2` trigger), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
 `--read-only` (DEMO only), `--cycles N`, `--verbose`, `--no-color`, and the [network recovery](network-recovery.md)
@@ -277,8 +277,8 @@ The spellings are unchanged from the original commands. `ema-hma` and
 ema-hma `--time_frame` or multiple-hma `--short_term` is now rejected before
 authentication (it previously failed after login).
 
-**History limit and period checks (ema-hma, multiple-hma; issue #11 review).**
-Online, these strategies read one more candle than they use, because the newest
+**Native history limit and period checks (ema-hma, multiple-hma).**
+For native timeframes, these strategies read one more candle than they use, because the newest
 candle is usually still forming. A Capital.com price request returns at most 1,000
 candles (`api.markets.MAX_HISTORICAL_PRICES`), so at most 999 completed candles
 are supported online:
@@ -310,6 +310,31 @@ to be at least twice `--time-frame`, so such configurations cannot be backtested
 with the existing multiple-hma backtester, and online/backtest signal equivalence
 applies only to configurations both support (for example `MINUTE_5`/`HOUR`,
 `MINUTE_30`/`HOUR_4`).
+
+#### Synthetic two-hour candles
+
+`HOUR_2` uses completed `HOUR` candles in fixed UTC pairs (00:00 and 01:00
+for the 00:00–02:00 bar, then 02:00 and 03:00 for the next bar). With a
+two-hour primary or trigger input, set `--schedule-time-frame` to `MINUTE`,
+`MINUTE_5`, `MINUTE_15`, or `MINUTE_30`. The schedule determines when to check
+for newly completed candles. A two-hour long-term vote can use the existing
+short-term schedule.
+
+```bash
+uv run tb-trade --strategy multiple-hma --short_term MINUTE_30 --long_term HOUR_2
+uv run tb-trade --strategy hma --time-frame HOUR_2 --schedule-time-frame MINUTE_30
+uv run tb-backtest --strategy multiple-hma --time-frame MINUTE_30 --long-term HOUR_2
+uv run tb-backtest --strategy hma --time-frame HOUR_2
+```
+
+Online, a window of N complete bars needs at least 2 × N + 2 native rows
+to allow for newer hours outside the window. The single request also allows
+one extra row per two requested bars for partial market sessions, capped at
+1,000 native rows. Configurations above 499 completed two-hour candles are
+rejected before authentication. A malformed response, a missing expected pair
+or insufficient completed history skips the decision. Read-only trade probes
+report the native `HOUR` request. See the
+[aggregation and publication rules](strategy-backtesting.md#synthetic-two-hour-inputs).
 
 ### `tb-backtest`
 
