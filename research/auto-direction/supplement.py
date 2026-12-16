@@ -208,7 +208,7 @@ def run_supplement(data, output):
                                              if name.startswith("src/")},
         "lock_sha256": sha256_file(Path("uv.lock")),
         "python": platform.python_version(),
-        "cases": [dict(asdict(s), latest_primary_complete=s.id in EMA[1:],
+        "cases": [dict(asdict(s), latest_primary_complete=s.strategy == "hma" or s.id in EMA[1:],
                        availability_only=s.id in MATCHED_HMA) for s in specs],
         "costs": {name: asdict(case) for name, case in COSTS.items()},
         "execution": asdict(POLICY),
