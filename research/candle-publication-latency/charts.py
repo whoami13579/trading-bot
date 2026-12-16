@@ -209,8 +209,8 @@ def layers_chart(results, out):
         axis.set_ylabel("% that differ")
     fig.legend(*axes[0].get_legend_handles_labels(), loc="lower right", bbox_to_anchor=(0.97, 0.18), fontsize=10)
     save(fig, out, "discrepancy_layers.png", "What differs from the settled data: response, candle, input, signal",
-         "Paired decisions: every policy evaluable. sma and moving-average use opening prices, so a response can be right "
-         "while the candle they need is not listed yet. Coinciding lines cover each other.")
+         "Paired decisions. Lines that coincide cover each other. sma and moving-average also need the new candle's "
+         "open, which a right response may not list yet.")
 
 
 def policy_charts(results, out):

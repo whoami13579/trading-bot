@@ -55,7 +55,7 @@ def describe(run, directory=DATA):
     return {"use": RUNS.get(run, ""), "configuration": state.get("config"),
             "configuration_sha256_12": state.get("config_digest"), "collection_started": state.get("started"),
             "collection_ended": state.get("updated"), "status": state.get("status"),
-            "last_boundary": state.get("last_boundary"), "requests": state.get("segment_requests"),
+            "boundary_of_last_request": state.get("last_boundary"), "requests": state.get("segment_requests"),
             "records": dict(sorted(records.items())),
             "files": {name: digest(folder / name) for name in ("observations.jsonl", "state.json")}}
 
