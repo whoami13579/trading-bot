@@ -256,7 +256,9 @@ and durations. They never contain API keys,
 identifiers, passwords, CST/X-SECURITY-TOKEN values, account or deal IDs, URLs, query
 strings or exception text. An application that configures `logging` itself keeps its
 own handlers. `--verbose` adds boundary and candle timestamps to skipped-cycle
-diagnostics and shows routine selection and decision details.
+diagnostics and shows routine selection and decision details. On an interactive
+terminal, events are [colored](cli.md#terminal-colors) by severity, and submissions,
+confirmations and recovery by their meaning; redirected logs are plain text.
 
 | Event | Example |
 | --- | --- |

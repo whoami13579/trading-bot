@@ -48,6 +48,8 @@ def main(*, simulation_help: bool = True) -> None:
     if args.backtest:
         if args.verbose:
             parser.error("--verbose is available for online trading")
+        if args.no_color:
+            parser.error("--no-color is available for online trading; backtest output has no colors")
         status = execute(args, parser)
         if status:
             raise SystemExit(status)

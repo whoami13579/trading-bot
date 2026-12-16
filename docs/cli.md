@@ -88,6 +88,7 @@ uv run tb-trade --strategy hma                                  # DEMO
 uv run tb-trade --strategy hma --REAL                           # LIVE (real money)
 uv run tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_5
 uv run tb-trade --strategy hma --time-frame MINUTE --verbose
+uv run tb-trade --strategy hma --no-color                       # plain text on a terminal
 uv run tb-trade --strategy ema-hma --long_period 100 --time_frame MINUTE_15
 uv run tb-trade --strategy hma --read-only --cycles 1           # DEMO diagnostics, no orders
 uv run tb-trade --strategy sma --read-only --cycles 2           # the same for any strategy
@@ -125,6 +126,7 @@ Rules:
 | `--symbol` | `EURUSD` | Instrument epic |
 | `--size` | `100` | Finite positive size |
 | `--verbose` | off | Show candle, indicator, position, decision and scheduling diagnostics |
+| `--no-color` | off | Plain terminal output; see [terminal colors](#terminal-colors) |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |
@@ -144,7 +146,7 @@ The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 | --- | --- | --- | --- |
 | Command options | `--strategy`, `--list-strategies`, `--help` | own | own |
 | Shared by both commands, every strategy | `--symbol`, `--size` (grid: `--level-size`) | forwarded | yes |
-| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, network options (all order-capable strategies); `--days`, hma `--schedule-time-frame`, multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
+| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network options (all order-capable strategies); `--days`, hma `--schedule-time-frame`, multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
 | Backtesting only | `--start`, `--end`, `--data-source`, `--initial-balance`, cost options, `--execution-model`, `--snapshot`, `--average-period`, `--fast-period`, … | refused (exit 2) | yes |
 | Strategy-specific, in both commands | hma `--hma-period`/`--hma_period`, `--direction`, `--time-frame`/`--time_frame`; ema-hma `--long_period`, `--short_period`, `--hma_period`, `--time_frame`; multiple-hma `--hma_period`, `--long_term` | forwarded for that strategy only | for that strategy only |
 
@@ -164,7 +166,7 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a schedule timeframe), `--hma_period` (20; 2 to 333), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
-`--read-only` (DEMO only), `--cycles N`, `--verbose`, and the [network recovery](network-recovery.md)
+`--read-only` (DEMO only), `--cycles N`, `--verbose`, `--no-color`, and the [network recovery](network-recovery.md)
 options (`--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`,
 `--network-retry-jitter`, `--recovery-interval`, `--max-outage`,
 `--max-signal-delay`, `--no-network-recovery`). They are validated before any
@@ -222,6 +224,51 @@ state is verified. Pending confirmations may be checked between cycles.
 Both modes keep skipped-cycle reasons, warnings, failures, uncertain orders,
 network recovery and shutdown messages visible. Skipped evaluations and
 `--read-only` history checks produce no strategy signal.
+
+#### Terminal colors
+
+On an interactive terminal, all five strategies use one color scheme through
+`tb-trade` and the `trading-bot-NAME` commands:
+
+| Output | Color |
+| --- | --- |
+| `BUY` or `LONG` signal, `BUY order submitted` | Blue |
+| `SELL` or `SHORT` signal, `SELL order submitted` | Red |
+| `HOLD`, `NEUTRAL` or `FLAT` signal | Gray |
+| Authentication and reauthentication | Green |
+| `Order confirmed` (entry or closure) | Green |
+| `Position close submitted` | Yellow |
+| Broker state reconciled, connectivity recovered, trading resumed | Green |
+| WARNING messages, the LIVE banner and the LIVE exit notice | Yellow |
+| ERROR and CRITICAL messages, failed login and refused order responses | Red |
+| DEBUG messages (`--verbose`) | Gray |
+| Strategy name and parameters, next run, everything else | Terminal default |
+
+In a signal, only the direction words are colored. EMA-HMA and Multiple-HMA
+color each component separately: in `EMA trend BUY | HMA trigger SELL`, `BUY` is
+blue and `SELL` is red. Log messages are colored as whole lines. A submitted order
+is never green, because submission is not confirmation.
+
+Colors are turned on for each stream separately. Signals go to stdout and runtime
+events to stderr, so with `2> trading.log` the signals stay colored and the file
+is plain text. A stream is plain text when any of these applies:
+
+- it is redirected to a file or pipe, or is otherwise not a terminal (for example, CI);
+- `--no-color` is given;
+- the `NO_COLOR` environment variable has a non-empty value;
+- `TERM` is `dumb`.
+
+```bash
+uv run tb-trade --strategy hma --verbose --no-color
+NO_COLOR=1 uv run tb-trade --strategy hma
+```
+
+Colors and `--verbose` are independent: colors never change which messages are
+shown or what they say. They are added only when a line is written, so log records
+and the handlers of an application that configures `logging` itself stay plain.
+The final line of a stopped run, printed by Python as the process exits, is not
+colored. `tb-backtest` output has no colors, and `trading-bot-hma --backtest`
+refuses `--no-color`, as it does `--verbose`.
 
 #### Parameter validation
 

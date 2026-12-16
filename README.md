@@ -100,6 +100,11 @@ position, target, decision and scheduling details. Both modes show warnings,
 skipped cycles, order and closure events, and network recovery. The
 [CLI guide](docs/cli.md#terminal-output) includes a verbose example.
 
+On an interactive terminal, BUY is blue and SELL is red, confirmations and
+recovery are green, warnings are yellow, and errors are red. Redirected output
+is plain text. `--no-color` or the `NO_COLOR` environment variable turns colors
+off, with or without `--verbose`; see [terminal colors](docs/cli.md#terminal-colors).
+
 ```bash
 uv run tb-trade --strategy hma                       # DEMO
 uv run tb-trade --strategy hma --REAL                # LIVE, real money

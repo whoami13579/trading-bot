@@ -158,6 +158,7 @@ class SessionAPI:
             account=self._account_selection,
             auto_authenticate=False,
         )
+        client.color_errors = self.color_errors
         client.getServerTime()  # Public, single-attempt connectivity probe; no credentials.
         if client.createNewSession() is None:
             client._require_available()
@@ -246,7 +247,7 @@ class SessionAPI:
             security_token = res.headers.get("X-SECURITY-TOKEN")
             if not cst or not security_token:
                 self._invalidate_session("missing_session_tokens")
-                print("Login response missing required session headers")
+                self._print_error("Login response missing required session headers")
                 return None
             details = res.json()
             flag = (
@@ -271,7 +272,7 @@ class SessionAPI:
             if res.status_code == 403
             else f"http_{res.status_code}"
         )
-        print(f"Failed to login: HTTP {res.status_code}")
+        self._print_error(f"Failed to login: HTTP {res.status_code}")
         return None
 
     def verify_account_environment(self):

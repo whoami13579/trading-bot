@@ -126,7 +126,7 @@ class PositionsAPI:
         )
 
         if res.status_code != 200:
-            print(f"createPosition: HTTP {res.status_code}")
+            self._print_error(f"createPosition: HTTP {res.status_code}")
 
         return res.json(), res.status_code
 
@@ -193,5 +193,5 @@ class PositionsAPI:
         )
 
         if res.status_code != 200:
-            print(f"closePosition: HTTP {res.status_code}")
+            self._print_error(f"closePosition: HTTP {res.status_code}")
         return res.json(), res.status_code

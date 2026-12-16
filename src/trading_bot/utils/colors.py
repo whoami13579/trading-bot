@@ -1,3 +1,13 @@
+"""ANSI colors for terminal output.
+
+Colors are applied only while writing to a terminal. Signals, execution state, log
+records and exceptions always hold plain text.
+"""
+
+import os
+import re
+
+
 class colors:
     HEADER = '\033[95m'
     OKBLUE = '\033[94m'
@@ -26,10 +36,43 @@ class colors:
     WHITE = '\033[97m'
 
 
+_SIGNAL_COLORS = {
+    "BUY": colors.BLUE, "LONG": colors.BLUE,
+    "SELL": colors.RED, "SHORT": colors.RED,
+    "HOLD": colors.DARK_GRAY, "NEUTRAL": colors.DARK_GRAY, "FLAT": colors.DARK_GRAY,
+}
+# The exact spellings signals use: the multiple-hma vote returns "Neutral".
+_SIGNAL_WORD = re.compile(r"\b(?:BUY|LONG|SELL|SHORT|HOLD|NEUTRAL|Neutral|FLAT)\b")
 
 
-'''
-print(f"{colors.WARNING}Warning: No active frommets remain. Continue?{colors.ENDC}")
-print(f"{colors.RED}sell{colors.ENDC}: 100usd")
-print(f"{colors.BLUE}buy{colors.ENDC}: 100usd")
-'''
+def supports_color(stream) -> bool:
+    """Whether ``stream`` is an interactive terminal and the environment allows color.
+
+    Decided per stream, as stdout and stderr can be redirected separately. NO_COLOR
+    disables color when set to any non-empty value (https://no-color.org).
+    """
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    try:
+        return stream.isatty() is True
+    except (AttributeError, OSError, ValueError):  # No stream, or a closed one.
+        return False
+
+
+def paint(text: str, color: str | None, stream, *, allowed: bool = True) -> str:
+    """``text`` in ``color``, reset at its end, or unchanged when ``stream`` takes no color.
+
+    ``allowed=False`` is ``--no-color``.
+    """
+    if not (allowed and color and text and supports_color(stream)):
+        return text
+    return f"{color}{text}{colors.ENDC}"
+
+
+def paint_signal(text: str, stream, *, allowed: bool = True) -> str:
+    """Color each directional word of a formatted strategy signal on its own.
+
+    For signal text only: never pass log messages or broker-provided content.
+    """
+    return _SIGNAL_WORD.sub(
+        lambda word: paint(word[0], _SIGNAL_COLORS[word[0].upper()], stream, allowed=allowed), text)
