@@ -1323,9 +1323,9 @@
   "python": "3.12.10",
   "size_eur": 100,
   "source_sha256": {
-    "research/auto-direction/PLAN.md": "f69b1c0a257f92f9af322b134104351753e650261adab258b443e0b9395abd29",
+    "research/auto-direction/PLAN.md": "8b7c812a7833c45fcf02ee2a1923a57cb92889d3dc17371cda2561066ea01994",
     "research/auto-direction/acquire.py": "39ca7cfc3e9f3d6683f26491c239045cbd9ddb3695d047e735ba44628405ef98",
-    "research/auto-direction/run.py": "5360b75f7b08f1873c0bf4ea7ed35067b5689412d55d3c2831a1686ca5385903",
+    "research/auto-direction/run.py": "0f6d4418abe887d4f9f8ad72986f48f313375e5e47dd4a73e7c2fd86ef4cde4b",
     "src/trading_bot/backtesting/auto_direction.py": "01b3656695a85977bc40a1c59c73ac3d982743c523f2b8d57fbd145bde04f8a2",
     "src/trading_bot/backtesting/engine.py": "00a1880dc83ddd8154f3a3ac5036f85a9ea3e5cfe8e652015e18d3caf9421cd4",
     "src/trading_bot/backtesting/study_engine.py": "86ba4ffa7edfc9d5abea5b329cab65660fea87bee8ee0c0de028ec441648ecbc"

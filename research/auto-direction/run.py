@@ -317,9 +317,11 @@ def run_spec(task):
     for window, a, b in WINDOWS[spec.dataset]:
         if (window == "holdout") != (stage == "holdout"):
             continue
-        if (window == "training" and spec.dataset == "main"
-                and spec.panel in ("timeframes", "indicators", "other")):
-            a = "2024-02-01"
+        if window == "training" and spec.dataset == "main":
+            if spec.panel == "timeframes":
+                a = "2024-11-19"  # First completed 48-bar DAY history.
+            elif spec.panel in ("indicators", "other"):
+                a = "2024-02-01"
         start, end = utc_date(a), utc_date(b)
         strategy = build(spec)
         result, stats = simulate_window(
