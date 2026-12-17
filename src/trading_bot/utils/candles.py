@@ -84,7 +84,12 @@ def hour_two_candles(payload, symbol, boundary):
     return resample(candles, HOUR_2, completed_before=boundary)
 
 
-def hour_two_closes(payload, symbol, boundary, count):
+def hour_two_closes(payload, symbol, boundary, count, *, requested=None):
+    """Ask closes of the newest ``count`` complete pairs, or None to skip the cycle.
+
+    ``requested`` is the number of HOUR rows asked for. It separates a broker history
+    that is still too short from a full response with too many unpaired hours.
+    """
     try:
         candles = hour_two_candles(payload, symbol, boundary)
     except DataError:
@@ -93,6 +98,15 @@ def hour_two_closes(payload, symbol, boundary, count):
     if latest != expected_start(HOUR_2, boundary):
         return _skip("expected_candle_missing", HOUR_2, boundary, latest)
     if len(candles) < count:
+        received = len(payload["prices"])
+        if requested is not None and received >= requested:
+            _LOGGER.warning(
+                "Scheduled cycle skipped reason=unpaired_source_history timeframe=%s "
+                "completed_candles=%d required=%d source_rows=%d; more HOUR candles are "
+                "missing than the request allows for; no signal or order for this boundary",
+                HOUR_2, len(candles), count, received,
+            )
+            return None
         return _insufficient_history(HOUR_2, boundary, len(candles), count)
     _LOGGER.debug("Completed candles selected timeframe=%s boundary_utc=%s "
                   "latest_completed_utc=%s used=%d", HOUR_2, _iso(boundary), _iso(latest), count)

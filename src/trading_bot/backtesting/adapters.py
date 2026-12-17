@@ -122,7 +122,8 @@ LONG_TERM_CANDLES = (
     "online waits for the first long-term candle of the new session and the simulation "
     "can use Friday's long-term candle. For HOUR_2, online pairs native HOUR candles. "
     "The simulation requires full source coverage for both UTC hours. Both require the "
-    "expected complete pair at decision time."
+    "expected complete pair at decision time. With an HOUR_2 signal, the simulation "
+    "aggregates long-term candles from the HOUR candles behind it."
 )
 
 def _hma(hma_period, direction):
@@ -309,7 +310,8 @@ MULTIPLE_HMA = StrategyAdapter(
     online_differences=(LONG_TERM_CANDLES, LIVE_LIMITS),
     describe=lambda s: (f"Multiple HMA: {s.long_term} 13-indicator vote with "
                         f"{s.time_frame} HMA {s.hma_period} confirmation"),
-    signal_price=ASK_CLOSE + "; long-term candles aggregated from completed signal candles",
+    signal_price=ASK_CLOSE + "; long-term candles aggregated from completed signal candles "
+    "(their HOUR source for HOUR_2)",
     time_frame=signals.MULTIPLE_HMA_SHORT_TERM,
     data_source="dukascopy",
     execution="continuous",

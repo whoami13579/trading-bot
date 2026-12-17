@@ -24,7 +24,7 @@ position is neither closed nor changed. Misaligned candle timestamps skip the cy
 too (strict alignment).
 
 ``--hma_period`` must be at least 2. The trigger history must fit one Capital.com
-price request, allowing periods through 333 for a native trigger and 166 for
+price request, allowing periods through 333 for a native trigger and 162 for
 ``HOUR_2``. This is checked before authentication.
 
 Timeframes: ``--long_term`` must be a whole multiple of ``--short_term``. Online,
@@ -74,7 +74,7 @@ def main() -> None:
                              "Equal timeframes run online but cannot be "
                              "backtested (the backtest needs at least twice --short_term)")
     parser.add_argument("--hma_period", type=int,
-                        help=f"HMA trigger period, 2 to 333 (2 to 166 for HOUR_2; "
+                        help=f"HMA trigger period, 2 to 333 (2 to 162 for HOUR_2; "
                              f"default {DEFAULT_HMA_PERIOD})")
     parser.add_argument("--short_term", type=str,
                         help=f"trigger timeframe (default {DEFAULT_SHORT_TERM}); "
@@ -107,7 +107,7 @@ def main() -> None:
         check_completed_history(HMA_PERIOD * 3, "the multiple-hma trigger (3 x --hma_period)",
                                 time_frame=short)
     except ValueError as error:
-        suggestion = "166" if short == HOUR_2 else "333"
+        suggestion = "162" if short == HOUR_2 else "333"
         parser.error(f"{error}; use --hma_period {suggestion} or less")
     check_completed_history(MULTIPLE_HISTORY, "the multiple-hma long-term vote", time_frame=long_)
     network_policies(args)  # Validated before authentication.

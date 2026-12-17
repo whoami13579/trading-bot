@@ -110,6 +110,9 @@ the data audit accepts such gaps. A third policy, `LEGACY_OBSERVED_CLOSE`, exist
   Dukascopy and Yahoo. Snapshots require all four 30-minute observations that
   make up those hours. Partial session-edge bars and bars interrupted by missing
   observations produce gaps. Yahoo two-hour prices are indicative OHLC.
+- A strategy that declares a `source_timeframe` (multiple-hma with an `HOUR_2`
+  signal) also receives the finer candles behind its signal candles as
+  `Dataset.source_candles`. Their fingerprint is part of the configuration hash.
 - Every dataset records `data_sha256` of the exact candles used.
 
 ## CLI

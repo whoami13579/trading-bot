@@ -18,7 +18,7 @@ no decision and no order, and an open position is neither closed nor changed.
 Misaligned candle timestamps skip the cycle too (strict alignment).
 
 The periods follow the backtest's rules and the history must fit one Capital.com
-price request. The limit is 999 completed native candles or 499 completed
+price request. The limit is 999 completed native candles or 486 completed
 ``HOUR_2`` candles. Both are checked before authentication.
 """
 
@@ -61,7 +61,7 @@ def main() -> None:
     parser.add_argument("--long_period", type=int,
                         help=f"EMA long period (default {DEFAULT_LONG_PERIOD}); "
                              "max(long_period, 3 x hma_period) must be at most 999 "
-                             "(499 for HOUR_2)")
+                             "(486 for HOUR_2)")
     parser.add_argument("--short_period", type=int,
                         help=f"EMA short period, below --long_period (default {DEFAULT_SHORT_PERIOD})")
     parser.add_argument("--hma_period", type=int,

@@ -5,6 +5,9 @@ from datetime import datetime, timedelta, timezone
 from .models import Candle, DataError, OHLC, utc
 
 HOUR_2 = "HOUR_2"
+# Complete UTC pairs in a regular 120-hour FX week that opens and closes at 21:00
+# UTC (US daylight-saving time), where the first and last hour have no partner.
+HOUR_2_WEEK_PAIRS = 59
 
 MINUTES = {
     "MINUTE": 1,

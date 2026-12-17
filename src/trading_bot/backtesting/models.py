@@ -124,6 +124,9 @@ class Dataset:
     symbol: str
     timeframe: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Finer candles behind synthetic signal candles, for strategies that declare a
+    # ``source_timeframe``. They start with the first signal candle.
+    source_candles: tuple[Candle, ...] = ()
 
 
 def json_value(value):

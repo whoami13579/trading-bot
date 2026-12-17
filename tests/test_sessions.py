@@ -119,7 +119,7 @@ class SessionTests(unittest.TestCase):
                 patch("trading_bot.api.client.datetime") as clock:
             clock.now.return_value = start + timedelta(hours=8)
             self.assertEqual(self.api.getHistoricalPricesList("EURUSD", "HOUR_2", 4), [2, 4, 6, 8])
-        history.assert_called_once_with("EURUSD", "HOUR", 12)
+        history.assert_called_once_with("EURUSD", "HOUR", 20)
 
     def test_read_only_endpoint_wrappers_with_mocked_responses(self):
         for name, arguments, path in (("getServerTime", (), "/time"),

@@ -162,8 +162,8 @@ tb-backtest option must be rejected by that parser or refused by tb-trade.
 | `moving-average` | none; newest 20 one-minute ask opens, decided at each one-minute boundary |
 | `sma` | none; newest 21 one-minute ask opens, SMA 9/21, decided at each one-minute boundary |
 | `hma` | `--hma-period`/`--hma_period` (16), `--time-frame`/`--time_frame` (`MINUTE_30`), `--schedule-time-frame`, `--direction` (`BUY`), `--days` (7; 5 waits for market open) |
-| `ema-hma` | `--long_period` (200; at least 2), `--short_period` (20; at least 1 and below `--long_period`), `--hma_period` (16; at least 2), with max(`--long_period`, 3 × `--hma_period`) at most 999 for native candles or 499 for `HOUR_2`; `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`, `HOUR_2`), `--schedule-time-frame`, `--days` (7) |
-| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, including `HOUR_2`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a minute schedule timeframe or `HOUR_2`), `--schedule-time-frame`, `--hma_period` (20; 2 to 333 for native candles or 2 to 166 for an `HOUR_2` trigger), `--days` (5) |
+| `ema-hma` | `--long_period` (200; at least 2), `--short_period` (20; at least 1 and below `--long_period`), `--hma_period` (16; at least 2), with max(`--long_period`, 3 × `--hma_period`) at most 999 for native candles or 486 for `HOUR_2`; `--time_frame` (`MINUTE_5`; one of `MINUTE`, `MINUTE_5`, `MINUTE_15`, `MINUTE_30`, `HOUR_2`), `--schedule-time-frame`, `--days` (7) |
+| `multiple-hma` | `--long_term` (`HOUR_4`; a candle timeframe up to `DAY`, including `HOUR_2`, a whole multiple of `--short_term`, equal allowed online), `--short_term` (`MINUTE_30`; a minute schedule timeframe or `HOUR_2`), `--schedule-time-frame`, `--hma_period` (20; 2 to 333 for native candles or 2 to 162 for an `HOUR_2` trigger), `--days` (5) |
 
 Every order-capable strategy also accepts the shared execution options:
 `--read-only` (DEMO only), `--cycles N`, `--verbose`, `--no-color`, and the [network recovery](network-recovery.md)
@@ -327,12 +327,20 @@ uv run tb-backtest --strategy multiple-hma --time-frame MINUTE_30 --long-term HO
 uv run tb-backtest --strategy hma --time-frame HOUR_2
 ```
 
-Online, a window of N complete bars needs at least 2 × N + 2 native rows
-to allow for newer hours outside the window. The single request also allows
-one extra row per two requested bars for partial market sessions, capped at
-1,000 native rows. Configurations above 499 completed two-hour candles are
-rejected before authentication. A malformed response, a missing expected pair
-or insufficient completed history skips the decision. Read-only trade probes
+Online, the history must fit one request of at most 1,000 native `HOUR` rows.
+Besides the 2 × N rows of N pairs, the request allows for two newer hours and for
+the two hours that each market closure can leave without a partner: one closure
+for each weekend the window spans and four others, such as holidays. The largest
+window this supports all year is 486 completed two-hour candles, so the HMA
+period is at most 162 and the ema-hma `--long_period` at most 486. Larger
+configurations are rejected before authentication, because no retry could satisfy
+them. Smaller windows request more rows than this minimum where the cap allows it.
+
+A malformed response or a missing expected pair skips the decision. So does a
+history that is too short, with one of two reasons in the log:
+`insufficient_completed_history` means the broker returned fewer rows than
+requested, and `unpaired_source_history` means a full response had more missing
+hours than the request allows for. The window is never shortened. Read-only trade probes
 report the native `HOUR` request. See the
 [aggregation and publication rules](strategy-backtesting.md#synthetic-two-hour-inputs).
 

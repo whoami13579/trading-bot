@@ -12,7 +12,11 @@ unless stated.
   for two-hour primary or trigger inputs.
 - Backtesting accepts `HOUR_2` from provider history and verified snapshots, and
   as the multiple-HMA long-term input. Incomplete pairs are excluded, including
-  at market closures. See [two-hour CLI options](docs/cli.md#synthetic-two-hour-candles).
+  at market closures. With an `HOUR_2` signal, multiple-HMA backtests build the
+  long-term candles from the underlying `HOUR` candles.
+- Online `HOUR_2` windows are limited to 486 completed candles (HMA period 162),
+  which one 1,000-row request can supply in every season. See
+  [two-hour CLI options](docs/cli.md#synthetic-two-hour-candles).
 
 ### Added: colored trading output and `--no-color` (issue #27)
 

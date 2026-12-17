@@ -247,6 +247,18 @@ every aligned slot of both hours. After a weekend, holiday, or trading break,
 the strategy holds the position until the first full expected pair is available.
 Ordinary backtest fills still follow the selected execution model.
 
+With `HOUR_2` as the multiple-hma signal timeframe, two-hour candles alone cannot
+supply a longer vote timeframe. In US daylight-saving time the FX week opens and
+closes at 21:00 UTC, so its first and last hour have no pair, although the
+broker's own `HOUR_4` and `DAY` candles contain them. The backtest therefore loads
+the native `HOUR` candles, or derives them from the snapshot's 30-minute candles,
+and aggregates both the signal candles and the long-term candles from them. The
+long-term history starts with the first signal candle of the decision window and
+ends at the decision, as for other signal timeframes. The hourly coverage is
+audited separately, so a missing session-edge hour is refused without
+`--allow-data-gaps` for downloaded data. The report records these candles and
+their fingerprint under `data.signal_source`.
+
 ### 3. Not simulated (all order-capable strategies)
 
 - **LIVE limits.** A LIVE run stops at `--max-orders` (default: one opening order

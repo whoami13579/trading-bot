@@ -7,10 +7,13 @@ reads, then applies the same rule functions that the online strategy calls
 receive the current simulated direction. Nothing here touches a broker.
 """
 
-from dataclasses import dataclass
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from trading_bot.strategies import signals
 from trading_bot.strategies.indicators import MULTIPLE_HISTORY, hma_signal
 from .calendar import completed_groups
+from .models import DataError
 from .timeframes import HOUR_2, MINUTES, duration, floor_time
 
 
@@ -126,10 +129,13 @@ class MultipleHmaStrategy:
     completed ``long_term`` candles and the HMA slope of the signal timeframe.
 
     The long-term candles are aggregated from the completed signal-timeframe
-    candles in the window. Only buckets that had fully closed by the decision
-    time, with no missing constituent, are used. Until 210 such buckets exist,
-    no decision is made and the current position is held, as the online strategy
-    skips a cycle with fewer than 210 completed long-term broker candles.
+    candles in the window. HOUR_2 signal candles omit hours without a partner at
+    session edges, so their long-term candles are aggregated from the HOUR candles
+    behind them instead (``with_source``), over the same window. Only buckets that
+    had fully closed by the decision time, with no missing constituent, are used.
+    Until 210 such buckets exist, no decision is made and the current position is
+    held, as the online strategy skips a cycle with fewer than 210 completed
+    long-term broker candles.
     Online reads native long-term candles or pairs native HOUR candles for HOUR_2.
     Both paths require the latest expected pair when using HOUR_2.
     """
@@ -138,6 +144,7 @@ class MultipleHmaStrategy:
     long_term: str = signals.MULTIPLE_HMA_LONG_TERM
     time_frame: str = signals.MULTIPLE_HMA_SHORT_TERM
     name: str = "Multiple HMA"
+    source: tuple = field(default=(), repr=False)
     position_aware = True
 
     def __post_init__(self):
@@ -150,6 +157,24 @@ class MultipleHmaStrategy:
                 f"--long-term {self.long_term} must be a whole multiple, at least twice, "
                 f"of the signal --time-frame {self.time_frame}"
             )
+
+    @property
+    def source_timeframe(self):
+        """The finer candles the long-term input needs, or None for the signal candles."""
+        return "HOUR" if self.time_frame == HOUR_2 else None
+
+    def with_source(self, candles):
+        """This strategy with the completed HOUR candles behind its HOUR_2 signals."""
+        return replace(self, source=tuple(candles))
+
+    @cached_property
+    def _source_groups(self):
+        # A group's members and close are fixed once it ends, so selecting groups by
+        # end time at each decision is the same as aggregating up to that decision.
+        groups = completed_groups(self.source, self.long_term, as_of=self.source[-1].end)
+        starts = [floor_time(members[0].timestamp, self.long_term) for members in groups]
+        return (starts, [start + duration(self.long_term) for start in starts],
+                _ask_closes(members[-1] for members in groups))
 
     @property
     def ratio(self):
@@ -169,6 +194,15 @@ class MultipleHmaStrategy:
         """Closes of the newest 210 complete long-term candles: each bucket's close
         is the close of its last constituent, as in the OHLC aggregation."""
         as_of = candles[-1].end
+        if self.source_timeframe:
+            if not self.source or self.source[-1].end < as_of:
+                raise DataError(
+                    f"{HOUR_2} signals need their completed {self.source_timeframe} candles "
+                    f"to build {self.long_term} candles"
+                )
+            starts, ends, closes = self._source_groups
+            first = bisect_left(starts, candles[0].timestamp)
+            return closes[first:bisect_right(ends, as_of)][-MULTIPLE_HISTORY:]
         groups = completed_groups(candles, self.long_term, as_of=as_of)
         if self.long_term == HOUR_2:
             expected = floor_time(as_of, HOUR_2) - duration(HOUR_2)
