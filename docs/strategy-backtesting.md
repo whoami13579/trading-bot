@@ -220,6 +220,45 @@ allowed. hma keeps its previous selection rule.
 A completed candle's close is the broker's at the time of the read (+2 s); a tick
 published later for that interval is not seen, as for hma (follow-up: issue #17).
 
+#### Synthetic two-hour inputs
+
+Online and historical aggregation use the same UTC intervals. Each pair opens
+at the first hour's open, sets its high and low from the extrema of both hours,
+and closes at the second hour's close. For Capital.com and Dukascopy this is
+calculated independently for the bid and ask. The Capital.com reader requires
+complete, valid bid and ask OHLC for both hours. Yahoo supplies indicative OHLC.
+Capital.com documents the `lastTradedVolume` response field without specifying
+whether it can be summed across candles, so two-hour bars leave volume absent.
+[Capital.com historical-price reference](https://open-api.capital.com/#tag/Prices)
+
+A decision can use a pair only after both hours have ended and the source candles
+are present at the read. If a source hour arrives late, the current cycle skips
+and a later scheduled cycle can use the pair if it is still the expected one.
+An already published hour can still be revised by the broker. The
+[publication latency study](../research/candle-publication-latency/RECOMMENDATION.md)
+covers that issue. Historical providers supply final observations and lack
+Capital.com publication timestamps, so ordinary backtests model availability at
+interval close. Identical source observations at the same cutoff yield identical
+two-hour candles.
+
+With `HOUR_2` as the multiple-hma long-term input, the historical strategy also
+requires the expected pair at each decision. A finer signal stream must cover
+every aligned slot of both hours. After a weekend, holiday, or trading break,
+the strategy holds the position until the first full expected pair is available.
+Ordinary backtest fills still follow the selected execution model.
+
+With `HOUR_2` as the multiple-hma signal timeframe, two-hour candles alone cannot
+supply a longer vote timeframe. In US daylight-saving time the FX week opens and
+closes at 21:00 UTC, so its first and last hour have no pair, although the
+broker's own `HOUR_4` and `DAY` candles contain them. The backtest therefore loads
+the native `HOUR` candles, or derives them from the snapshot's 30-minute candles,
+and aggregates both the signal candles and the long-term candles from them. The
+long-term history starts with the first signal candle of the decision window and
+ends at the decision, as for other signal timeframes. The hourly coverage is
+audited separately, so a missing session-edge hour is refused without
+`--allow-data-gaps` for downloaded data. The report records these candles and
+their fingerprint under `data.signal_source`.
+
 ### 3. Not simulated (all order-capable strategies)
 
 - **LIVE limits.** A LIVE run stops at `--max-orders` (default: one opening order

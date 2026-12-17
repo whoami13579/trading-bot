@@ -23,7 +23,8 @@ from datetime import datetime, timedelta, timezone
 import logging
 import math
 
-from trading_bot.backtesting.timeframes import MINUTES
+from trading_bot.backtesting.models import Candle, DataError, OHLC, utc
+from trading_bot.backtesting.timeframes import HOUR_2, MINUTES, duration, floor_time, resample
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +54,73 @@ def _skip(reason, timeframe, boundary, latest=None):
 def _aligned(start, seconds):
     stamp = start.timestamp()
     return stamp == int(stamp) and int(stamp) % seconds == 0
+
+
+def hour_two_candles(payload, symbol, boundary):
+    """Aggregate the native HOUR rows visible in this response by the cycle cutoff."""
+    boundary = utc(boundary)
+    step = duration("HOUR")
+    try:
+        rows = payload["prices"]
+        if not isinstance(rows, list):
+            raise TypeError
+        candles = []
+        for row in rows:
+            start = _start(row)
+            if start + step > boundary:
+                continue
+            if candles and start <= candles[-1].timestamp:
+                raise DataError("Duplicate or unordered hourly history")
+            fields = ("openPrice", "highPrice", "lowPrice", "closePrice")
+            sides = [[row[field][side] for field in fields] for side in ("bid", "ask")]
+            if not all(type(value) in (int, float) and math.isfinite(value)
+                       for side in sides for value in side):
+                raise DataError("Non-numeric hourly quote")
+            bid, ask = (OHLC(*side) for side in sides)
+            # The API does not specify whether lastTradedVolume is additive.
+            candles.append(Candle(start, ask, symbol, "HOUR", "capital", bid, ask))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        raise DataError("Invalid native HOUR history for HOUR_2") from None
+    return resample(candles, HOUR_2, completed_before=boundary)
+
+
+def hour_two_closes(payload, symbol, boundary, count, *, requested=None):
+    """Ask closes of the newest ``count`` complete pairs, or None to skip the cycle.
+
+    ``requested`` is the number of HOUR rows asked for. It separates a broker history
+    that is still too short from a full response with too many unpaired hours.
+    """
+    try:
+        candles = hour_two_candles(payload, symbol, boundary)
+    except DataError:
+        return _skip("invalid_candle_data", HOUR_2, boundary)
+    latest = candles[-1].timestamp if candles else None
+    if latest != expected_start(HOUR_2, boundary):
+        return _skip("expected_candle_missing", HOUR_2, boundary, latest)
+    if len(candles) < count:
+        received = len(payload["prices"])
+        if requested is not None and received >= requested:
+            _LOGGER.warning(
+                "Scheduled cycle skipped reason=unpaired_source_history timeframe=%s "
+                "completed_candles=%d required=%d source_rows=%d; more HOUR candles are "
+                "missing than the request allows for; no signal or order for this boundary",
+                HOUR_2, len(candles), count, received,
+            )
+            return None
+        return _insufficient_history(HOUR_2, boundary, len(candles), count)
+    _LOGGER.debug("Completed candles selected timeframe=%s boundary_utc=%s "
+                  "latest_completed_utc=%s used=%d", HOUR_2, _iso(boundary), _iso(latest), count)
+    return [float(c.ask.close) for c in candles[-count:]]
+
+
+def _insufficient_history(timeframe, boundary, available, count):
+    _LOGGER.warning(
+        "Scheduled cycle skipped reason=insufficient_completed_history timeframe=%s "
+        "completed_candles=%d required=%d; no signal or order for this boundary",
+        timeframe, available, count,
+    )
+    _LOGGER.debug("Insufficient completed history boundary_utc=%s", _iso(boundary))
+    return None
 
 
 def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int | None = None,
@@ -102,13 +170,7 @@ def completed_closes(payload, timeframe: str, boundary: datetime, *, count: int 
         return _skip("expected_candle_missing", timeframe, boundary, latest)
     if count is not None:
         if len(completed) < count:
-            _LOGGER.warning(
-                "Scheduled cycle skipped reason=insufficient_completed_history timeframe=%s "
-                "completed_candles=%d required=%d; no signal or order for this boundary",
-                timeframe, len(completed), count,
-            )
-            _LOGGER.debug("Insufficient completed history boundary_utc=%s", _iso(boundary))
-            return None
+            return _insufficient_history(timeframe, boundary, len(completed), count)
         completed = completed[-count:]
     if aligned and not all(_aligned(start, seconds) for start, _ in completed):
         return _skip("misaligned_candle_data", timeframe, boundary, latest)
@@ -129,9 +191,7 @@ def expected_start(timeframe: str, boundary: datetime) -> datetime:
     and 04:00 for HOUR_4 (the 08:00 candle completes at 12:00). ``completed_closes``
     requires exactly this candle with ``aligned=True``.
     """
-    seconds = MINUTES[timeframe] * 60
-    stamp = int(boundary.astimezone(timezone.utc).timestamp())
-    return datetime.fromtimestamp(stamp - stamp % seconds - seconds, timezone.utc)
+    return floor_time(boundary.astimezone(timezone.utc), timeframe) - duration(timeframe)
 
 
 def newest_opens(payload, count: int):

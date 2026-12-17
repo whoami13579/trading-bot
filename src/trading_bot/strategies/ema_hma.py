@@ -18,8 +18,8 @@ no decision and no order, and an open position is neither closed nor changed.
 Misaligned candle timestamps skip the cycle too (strict alignment).
 
 The periods follow the backtest's rules and the history must fit one Capital.com
-price request (``max(long_period, 3 * hma_period) + 1`` <= 1000); both are checked
-before authentication.
+price request. The limit is 999 completed native candles or 486 completed
+``HOUR_2`` candles. Both are checked before authentication.
 """
 
 from trading_bot.config.trading_config import (
@@ -29,8 +29,9 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
+from trading_bot.backtesting.timeframes import HOUR_2
 from trading_bot.strategies.indicators import (
-    check_completed_history, completed_history, completed_history_request,
+    check_completed_history, completed_history, completed_history_probe,
 )
 from trading_bot.strategies import signals
 import argparse
@@ -59,19 +60,28 @@ def main() -> None:
     add_trading_arguments(parser)
     parser.add_argument("--long_period", type=int,
                         help=f"EMA long period (default {DEFAULT_LONG_PERIOD}); "
-                             "max(long_period, 3 x hma_period) must be at most 999")
+                             "max(long_period, 3 x hma_period) must be at most 999 "
+                             "(486 for HOUR_2)")
     parser.add_argument("--short_period", type=int,
                         help=f"EMA short period, below --long_period (default {DEFAULT_SHORT_PERIOD})")
     parser.add_argument("--hma_period", type=int,
                         help=f"HMA period, at least 2 (default {DEFAULT_HMA_PERIOD})")
     parser.add_argument("--days", type=int)
-    parser.add_argument("--time_frame", type=str)
+    candle_timeframes = (*SCHEDULE_TIMEFRAMES, HOUR_2)
+    parser.add_argument("--time_frame", type=str, metavar="TIMEFRAME",
+                        help=f"Candle timeframe ({', '.join(candle_timeframes)}); "
+                             "HOUR_2 requires --schedule-time-frame")
+    parser.add_argument("--schedule-time-frame", choices=SCHEDULE_TIMEFRAMES,
+                        help="Override the polling schedule independently of candle duration")
     add_execution_arguments(parser)
 
     args = parser.parse_args()
     check_execution_arguments(parser, args)
-    if args.time_frame and args.time_frame not in SCHEDULE_TIMEFRAMES:
-        parser.error(f"--time_frame must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
+    if args.time_frame and args.time_frame not in candle_timeframes:
+        parser.error(f"--time_frame must be one of {', '.join(candle_timeframes)}")
+    TIME_FRAME: str = args.time_frame or DEFAULT_TIME_FRAME
+    if TIME_FRAME == HOUR_2 and not args.schedule_time_frame:
+        parser.error("HOUR_2 requires --schedule-time-frame for online execution")
     HMA_PERIOD: int = DEFAULT_HMA_PERIOD if args.hma_period is None else args.hma_period
     LONG_PERIOD: int = DEFAULT_LONG_PERIOD if args.long_period is None else args.long_period
     SHORT_PERIOD: int = DEFAULT_SHORT_PERIOD if args.short_period is None else args.short_period
@@ -81,7 +91,8 @@ def main() -> None:
         parser.error(f"invalid --long_period/--short_period/--hma_period: {error}")
     HISTORY: int = signals.ema_hma_history(LONG_PERIOD, HMA_PERIOD)
     try:
-        check_completed_history(HISTORY, "ema-hma max(--long_period, 3 x --hma_period)")
+        check_completed_history(HISTORY, "ema-hma max(--long_period, 3 x --hma_period)",
+                                time_frame=TIME_FRAME)
     except ValueError as error:
         parser.error(f"{error}; use a smaller --long_period or --hma_period")
     network_policies(args)  # Validated before authentication.
@@ -89,7 +100,6 @@ def main() -> None:
     SYMBOL = args.symbol
 
     DAYS: int = args.days or DEFAULT_DAYS
-    TIME_FRAME: str = args.time_frame or DEFAULT_TIME_FRAME
 
     from trading_bot.execution.single_position import SinglePositionStrategy, run
 
@@ -103,9 +113,9 @@ def main() -> None:
 
     strategy = SinglePositionStrategy(
         key="ema-hma", symbol=SYMBOL, size=QUANTITY,
-        schedule=timeframe_to_minutes(TIME_FRAME),
+        schedule=timeframe_to_minutes(args.schedule_time_frame or TIME_FRAME),
         signal=signal, target=target,
-        probes=((TIME_FRAME, completed_history_request(HISTORY)),),  # The signal's single read.
+        probes=(completed_history_probe(TIME_FRAME, HISTORY),),
         days=DAYS,
         label=f"EMA({SHORT_PERIOD}/{LONG_PERIOD}) + HMA({HMA_PERIOD}) | {TIME_FRAME}",
         format_signal=lambda value: f"EMA trend {value[0]} | HMA trigger {value[1]}",

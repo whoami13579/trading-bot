@@ -189,13 +189,15 @@ def load(plan: Plan):
     # A strategy may load more history than it strictly needs (automatic grid
     # bounds); a shortfall beyond its minimum is then reported by the strategy.
     required = getattr(plan.strategy, "minimum_history", None)
+    source_timeframe = getattr(plan.strategy, "source_timeframe", None)
     if plan.data_source == "snapshot":
         # Research windows decide first at the first scored close, so one fewer
         # prior bar suffices; continuous mode primes the first scored open.
         if required is None:
             required = warmup - 1 if plan.execution.name == "research" else warmup
         return load_snapshot(r.snapshot, r.symbol, plan.time_frame, plan.start, plan.end,
-                             warmup, required_warmup=required)
+                             warmup, required_warmup=required,
+                             source_timeframe=source_timeframe)
     return load_history(
         plan.data_source,
         r.symbol,
@@ -207,12 +209,13 @@ def load(plan: Plan):
         allow_gaps=r.allow_data_gaps,
         now=plan.now,
         required_warmup=required,
+        source_timeframe=source_timeframe,
     )
 
 
 def configuration_record(plan: Plan, dataset):
     """Everything that determines a result; its hash identifies a reproducible run."""
-    return {
+    record = {
         "strategy": plan.adapter.key,
         "parameters": plan.adapter.values(plan.strategy),
         "symbol": plan.request.symbol,
@@ -225,6 +228,9 @@ def configuration_record(plan: Plan, dataset):
         "allow_data_gaps": plan.request.allow_data_gaps,
         "data_sha256": dataset.metadata.get("data_sha256"),
     }
+    if dataset.source_candles:
+        record["source_data_sha256"] = dataset.metadata["signal_source"]["data_sha256"]
+    return record
 
 
 def execute(plan: Plan, dataset=None):
@@ -238,7 +244,10 @@ def execute(plan: Plan, dataset=None):
             plan.specification, plan.start, plan.end,
             dataset_sha256=dataset.metadata.get("snapshot_candles_sha256"),
             allow=plan.request.allow_holdout_overlap))
-    result, stats = plan.execution.simulate(dataset.candles, plan.strategy, plan.start,
+    strategy = plan.strategy
+    if dataset.source_candles:
+        strategy = strategy.with_source(dataset.source_candles)
+    result, stats = plan.execution.simulate(dataset.candles, strategy, plan.start,
                                             plan.end)
     record = configuration_record(plan, dataset)
     record.update(plan.execution.reproducibility(result))

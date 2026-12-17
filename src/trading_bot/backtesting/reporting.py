@@ -17,6 +17,7 @@ TIMEFRAME_LABELS = {
     "MINUTE_15": "15m",
     "MINUTE_30": "30m",
     "HOUR": "1H",
+    "HOUR_2": "2H",
     "HOUR_4": "4H",
     "DAY": "1D",
 }

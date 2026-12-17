@@ -23,9 +23,9 @@ candles have completed, the cycle is skipped: no decision and no order, and an o
 position is neither closed nor changed. Misaligned candle timestamps skip the cycle
 too (strict alignment).
 
-``--hma_period`` must be at least 2 and its history fit one Capital.com price request
-(``3 * hma_period + 1`` <= 1000, so ``hma_period`` <= 333); checked before
-authentication.
+``--hma_period`` must be at least 2. The trigger history must fit one Capital.com
+price request, allowing periods through 333 for a native trigger and 162 for
+``HOUR_2``. This is checked before authentication.
 
 Timeframes: ``--long_term`` must be a whole multiple of ``--short_term``. Online,
 equal timeframes are accepted (backward compatible); the backtest requires at least
@@ -40,9 +40,9 @@ from trading_bot.config.trading_config import (
     create_trading_api,
     network_policies,
 )
-from trading_bot.backtesting.timeframes import MINUTES
+from trading_bot.backtesting.timeframes import HOUR_2, MINUTES
 from trading_bot.strategies.indicators import (
-    MULTIPLE_HISTORY, check_completed_history, completed_history, completed_history_request,
+    MULTIPLE_HISTORY, check_completed_history, completed_history, completed_history_probe,
 )
 from trading_bot.strategies import signals
 import argparse
@@ -70,21 +70,29 @@ def main() -> None:
     add_trading_arguments(parser)
     parser.add_argument("--long_term", type=str,
                         help=f"long-term vote timeframe (default {DEFAULT_LONG_TERM}): a whole multiple "
-                             "of --short_term, up to DAY. Equal timeframes run online but cannot be "
+                             "of --short_term, up to DAY, including synthetic HOUR_2. "
+                             "Equal timeframes run online but cannot be "
                              "backtested (the backtest needs at least twice --short_term)")
     parser.add_argument("--hma_period", type=int,
-                        help=f"HMA trigger period, 2 to 333 (default {DEFAULT_HMA_PERIOD})")
+                        help=f"HMA trigger period, 2 to 333 (2 to 162 for HOUR_2; "
+                             f"default {DEFAULT_HMA_PERIOD})")
     parser.add_argument("--short_term", type=str,
-                        help=f"trigger and schedule timeframe (default {DEFAULT_SHORT_TERM})")
+                        help=f"trigger timeframe (default {DEFAULT_SHORT_TERM}); "
+                             "HOUR_2 requires --schedule-time-frame")
+    parser.add_argument("--schedule-time-frame", choices=SCHEDULE_TIMEFRAMES,
+                        help="Override the polling schedule independently of the trigger timeframe")
     parser.add_argument("--days", type=int)
     add_execution_arguments(parser)
 
     args = parser.parse_args()
     check_execution_arguments(parser, args)
-    if args.short_term and args.short_term not in SCHEDULE_TIMEFRAMES:
-        parser.error(f"--short_term must be one of {', '.join(SCHEDULE_TIMEFRAMES)}")
+    short_timeframes = (*SCHEDULE_TIMEFRAMES, HOUR_2)
+    if args.short_term and args.short_term not in short_timeframes:
+        parser.error(f"--short_term must be one of {', '.join(short_timeframes)}")
     # Completion needs a known candle duration, aligned with the short-term boundaries.
     short, long_ = args.short_term or DEFAULT_SHORT_TERM, args.long_term or DEFAULT_LONG_TERM
+    if short == HOUR_2 and not args.schedule_time_frame:
+        parser.error("HOUR_2 requires --schedule-time-frame for online execution")
     if long_ not in MINUTES:
         parser.error(f"--long_term must be one of {', '.join(MINUTES)}")
     if MINUTES[long_] < MINUTES[short] or MINUTES[long_] % MINUTES[short]:
@@ -96,10 +104,12 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
     try:
-        check_completed_history(HMA_PERIOD * 3, "the multiple-hma trigger (3 x --hma_period)")
+        check_completed_history(HMA_PERIOD * 3, "the multiple-hma trigger (3 x --hma_period)",
+                                time_frame=short)
     except ValueError as error:
-        parser.error(f"{error}; use --hma_period 333 or less")
-    check_completed_history(MULTIPLE_HISTORY, "the multiple-hma long-term vote")  # Fixed: 211.
+        suggestion = "162" if short == HOUR_2 else "333"
+        parser.error(f"{error}; use --hma_period {suggestion} or less")
+    check_completed_history(MULTIPLE_HISTORY, "the multiple-hma long-term vote", time_frame=long_)
     network_policies(args)  # Validated before authentication.
     QUANTITY = args.size
     SYMBOL = args.symbol
@@ -123,10 +133,10 @@ def main() -> None:
 
     strategy = SinglePositionStrategy(
         key="multiple-hma", symbol=SYMBOL, size=QUANTITY,
-        schedule=timeframe_to_minutes(SHORT_TERM),
+        schedule=timeframe_to_minutes(args.schedule_time_frame or SHORT_TERM),
         signal=signal, target=target,
-        probes=((LONG_TERM, completed_history_request(MULTIPLE_HISTORY)),
-                (SHORT_TERM, completed_history_request(HMA_PERIOD * 3))),
+        probes=(completed_history_probe(LONG_TERM, MULTIPLE_HISTORY),
+                completed_history_probe(SHORT_TERM, HMA_PERIOD * 3)),
         days=DAYS,
         label=f"Multiple-HMA | 13-indicator vote: {LONG_TERM} | HMA({HMA_PERIOD}): {SHORT_TERM}",
         format_signal=lambda value: f"Vote {value[0]} | HMA trigger {value[1]}",

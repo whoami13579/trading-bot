@@ -416,7 +416,7 @@ class MultipleHmaMigrationTests(AgreementStrategyTests):
 
     def test_long_term_timeframe_is_validated_before_authentication(self):
         # Completion needs a known duration that is a whole multiple of the short term.
-        for argv in (["--long_term", "HOUR_2"], ["--long_term", "WEEK"],
+        for argv in (["--long_term", "WEEK"],
                      ["--long_term", "MINUTE_5"], ["--long_term", "MINUTE_15", "--short_term", "MINUTE_30"]):
             with self.subTest(argv=argv):
                 raised, factory, _ = run_main(multiple_hma, argv, Mock(), [])

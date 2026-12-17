@@ -4,12 +4,18 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from .models import Candle, DataError, OHLC, utc
 
+HOUR_2 = "HOUR_2"
+# Complete UTC pairs in a regular 120-hour FX week that opens and closes at 21:00
+# UTC (US daylight-saving time), where the first and last hour have no partner.
+HOUR_2_WEEK_PAIRS = 59
+
 MINUTES = {
     "MINUTE": 1,
     "MINUTE_5": 5,
     "MINUTE_15": 15,
     "MINUTE_30": 30,
     "HOUR": 60,
+    HOUR_2: 120,
     "HOUR_4": 240,
     "DAY": 1440,
 }
@@ -62,21 +68,37 @@ def aggregate(series):
     )
 
 
-def resample(candles, timeframe: str, *, completed_before: datetime):
-    candles = normalize(candles, completed_before=completed_before)
+def _groups(candles, timeframe, completed_before):
     if not candles:
-        return ()
-    if duration(timeframe) < duration(candles[0].timeframe) or duration(
-        timeframe
-    ) % duration(candles[0].timeframe):
+        return
+    step = duration(candles[0].timeframe)
+    size = duration(timeframe)
+    if size < step or size % step:
         raise DataError("Cannot upsample or use incompatible candle intervals")
+    cutoff = utc(completed_before)
     groups = defaultdict(list)
     for candle in candles:
         groups[floor_time(candle.timestamp, timeframe)].append(candle)
-    result = []
     for stamp, group in sorted(groups.items()):
-        if stamp + duration(timeframe) > utc(completed_before):
+        if stamp + size > cutoff:
             continue
+        # Normalization leaves unique aligned slots, so this count proves that
+        # both UTC hours contain every required slot, even with finer input.
+        if timeframe == HOUR_2 and len(group) != size // step:
+            continue
+        yield stamp, group
+
+
+def hour_two_groups(candles, *, completed_before: datetime):
+    """Complete UTC pairs, also from finer observations that cover both full hours."""
+    candles = normalize(candles, completed_before=completed_before)
+    return tuple(tuple(group) for _, group in _groups(candles, HOUR_2, completed_before))
+
+
+def resample(candles, timeframe: str, *, completed_before: datetime):
+    candles = normalize(candles, completed_before=completed_before)
+    result = []
+    for stamp, group in _groups(candles, timeframe, completed_before):
         first = group[0]
         result.append(
             Candle(

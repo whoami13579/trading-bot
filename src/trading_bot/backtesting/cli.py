@@ -272,7 +272,7 @@ def build_parser():
         dest="time_frame",
         choices=MINUTES,
         default=None,
-        help="Completed UTC candle timeframe (default: strategy default)",
+        help="Completed UTC candle timeframe; HOUR_2 pairs full UTC hours (strategy default if omitted)",
     )
     _common_arguments(
         parser, sources=DATA_SOURCES, source_default=None, lookback_default=None
