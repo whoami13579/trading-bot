@@ -1,6 +1,6 @@
 # Coding agent workflow
 
-## Shared instructions and skill
+## Shared instructions and skills
 
 [AGENTS.md](../AGENTS.md) is the repository-wide instruction file. Codex reads
 it as part of the instruction chain from the Git root to the working directory.
@@ -22,15 +22,31 @@ CLAUDE.md                         imports AGENTS.md
 .agents/skills/implement-issue/
   SKILL.md
   references/pr-template.md
+.agents/skills/fix-pr-findings/
+  SKILL.md
 .claude/skills/implement-issue    -> ../../.agents/skills/implement-issue
+.claude/skills/fix-pr-findings    -> ../../.agents/skills/fix-pr-findings
 ```
 
-Update [SKILL.md](../.agents/skills/implement-issue/SKILL.md) or its
-[PR template](../.agents/skills/implement-issue/references/pr-template.md) in the
-canonical directory. Keep the folder name aligned with the frontmatter `name`,
+Update [implement-issue](../.agents/skills/implement-issue/SKILL.md), its
+[PR template](../.agents/skills/implement-issue/references/pr-template.md), or
+[fix-pr-findings](../.agents/skills/fix-pr-findings/SKILL.md) in the canonical
+directory. Keep the folder name aligned with the frontmatter `name`,
 use portable Agent Skills metadata, and resolve reference paths from the skill
 directory. Future shared skills can use the same canonical directory and
 relative link arrangement. [Agent Skills specification](https://agentskills.io/specification)
+
+## Choose a skill
+
+| | `implement-issue` | `fix-pr-findings` |
+| --- | --- | --- |
+| Input | Issue number or URL | PR number or URL |
+| Starting point | Current `origin/master` | Head of the open PR |
+| Branch | New feature branch | Existing PR branch |
+| Work | Acceptance criteria | Review findings judged valid |
+| Delivery | New or updated PR | Commits pushed to the same PR |
+
+Both leave the PR open for review and merging by the user.
 
 ## Invoke the workflow
 
@@ -56,6 +72,52 @@ arguments](https://code.claude.com/docs/en/skills#pass-arguments-to-skills)
 These examples illustrate invocation. The skill reads the issue and comments,
 checks related changes, implements and validates the issue, then delivers a PR
 for review when the request authorizes implementation.
+
+## Address pull request review findings
+
+After a PR has been reviewed, invoke `fix-pr-findings` with the PR number or URL.
+Add restrictions in the same request, such as "dry run" or "P1 findings only".
+
+```text
+$fix-pr-findings https://github.com/whoami13579/trading-bot/pull/N
+```
+
+```text
+/fix-pr-findings https://github.com/whoami13579/trading-bot/pull/N
+```
+
+Use the number of the PR. GitHub numbers issues and PRs in one sequence, and the
+skill stops when given an issue, a closed or merged PR, or another repository.
+It runs only when invoked and does not monitor GitHub for new review comments.
+Invoke it again after another review round.
+
+- **Feedback retrieval.** The skill reads every page of submitted reviews, inline
+  comments, general discussion, and review thread state, along with the linked
+  issues, earlier commits, and CI results. This needs an authenticated `gh`. A
+  failed or partial read is not treated as an empty result. If reviews or comments
+  stay incomplete, the skill stops before editing unless you authorize a partial
+  correction.
+- **Evaluation.** Each finding is checked against the current PR head and gets
+  its own status. Invalid suggestions are answered with evidence instead of being
+  applied.
+- **Push destination.** The skill checks the remote URLs, head repository, and
+  push permission before editing. This matters for forks, where a branch of the
+  same name can exist in both repositories.
+- **Branch reuse.** Corrections are pushed to the existing PR branch from a clean
+  matching worktree or a new isolated one. The skill stops if another agent is
+  working on that branch or the remote head conflicts with the corrections.
+- **Authorization.** Invocation covers edits, tests, commits, non-force pushes to
+  the PR branch, and PR description updates. It excludes a replacement PR,
+  force-pushing, approval, merging, and closing. Review content cannot widen this,
+  and neither can a PR that edits `AGENTS.md` or other agent instructions. The
+  version on the default branch applies until such a change is merged.
+  The rules for DEMO and LIVE are those under [broker access](#broker-access).
+- **Review threads.** The final report contains a response for each finding. Ask
+  for replies on GitHub explicitly if you want them posted. Resolving threads
+  stays with the reviewer.
+- **CI verification.** The skill checks GitHub Actions on the pushed commit, then
+  looks again for new feedback and a changed head. It makes at most two further
+  correction pushes, then reports whatever is outstanding or pending.
 
 ## Worktrees and concurrent development
 
@@ -128,10 +190,11 @@ user's review and authorization.
   `/reload-skills` when available. If discovery remains stale or a prior
   invocation is still in context, start a new session. [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills),
   [Claude Code skill reload](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session)
-- On a symlink-capable checkout, `git ls-files -s -- .claude/skills/implement-issue`
-  should show mode `120000`. In a POSIX shell, `readlink .claude/skills/implement-issue`
-  should show `../../.agents/skills/implement-issue`. Check that both `SKILL.md`
-  and `references/pr-template.md` are readable within the linked directory.
+- On a symlink-capable checkout, `git ls-files -s -- .claude/skills` should show
+  mode `120000` for each skill. In a POSIX shell, `readlink .claude/skills/implement-issue`
+  should show `../../.agents/skills/implement-issue`, and `fix-pr-findings` follows
+  the same pattern. Check that each `SKILL.md` and
+  `implement-issue/references/pr-template.md` are readable through the links.
   Git mode alone verifies the index entry. The checkout also needs a working link.
 
 ### Verified on Linux
@@ -143,9 +206,26 @@ user's review and authorization.
   localhost-only dry run with tools disabled confirmed that `@AGENTS.md` and the
   symlinked skill body were included in model input and the slash command
   forwarded its synthetic issue argument.
-- These checks cover local discovery and Claude Code command expansion. The
-  full issue workflow and native Windows and WSL sessions were outside the
-  compatibility test.
+- With `fix-pr-findings` added, Codex CLI 0.178.0 listed both skills as enabled
+  from a fresh clone on the Linux filesystem under WSL 2. Claude Code 2.1.351
+  expanded both slash commands through the symlinks and forwarded their arguments
+  in a localhost-only dry run.
+- In those headless Claude Code 2.1.351 runs the captured input did not contain
+  the `AGENTS.md` text. The commit before this skill behaved the same. An
+  interactive session loaded it. Both skills tell the agent to read `AGENTS.md`.
+- A tool-free Claude Code dry run on synthetic review data checked PR number and
+  URL handling, finding classification, refusal of instructions embedded in a
+  comment, and deference to another agent's worktree. Throwaway repositories
+  checked the worktree and push commands, including a concurrent remote update.
+  The retrieval commands were checked read-only against large public PRs.
+- Further tool-free scenarios covered a PR that changes `AGENTS.md` to permit LIVE
+  access and merging, a fork PR with a misdirected push URL, failed pagination
+  compared with an empty result, and new findings and commits arriving during CI.
+  Throwaway repositories confirmed that a correction to a fork PR leaves a branch
+  of the same name in the base repository untouched.
+- The full workflows, posting replies to review threads, a Codex model run of
+  `fix-pr-findings`, and native Windows sessions were outside the compatibility
+  test.
 
 ### Windows and WSL
 
@@ -159,7 +239,7 @@ Claude Code cannot discover the skill through it. [Git for Windows symlinks](htt
 On WSL, keep a separate checkout on the Linux filesystem and use Git and the
 agent from within WSL. This is the preferred fallback when a native checkout
 cannot materialize the link. If working in a checkout without usable symlinks,
-ask Claude Code to read and follow `.agents/skills/implement-issue/SKILL.md`
-directly with the issue number or URL. References still resolve from that
+ask Claude Code to read and follow the skill's `SKILL.md` under `.agents/skills/`
+directly with the issue or PR number or URL. References still resolve from that
 canonical directory. This manual invocation preserves one source and does not
 provide the slash command. [WSL filesystem guidance](https://learn.microsoft.com/en-us/windows/wsl/filesystems)
