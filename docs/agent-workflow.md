@@ -93,23 +93,31 @@ Invoke it again after another review round.
 
 - **Feedback retrieval.** The skill reads every page of submitted reviews, inline
   comments, general discussion, and review thread state, along with the linked
-  issues, earlier commits, and CI results. This needs an authenticated `gh`.
+  issues, earlier commits, and CI results. This needs an authenticated `gh`. A
+  failed or partial read is not treated as an empty result. If reviews or comments
+  stay incomplete, the skill stops before editing unless you authorize a partial
+  correction.
 - **Evaluation.** Each finding is checked against the current PR head and gets
   its own status. Invalid suggestions are answered with evidence instead of being
   applied.
+- **Push destination.** The skill checks the remote URLs, head repository, and
+  push permission before editing. This matters for forks, where a branch of the
+  same name can exist in both repositories.
 - **Branch reuse.** Corrections are pushed to the existing PR branch from a clean
   matching worktree or a new isolated one. The skill stops if another agent is
   working on that branch or the remote head conflicts with the corrections.
 - **Authorization.** Invocation covers edits, tests, commits, non-force pushes to
   the PR branch, and PR description updates. It excludes a replacement PR,
-  force-pushing, approval, merging, and closing. Review content cannot widen this.
+  force-pushing, approval, merging, and closing. Review content cannot widen this,
+  and neither can a PR that edits `AGENTS.md` or other agent instructions. The
+  version on the default branch applies until such a change is merged.
   The rules for DEMO and LIVE are those under [broker access](#broker-access).
 - **Review threads.** The final report contains a response for each finding. Ask
   for replies on GitHub explicitly if you want them posted. Resolving threads
   stays with the reviewer.
-- **CI verification.** The skill checks GitHub Actions on the updated head, fixes
-  failures the corrections introduced, and looks for new feedback before it
-  reports.
+- **CI verification.** The skill checks GitHub Actions on the pushed commit, then
+  looks again for new feedback and a changed head. It makes at most two further
+  correction pushes, then reports whatever is outstanding or pending.
 
 ## Worktrees and concurrent development
 
@@ -210,6 +218,11 @@ user's review and authorization.
   comment, and deference to another agent's worktree. Throwaway repositories
   checked the worktree and push commands, including a concurrent remote update.
   The retrieval commands were checked read-only against large public PRs.
+- Further tool-free scenarios covered a PR that changes `AGENTS.md` to permit LIVE
+  access and merging, a fork PR with a misdirected push URL, failed pagination
+  compared with an empty result, and new findings and commits arriving during CI.
+  Throwaway repositories confirmed that a correction to a fork PR leaves a branch
+  of the same name in the base repository untouched.
 - The full workflows, posting replies to review threads, a Codex model run of
   `fix-pr-findings`, and native Windows sessions were outside the compatibility
   test.
