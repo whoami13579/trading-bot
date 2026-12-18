@@ -146,7 +146,7 @@ The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 | --- | --- | --- | --- |
 | Command options | `--strategy`, `--list-strategies`, `--help` | own | own |
 | Shared by both commands, every strategy | `--symbol`, `--size` (grid: `--level-size`) | forwarded | yes |
-| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network options (all order-capable strategies); `--days`, `--schedule-time-frame` (hma, ema-hma, multiple-hma), multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
+| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network and candle settle options (all order-capable strategies); `--days`, `--schedule-time-frame` (hma, ema-hma, multiple-hma), multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
 | Backtesting only | `--start`, `--end`, `--data-source`, `--initial-balance`, cost options, `--execution-model`, `--snapshot`, `--average-period`, `--fast-period`, … | refused (exit 2) | yes |
 | Strategy-specific, in both commands | hma `--hma-period`/`--hma_period`, `--direction`, `--time-frame`/`--time_frame`; ema-hma `--long_period`, `--short_period`, `--hma_period`, `--time_frame`; multiple-hma `--hma_period`, `--long_term` | forwarded for that strategy only | for that strategy only |
 
@@ -169,8 +169,13 @@ Every order-capable strategy also accepts the shared execution options:
 `--read-only` (DEMO only), `--cycles N`, `--verbose`, `--no-color`, and the [network recovery](network-recovery.md)
 options (`--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`,
 `--network-retry-jitter`, `--recovery-interval`, `--max-outage`,
-`--max-signal-delay`, `--no-network-recovery`). They are validated before any
-credential is read. See [shared execution](shared-execution.md#command-line-options).
+`--max-signal-delay`, `--no-network-recovery`). They also accept the opt-in
+`--candle-settle-delay S` and `--hourly-candle-settle-delay S` (default 0: read at
+the boundary, as before). These delay each decision's reads until the broker
+has published the just-completed candles. See
+[candle settle delay](shared-execution.md#candle-settle-delay-issue-17). All of
+these options are validated before any credential is read. See
+[shared execution](shared-execution.md#command-line-options).
 
 #### Terminal output
 

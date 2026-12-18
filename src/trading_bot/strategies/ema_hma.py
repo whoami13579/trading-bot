@@ -116,6 +116,7 @@ def main() -> None:
         schedule=timeframe_to_minutes(args.schedule_time_frame or TIME_FRAME),
         signal=signal, target=target,
         probes=(completed_history_probe(TIME_FRAME, HISTORY),),
+        candle_timeframes=(TIME_FRAME,),
         days=DAYS,
         label=f"EMA({SHORT_PERIOD}/{LONG_PERIOD}) + HMA({HMA_PERIOD}) | {TIME_FRAME}",
         format_signal=lambda value: f"EMA trend {value[0]} | HMA trigger {value[1]}",

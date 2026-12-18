@@ -61,9 +61,28 @@ def wait_until_targets(
     print(next_run, flush=True)
 
     boundary = target_time.astimezone(timezone.utc)
+    wait_seconds(delay, keepalive=keepalive, poll=poll)
+    return boundary
+
+
+def wait_seconds(
+    delay: float,
+    *,
+    keepalive: Callable[[], object] | None = None,
+    poll: Callable[[], float | None] | None = None,
+    sleep: Callable[[float], object] | None = None,
+) -> None:
+    """Wait ``delay`` seconds, running ``poll`` and ``keepalive`` as ``wait_until_targets`` does.
+
+    ``poll`` is called at once, then again after the number of seconds it returns,
+    until it returns None; ``keepalive`` runs every five minutes. Both must be
+    read-only, and their failures propagate to the caller. ``sleep`` defaults to
+    ``time.sleep``.
+    """
+    sleep = sleep if sleep is not None else time.sleep
     if keepalive is None and poll is None:
-        time.sleep(delay)
-        return boundary
+        sleep(delay)
+        return
     started = time.monotonic()
     deadline = started + delay
     next_keepalive = started + 300 if keepalive is not None else None
@@ -71,13 +90,13 @@ def wait_until_targets(
     while True:
         now = time.monotonic()
         if now >= deadline:
-            return boundary
+            return
         if next_poll is not None and now >= next_poll:
             pause = poll()  # Read-only; never evaluates the strategy between boundaries.
             next_poll = None if pause is None else time.monotonic() + max(0.0, pause)
             continue
         wake = min(t for t in (deadline, next_keepalive, next_poll) if t is not None)
-        time.sleep(max(0.0, wake - now))
+        sleep(max(0.0, wake - now))
         if next_keepalive is not None and next_keepalive <= (now := time.monotonic()) < deadline:
             keepalive()  # Read-only session/account validation; failures propagate to the caller.
             next_keepalive = time.monotonic() + 300

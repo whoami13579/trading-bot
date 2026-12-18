@@ -137,6 +137,7 @@ def main() -> None:
         signal=signal, target=target,
         probes=(completed_history_probe(LONG_TERM, MULTIPLE_HISTORY),
                 completed_history_probe(SHORT_TERM, HMA_PERIOD * 3)),
+        candle_timeframes=(LONG_TERM, SHORT_TERM),
         days=DAYS,
         label=f"Multiple-HMA | 13-indicator vote: {LONG_TERM} | HMA({HMA_PERIOD}): {SHORT_TERM}",
         format_signal=lambda value: f"Vote {value[0]} | HMA trigger {value[1]}",

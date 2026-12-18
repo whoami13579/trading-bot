@@ -117,6 +117,7 @@ def main(*, simulation_help: bool = True) -> None:
         # The configured side while the HMA slope agrees, otherwise flat.
         target=lambda signal, position: signals.configured_side_target(signal, DIRECTION) or FLAT,
         probes=(probe,),
+        candle_timeframes=(TIMEFRAME,),
         days=DAYS,
         label=f"HMA({HMA_PERIOD}) | {TIMEFRAME}",
     )

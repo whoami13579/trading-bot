@@ -141,7 +141,30 @@ def add_execution_arguments(parser):
     parser.add_argument("--no-color", action="store_true",
                         help="Plain terminal output. Colors are used only on an interactive terminal "
                              "and never with the NO_COLOR environment variable set")
+    add_candle_settle_arguments(parser)
     add_network_arguments(parser)
+
+
+def add_candle_settle_arguments(parser):
+    """Opt-in wait for just-completed broker candles to settle (issue #17)."""
+    group = parser.add_argument_group(
+        "candle settle delay",
+        "Wait after each boundary before reading candles, for the broker to publish their final "
+        "values. The boundary does not move: --max-signal-delay is still measured from it. "
+        "Default 0: read at the boundary, as before. Candidate values from the issue #17 "
+        "research, not yet confirmed: 30 and 75 (docs/shared-execution.md).",
+    )
+    limit = defaults.MAX_CANDLE_SETTLE_DELAY
+    group.add_argument("--candle-settle-delay", type=_bounded(float, 0, limit),
+                       default=defaults.CANDLE_SETTLE_DELAY, metavar="S",
+                       help="Seconds after the boundary at which a decision reads its candles "
+                            "(default: %(default)s)")
+    group.add_argument("--hourly-candle-settle-delay", type=_bounded(float, 0, limit),
+                       default=defaults.HOURLY_CANDLE_SETTLE_DELAY, metavar="S",
+                       help="Seconds instead, for the strategy's HOUR or longer candles, also "
+                            "when smaller or 0. A decision reads every input once, after the "
+                            "longest delay one of its completing candles needs (default: "
+                            "--candle-settle-delay)")
 
 
 def color_allowed(args) -> bool:
@@ -157,6 +180,11 @@ def check_execution_arguments(parser, args):
         parser.error("read-only diagnostics require DEMO; omit --REAL/--real")
     if args.network_retry_max_delay < args.network_retry_delay:
         parser.error("--network-retry-max-delay must be at least --network-retry-delay")
+    for option, delay in (("--candle-settle-delay", args.candle_settle_delay),
+                          ("--hourly-candle-settle-delay", args.hourly_candle_settle_delay)):
+        if delay is not None and delay >= args.max_signal_delay:
+            parser.error(f"{option} must be less than --max-signal-delay: every decision "
+                         "it applies to would be stale")
 
 
 def network_policies(args):

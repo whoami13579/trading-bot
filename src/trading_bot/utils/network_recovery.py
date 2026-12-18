@@ -173,14 +173,21 @@ class CycleGuard:
         self.last = self.current = boundary
         return self.fresh("cycle_start")
 
+    def age(self) -> float | None:
+        """Seconds since the current boundary; None when no cycle is current."""
+        if self.current is None:
+            return None
+        return (self._now() - self.current).total_seconds()
+
     def fresh(self, stage: str) -> bool:
         if self.current is None:
             return False
-        age = (self._now() - self.current).total_seconds()
+        age = self.age()
         if age > min(self.max_delay, self.interval):
             _LOGGER.warning(
                 "Scheduled cycle skipped reason=stale_boundary stage=%s; %s",
-                stage, "no signal or order for this boundary" if stage in ("cycle_start", "signal")
+                stage, "no signal or order for this boundary"
+                if stage in ("cycle_start", "candle_settle", "signal")
                 else "no further order for this boundary",
             )
             _LOGGER.debug(
@@ -304,8 +311,8 @@ class PendingOrders:
 
     Every entry has a monotonic deadline ``timeout`` seconds after its acknowledgement,
     enforced independently of the candle schedule: ``poll`` runs during the scheduler
-    wait and the market-closed wait, and the waits, read retries and outage pauses are
-    all bounded by it. No read retry starts at or after the deadline, and a check that
+    wait, the candle settle wait and the market-closed wait, and the waits, read
+    retries and outage pauses are all bounded by it. No read retry starts at or after the deadline, and a check that
     finishes after it never clears an order: trading stops instead.
     """
 
