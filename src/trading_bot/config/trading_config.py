@@ -161,8 +161,9 @@ def add_candle_settle_arguments(parser):
                             "(default: %(default)s)")
     group.add_argument("--hourly-candle-settle-delay", type=_bounded(float, 0, limit),
                        default=defaults.HOURLY_CANDLE_SETTLE_DELAY, metavar="S",
-                       help="Seconds instead, for every input, at a boundary where one of the "
-                            "strategy's HOUR or longer candles completes (default: "
+                       help="Seconds instead, for the strategy's HOUR or longer candles, also "
+                            "when smaller or 0. A decision reads every input once, after the "
+                            "longest delay one of its completing candles needs (default: "
                             "--candle-settle-delay)")
 
 

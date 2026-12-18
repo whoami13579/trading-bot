@@ -24,14 +24,16 @@ reuses the existing mechanisms instead of re-implementing them:
 Candle settle delay
 -------------------
 Capital.com can serve a just-completed candle without its final ticks, or with ask
-prices shifted by one candle, for seconds after its boundary (issue #17). With
-``--candle-settle-delay`` (and ``--hourly-candle-settle-delay`` at boundaries where
-one of ``strategy.candle_timeframes`` of HOUR or longer completes), each decision
-waits once, until that many seconds after its boundary, before any session,
-position or candle read. The boundary never moves: ``CycleGuard`` still measures
-the age from it, so a cycle that becomes stale while waiting reads and sends
-nothing. Settings that would make every affected decision stale are refused at
-startup. The default 0 keeps the original timing; ``--read-only`` never waits.
+prices shifted by one candle, for seconds after its boundary (issue #17). Each
+input of ``strategy.candle_timeframes`` completing at a boundary needs
+``--candle-settle-delay``, or ``--hourly-candle-settle-delay`` for HOUR or longer
+candles; each decision waits once, until the longest of those after its boundary,
+before any session, position or candle read. The wait polls pending confirmations
+against their own deadline and keeps the session alive, as the scheduler wait does.
+The boundary never moves: ``CycleGuard`` still measures the age from it, so a cycle
+that becomes stale while waiting reads and sends nothing. Settings that would make
+every affected decision stale are refused at startup. The default 0 keeps the
+original timing; ``--read-only`` never waits.
 
 Decision interface
 ------------------
@@ -95,7 +97,6 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import sys
-import time
 
 from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.backtesting.timeframes import MINUTES, floor_time
@@ -111,7 +112,7 @@ from trading_bot.utils.network_recovery import (
     configure_runtime_logging,
     warn_unconfirmed,
 )
-from trading_bot.utils.scheduler import schedule_interval_seconds
+from trading_bot.utils.scheduler import schedule_interval_seconds, wait_seconds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -232,7 +233,7 @@ class SinglePositionExecution:
         hourly = getattr(args, "hourly_candle_settle_delay", None)
         self.hourly_settle_delay = self.settle_delay if hourly is None else hourly
         self._check_settle_delays()
-        self._sleep = None  # Tests inject a clock; None uses time.sleep.
+        self._sleep = None  # Settle-wait sleep; tests inject a clock. None uses time.sleep.
         self.api = None  # The client in use, including after a recovery.
         self.desired = None  # Side requested by the latest decision; None for flat.
         self.verified = None  # Latest Verified broker state.
@@ -328,16 +329,19 @@ class SinglePositionExecution:
 
     # --- candle settle delay -------------------------------------------------
 
-    def _hourly(self, timeframes) -> bool:
-        return any(MINUTES[timeframe] >= MINUTES["HOUR"] for timeframe in timeframes)
+    def _input_delay(self, timeframe) -> float:
+        """The delay one completing input needs: hourly for HOUR or longer candles."""
+        return self.hourly_settle_delay if MINUTES[timeframe] >= MINUTES["HOUR"] \
+            else self.settle_delay
 
     def _check_settle_delays(self):
         """Refuse, before authentication, a delay that leaves every affected decision stale."""
         deadline = min(self.guard.max_delay, self.guard.interval)
         timeframes = self.strategy.candle_timeframes
-        applied = [self.settle_delay]
-        if self._hourly(timeframes):
-            applied.append(self.hourly_settle_delay)
+        # Only the delays this strategy's inputs can need: an hourly-only strategy never
+        # uses the ordinary delay, a sub-hour one never the hourly delay.
+        applied = [self._input_delay(timeframe) for timeframe in timeframes] \
+            if timeframes else [self.settle_delay]
         if max(applied) >= deadline:
             raise SystemExit(
                 f"candle_settle_delay_exceeds_signal_deadline: a settle delay of {max(applied):g} s "
@@ -348,23 +352,27 @@ class SinglePositionExecution:
     def settle_delay_for(self, boundary) -> float:
         """Seconds after ``boundary`` at which its decision reads candles.
 
-        The longest delay any input completing at ``boundary`` needs: the hourly delay
-        when a candle of HOUR or longer completes, otherwise the ordinary one, and none
-        when no candle of the strategy completes there. Without declared timeframes
+        Each input completing at ``boundary`` needs the hourly delay when its candle is
+        HOUR or longer and the ordinary delay otherwise; the decision reads every input
+        once, after the longest of those. An hourly delay smaller than the ordinary one,
+        or 0, therefore applies in full where only HOUR or longer candles complete. No
+        delay where no candle of the strategy completes. Without declared timeframes
         the ordinary delay applies to every boundary.
         """
         timeframes = self.strategy.candle_timeframes
         if not timeframes:
             return self.settle_delay
-        completing = [timeframe for timeframe in timeframes
-                      if floor_time(boundary, timeframe) == boundary]
-        if not completing:
-            return 0.0
-        return max(self.settle_delay, self.hourly_settle_delay) if self._hourly(completing) \
-            else self.settle_delay
+        return max((self._input_delay(timeframe) for timeframe in timeframes
+                    if floor_time(boundary, timeframe) == boundary), default=0.0)
 
     def _settle(self) -> bool:
-        """Wait once, until the settle delay after the boundary; False once it is stale."""
+        """Wait once, until the settle delay after the boundary; False once it is stale.
+
+        The wait keeps the scheduler wait's read-only duties: pending order
+        confirmations are polled against their own monotonic deadline (one that
+        expires stops trading here, not after the wait), and the session keepalive
+        runs every five minutes. Failures propagate to the loop's recovery handling.
+        """
         delay = self.settle_delay_for(self.guard.current)
         remaining = delay - self.guard.age() if delay > 0 else 0.0
         if remaining <= 0:
@@ -372,7 +380,9 @@ class SinglePositionExecution:
         _LOGGER.debug("Candle settle delay: reading candles at boundary +%.0f s "
                       "(waiting %.1f s)", delay, remaining)
         self.shutdown.check()
-        (self._sleep or time.sleep)(remaining)  # SIGINT/SIGTERM interrupt it (GracefulShutdown).
+        # SIGINT/SIGTERM interrupt it (GracefulShutdown).
+        wait_seconds(remaining, keepalive=self.api.prepare_trading_cycle, sleep=self._sleep,
+                     **self._pending_poll())
         self.shutdown.check()
         return self.guard.fresh("candle_settle")
 

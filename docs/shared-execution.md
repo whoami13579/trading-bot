@@ -105,6 +105,7 @@ wait for the next boundary      keepalive every 5 min; DEMO confirmations polled
 (days == 5: wait for open)      confirmations still polled while closed
 CycleGuard.start(boundary)      already executed or stale -> skip
 candle settle delay             opt-in, once, until boundary + delay (not --read-only);
+                                keepalive and confirmations polled as above;
                                 stale after it -> skip (stage candle_settle)
 prepare_trading_cycle()         ping/renew/verify account; failures stop or pause
 --read-only: history probes, then next boundary (nothing below runs)
@@ -145,24 +146,38 @@ default**: without the options below, every strategy keeps its original timing.
 | Option | Default | Applies at |
 | --- | --- | --- |
 | `--candle-settle-delay S` | `0` | every boundary at which a candle of the strategy completes |
-| `--hourly-candle-settle-delay S` | `--candle-settle-delay` | boundaries at which a candle of `HOUR` or longer completes, for every input of that decision |
+| `--hourly-candle-settle-delay S` | `--candle-settle-delay` | the strategy's `HOUR` or longer candles, in place of `--candle-settle-delay`, also when smaller or 0 |
 
 - Each strategy declares the candle timeframes it decides on
   (`SinglePositionStrategy.candle_timeframes`; synthetic `HOUR_2` completes only
-  at even hours). A decision waits **once**, for the longest delay any input
-  completing at its boundary needs. Where no candle of the strategy completes (an
-  `HOUR` strategy polled at :30), it does not wait.
+  at even hours). Each input completing at a boundary needs the hourly delay if its
+  candle is `HOUR` or longer, and `--candle-settle-delay` otherwise. A decision
+  reads every input **once**, after the longest delay any of its completing inputs
+  needs. Where no candle of the strategy completes (an `HOUR` strategy polled at
+  :30), it does not wait.
+- Examples with `--candle-settle-delay 30 --hourly-candle-settle-delay 10`: an
+  `HOUR` strategy reads at +10 s, and 0 instead of 10 means +2 s, as without a
+  delay. multiple-hma (`HOUR_4` and `MINUTE_30`) reads at +30 s also when its
+  `HOUR_4` candle completes, because its `MINUTE_30` candle completes at the same
+  boundary. With the candidate values (hourly 75), it reads both at +75 s there.
 - The delay counts from the boundary. A cycle that starts later than the delay
   does not wait again.
 - Session validation, pending confirmations, positions and candles are all read
   **after** the wait, so ownership checks act on current broker state.
+- The wait keeps the scheduler wait's read-only duties. An acknowledged DEMO order
+  is polled every 10 s against its own confirmation deadline, so a confirmation
+  published during the wait is found in time, and one still missing at its
+  deadline stops trading then, not after the wait. The session keepalive runs every
+  5 min. No signal is calculated and no order is sent while an order is
+  unconfirmed: the cycle still skips at `PendingOrders.resolve()` after the wait.
 - **The boundary never moves.** `CycleGuard` measures age from the original
   boundary. A cycle that becomes stale while waiting is skipped with
   `reason=stale_boundary stage=candle_settle`, before any read or order. The
   freshness checks before the signal and each order are unchanged.
 - Impossible settings are refused before authentication. The parser refuses a
   delay that is not below `--max-signal-delay`. The engine refuses a delay that
-  applies to the strategy and is not below its deadline, the smaller of
+  one of the strategy's inputs can need and that is not below its deadline (an
+  hourly-only strategy never needs `--candle-settle-delay`), the smaller of
   `--max-signal-delay` and the schedule interval
   (`candle_settle_delay_exceeds_signal_deadline`). Example: sma and
   moving-average decide every minute and need less than 60 s.

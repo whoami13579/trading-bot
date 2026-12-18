@@ -10,8 +10,12 @@ unless stated.
 - All five trading strategies accept `--candle-settle-delay S` and
   `--hourly-candle-settle-delay S`. A decision then reads its candles, positions
   and session S seconds after the boundary, once Capital.com has published the
-  final values of the candle that has just completed. The hourly value applies,
-  to every input, when an `HOUR` or longer candle completes.
+  final values of the candle that has just completed. The hourly value replaces
+  the ordinary one for the strategy's `HOUR` or longer candles, also when smaller
+  or 0. A decision reads every input once, after the longest delay one of its
+  completing candles needs.
+- While waiting, acknowledged DEMO orders are still polled against their own
+  confirmation deadline and the session keepalive still runs.
 - Off by default. Without the options, timing and behavior are unchanged.
 - The boundary does not move. `--max-signal-delay` still counts from it, a cycle
   that becomes stale while waiting reads and sends nothing, and settings that

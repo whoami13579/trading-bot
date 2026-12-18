@@ -186,7 +186,10 @@ immediately.
   With `--days 5`, polling continues during the market-closed wait, so an order
   acknowledged just before Friday's close is still confirmed, or the bot stops, by its
   deadline rather than on Sunday. The market-closed wait still checks the market every
-  60 seconds. Polling only reads the confirmation and position list. It never calculates a signal,
+  60 seconds. The opt-in [candle settle delay](shared-execution.md#candle-settle-delay-issue-17)
+  polls the same way while it waits, so an order whose deadline falls inside that wait
+  is confirmed, or stops the bot, at its deadline rather than after the wait. Polling
+  only reads the confirmation and position list. It never calculates a signal,
   runs a cycle or sends an order between boundaries, and it stops once the order is
   confirmed. Waits between in-batch checks, read-retry backoff during these checks and the
   outage pause (§2) never extend past the deadline. The deadline is checked again after

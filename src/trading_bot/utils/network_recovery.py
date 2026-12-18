@@ -311,8 +311,8 @@ class PendingOrders:
 
     Every entry has a monotonic deadline ``timeout`` seconds after its acknowledgement,
     enforced independently of the candle schedule: ``poll`` runs during the scheduler
-    wait and the market-closed wait, and the waits, read retries and outage pauses are
-    all bounded by it. No read retry starts at or after the deadline, and a check that
+    wait, the candle settle wait and the market-closed wait, and the waits, read
+    retries and outage pauses are all bounded by it. No read retry starts at or after the deadline, and a check that
     finishes after it never clears an order: trading stops instead.
     """
 

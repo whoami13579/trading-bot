@@ -5,7 +5,8 @@ after its boundary. With ``--candle-settle-delay`` (and ``--hourly-candle-settle
 when an HOUR or longer candle completes) a decision waits once before its reads.
 
 Offline only: the fake DEMO broker, deterministic clock and real engine of
-``test_single_position_execution``.
+``test_single_position_execution``, and the candle fixtures of
+``test_completed_candle_signals``.
 """
 
 import argparse
@@ -16,7 +17,9 @@ import signal
 import unittest
 from unittest.mock import patch
 
-from test_single_position_execution import BOUNDARY, Harness, arguments
+from test_completed_candle_signals import build as build_strategy, floor, rows
+from test_single_position_execution import BOUNDARY, Broker, Harness, arguments
+from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.config import strategy_defaults
 from trading_bot.config.trading_config import (
     add_execution_arguments, add_trading_arguments, check_execution_arguments,
@@ -105,6 +108,36 @@ class SettledValueTests(unittest.TestCase):
         self.assertIn("Candle settle delay: reading candles at boundary +30 s (waiting 28.0 s)",
                       settled.output)
 
+    def test_the_real_hma_rule_decides_on_the_settled_candle(self):
+        """The broker's candle data itself changes; hma's own signal and target decide."""
+        class Publishing(Broker):
+            def getHistoricalPrices(self, symbol, timeframe, count):
+                self._call("getHistoricalPrices")
+                history = rows(timeframe, floor(BOUNDARY, timeframe), count)
+                completed = history["prices"][-2]["closePrice"]  # [-1] is still forming.
+                previous = history["prices"][-3]["closePrice"]["ask"]
+                settled = self.clock.now >= BOUNDARY + timedelta(seconds=20)
+                # Unsettled: a final tick is missing and the close is far lower.
+                completed["ask"] = previous + 0.5 if settled else previous - 5
+                return history, 200
+
+        strategy = build_strategy(hma)  # Defaults: MINUTE_30, direction BUY.
+
+        def decide(*flags):
+            run = SettleHarness(self, [None], broker=Publishing(None),
+                                timeframes=strategy.candle_timeframes,
+                                schedule=strategy.schedule, target=strategy.target)
+            run.signal = lambda api, boundary: strategy.signal(api, boundary)
+            run.run(*flags)
+            return run
+
+        early = decide()
+        self.assertEqual([value for value, _ in early.seen], ["SELL"])  # HMA slope down.
+        self.assertEqual(early.orders, [])  # Target FLAT: no entry.
+        settled = decide("--candle-settle-delay", "30")
+        self.assertEqual([value for value, _ in settled.seen], ["BUY"])
+        self.assertEqual(settled.orders, [("open", "BUY")])
+
     def test_session_and_positions_are_read_after_the_wait(self):
         run = SettleHarness(self, [BUY])
         run.run("--candle-settle-delay", "30")
@@ -162,6 +195,23 @@ class TimeframeTests(unittest.TestCase):
                          [30.0, 2.0])
         # Without declared timeframes the ordinary delay applies at every boundary.
         self.assertEqual(self.delays((), [HOUR_BOUNDARY, HALF_BOUNDARY], *flags), [30.0, 30.0])
+
+    def test_a_smaller_or_zero_hourly_delay_is_honored(self):
+        # Review finding P2: an explicit hourly delay replaces the ordinary one for HOUR or
+        # longer inputs, also when it is smaller or 0.
+        for hourly, expected in (("10", [10.0]), ("0", [2.0])):
+            with self.subTest(hourly=hourly):
+                self.assertEqual(
+                    self.delays(("HOUR",), [HOUR_BOUNDARY], "--candle-settle-delay", "30",
+                                "--hourly-candle-settle-delay", hourly), expected)
+        # A sub-hour input completing at the same boundary still needs the ordinary delay:
+        # the decision reads every input once, after the longest delay one of them needs.
+        for hourly in ("10", "0"):
+            with self.subTest(mixed=hourly):
+                self.assertEqual(
+                    self.delays(("HOUR_4", "MINUTE_30"), [EVEN_HOUR, EVEN_HOUR + HALF_HOUR],
+                                "--candle-settle-delay", "30",
+                                "--hourly-candle-settle-delay", hourly), [30.0, 30.0])
 
     def test_the_hourly_delay_defaults_to_the_ordinary_one(self):
         self.assertEqual(self.delays(("HOUR",), [HOUR_BOUNDARY], "--candle-settle-delay", "30"),
@@ -227,6 +277,17 @@ class DeadlineTests(unittest.TestCase):
         run = SettleHarness(self, [HOLD], schedule=list(range(60)), timeframes=("MINUTE",))
         run.run("--candle-settle-delay", "30", "--hourly-candle-settle-delay", "100")
         self.assertEqual(run.read_at, [30.0])
+        # Nor is an ordinary delay that an hourly-only strategy never uses (review finding P2).
+        flags = ("--candle-settle-delay", "90", "--hourly-candle-settle-delay", "30")
+        run = SettleHarness(self, [HOLD], schedule=list(range(60)), timeframes=("HOUR",),
+                            boundaries=[HOUR_BOUNDARY])
+        run.run(*flags)
+        self.assertEqual(run.read_at, [30.0])
+        # With a sub-hour input, the same ordinary delay applies and is refused.
+        run = SettleHarness(self, [HOLD], schedule=list(range(60)), timeframes=("HOUR", "MINUTE"))
+        with self.assertRaises(SystemExit) as raised:
+            run.build(*flags)
+        self.assertIn("candle_settle_delay_exceeds_signal_deadline", str(raised.exception))
 
     def test_the_parser_refuses_delays_beyond_the_signal_deadline(self):
         for flags in (("--candle-settle-delay", "120"),
@@ -280,6 +341,66 @@ class SafetyTests(unittest.TestCase):
         run.run("--read-only", "--candle-settle-delay", "30")
         self.assertEqual(run.broker.orders, [])
         self.assertTrue(run.broker.forbidden)
+
+
+class PendingConfirmationTests(unittest.TestCase):
+    """Review finding P1: the settle wait keeps the scheduler wait's read-only duties.
+
+    An entry acknowledged at 21:56:02, before an HOUR boundary, has its confirmation
+    deadline at 22:01:02, inside the wait from 22:00:02 to 22:01:15.
+    """
+
+    FLAGS = ("--hourly-candle-settle-delay", "75")
+
+    def pending(self, acknowledged_at, **options):
+        broker = Broker(None)
+        broker.lag = True  # Confirmation unpublished and the position not yet listed.
+        return SettleHarness(self, [BUY, BUY], broker=broker, timeframes=("HOUR",),
+                             boundaries=[acknowledged_at, HOUR_BOUNDARY], **options)
+
+    def polls_while_settling(self, run):
+        return [at for name, at in run.calls_at
+                if name == "getPositionOrderConfirmation" and 2 < at < 75]
+
+    def test_a_confirmation_published_during_the_wait_is_found_in_time(self):
+        def sleep(run, seconds):
+            run.clock.advance(seconds)
+            if run.clock.now >= HOUR_BOUNDARY + timedelta(seconds=40):
+                run.broker.release()  # Published 40 s after the boundary.
+
+        run = self.pending(HOUR_BOUNDARY - timedelta(minutes=4), sleep=sleep)
+        run.run(*self.FLAGS)
+        self.assertIn("Order confirmed operation=open", run.output)
+        self.assertEqual(self.polls_while_settling(run), [12.0, 22.0, 32.0, 42.0])
+        # The decision still reads only after the full wait, on the reconciled position.
+        self.assertEqual(run.read_at, [2.0, 75.0])
+        self.assertEqual(run.seen, [(BUY, None), (BUY, BUY)])
+        self.assertEqual(run.orders, [("open", BUY)])
+
+    def test_a_confirmation_overdue_during_the_wait_stops_at_its_deadline(self):
+        run = self.pending(HOUR_BOUNDARY - timedelta(minutes=4))
+        stopped = run.run(*self.FLAGS, expect=TradingUnavailable)
+        self.assertEqual(stopped.reason, "order_confirmation_unresolved")
+        self.assertTrue(stopped.outcome_uncertain)
+        # Stopped at the deadline (boundary +62 s), not after the wait (+75 s).
+        self.assertEqual((run.clock.now - HOUR_BOUNDARY).total_seconds(), 62.0)
+        self.assertEqual(run.decisions, 1)
+        self.assertEqual(run.orders, [("open", BUY)])
+
+    def test_still_pending_after_the_wait_skips_the_decision(self):
+        run = self.pending(HOUR_BOUNDARY - timedelta(minutes=2))  # Deadline 22:03:02.
+        run.run(*self.FLAGS)
+        self.assertEqual(self.polls_while_settling(run),
+                         [12.0, 22.0, 32.0, 42.0, 52.0, 62.0, 72.0])
+        self.assertIn("reason=order_confirmation_pending", run.output)
+        self.assertEqual(run.decisions, 1)  # No signal or order until confirmed.
+        self.assertEqual(run.orders, [("open", BUY)])
+
+    def test_the_session_keepalive_runs_during_a_long_wait(self):
+        run = SettleHarness(self, [HOLD])
+        run.run("--candle-settle-delay", "400", "--max-signal-delay", "500")
+        sessions = [at for name, at in run.calls_at if name == "prepare_trading_cycle"]
+        self.assertEqual(sessions, [302.0, 400.0])  # Keepalive, then the cycle's own check.
 
 
 class StrategyDeclarationTests(unittest.TestCase):
