@@ -108,7 +108,9 @@ immediately.
   cycle starts, before the signal is calculated, and again immediately before **each**
   order request, including each close in a batch. If the cycle expires between closes,
   the remaining positions are left untouched until the next cycle. A stale cycle
-  calculates no signal and submits nothing.
+  calculates no signal and submits nothing. The opt-in candle settle delay is spent
+  inside this budget and is checked again after the wait
+  ([candle settle delay](shared-execution.md#candle-settle-delay-issue-17)).
 * **LIVE sends.** The LIVE execution gate reads the account, market and positions before
   it sends an order, which takes time after HMA's own check. HMA binds the cycle to the
   gate, so the gate checks the deadline again after those reads and before writing its

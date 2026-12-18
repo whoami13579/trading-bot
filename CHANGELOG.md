@@ -5,6 +5,22 @@ unless stated.
 
 ## Unreleased
 
+### Added: opt-in candle settle delay (issue #17)
+
+- All five trading strategies accept `--candle-settle-delay S` and
+  `--hourly-candle-settle-delay S`. A decision then reads its candles, positions
+  and session S seconds after the boundary, once Capital.com has published the
+  final values of the candle that has just completed. The hourly value applies,
+  to every input, when an `HOUR` or longer candle completes.
+- Off by default. Without the options, timing and behavior are unchanged.
+- The boundary does not move. `--max-signal-delay` still counts from it, a cycle
+  that becomes stale while waiting reads and sends nothing, and settings that
+  would leave every decision stale are refused before authentication.
+- Candidate values from the issue #17 research are 30 and 75. They are not yet
+  confirmed by a fresh DEMO run. With them, sma and moving-average use the open
+  of the minute that has just started. See
+  [candle settle delay](docs/shared-execution.md#candle-settle-delay-issue-17).
+
 ### Added: synthetic `HOUR_2` candles (issue #25)
 
 - Online HMA, EMA-HMA and multiple-HMA can use two-hour candles made from two

@@ -217,8 +217,11 @@ expected candle for the boundary; a misaligned timestamp skips the cycle
 (`misaligned_candle_data`). Gaps between aligned candles (weekends, holidays) are
 allowed. hma keeps its previous selection rule.
 
-A completed candle's close is the broker's at the time of the read (+2 s); a tick
-published later for that interval is not seen, as for hma (follow-up: issue #17).
+A completed candle's close is the broker's at the time of the read (+2 s by
+default); a tick published later for that interval is not seen, as for hma. The
+opt-in [candle settle delay](shared-execution.md#candle-settle-delay-issue-17)
+(issue #17) moves the read later, closer to the settled history the backtests use.
+Backtests themselves are unchanged and still fill at the next open.
 
 #### Synthetic two-hour inputs
 

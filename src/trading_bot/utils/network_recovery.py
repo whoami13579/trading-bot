@@ -173,14 +173,21 @@ class CycleGuard:
         self.last = self.current = boundary
         return self.fresh("cycle_start")
 
+    def age(self) -> float | None:
+        """Seconds since the current boundary; None when no cycle is current."""
+        if self.current is None:
+            return None
+        return (self._now() - self.current).total_seconds()
+
     def fresh(self, stage: str) -> bool:
         if self.current is None:
             return False
-        age = (self._now() - self.current).total_seconds()
+        age = self.age()
         if age > min(self.max_delay, self.interval):
             _LOGGER.warning(
                 "Scheduled cycle skipped reason=stale_boundary stage=%s; %s",
-                stage, "no signal or order for this boundary" if stage in ("cycle_start", "signal")
+                stage, "no signal or order for this boundary"
+                if stage in ("cycle_start", "candle_settle", "signal")
                 else "no further order for this boundary",
             )
             _LOGGER.debug(

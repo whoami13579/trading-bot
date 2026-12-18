@@ -104,6 +104,8 @@ number used.
 wait for the next boundary      keepalive every 5 min; DEMO confirmations polled
 (days == 5: wait for open)      confirmations still polled while closed
 CycleGuard.start(boundary)      already executed or stale -> skip
+candle settle delay             opt-in, once, until boundary + delay (not --read-only);
+                                stale after it -> skip (stage candle_settle)
 prepare_trading_cycle()         ping/renew/verify account; failures stop or pause
 --read-only: history probes, then next boundary (nothing below runs)
 PendingOrders.resolve()         unconfirmed DEMO order -> skip (no decision)
@@ -126,6 +128,64 @@ before each order and, in LIVE, by the gate after its broker reads and again
 by the client after rate limiting, immediately before the HTTP request. A
 boundary missed during an outage or a long wait is never replayed: a signal
 that is too old never becomes valid after reconnecting.
+
+## Candle settle delay (issue #17)
+
+Capital.com can serve a candle that has already completed without its final
+ticks, or with every ask price shifted by one candle, for seconds after its
+boundary. Decisions made at the usual time (about +2 to +5 s) can therefore
+differ from the settled history the backtests use. The
+[research](../research/candle-publication-latency/RECOMMENDATION.md) found faults
+up to about +20 s for timeframes up to `MINUTE_30` and about a minute for `HOUR`
+and `HOUR_4`.
+
+The engine can wait before a decision's reads. The delay is **opt-in and off by
+default**: without the options below, every strategy keeps its original timing.
+
+| Option | Default | Applies at |
+| --- | --- | --- |
+| `--candle-settle-delay S` | `0` | every boundary at which a candle of the strategy completes |
+| `--hourly-candle-settle-delay S` | `--candle-settle-delay` | boundaries at which a candle of `HOUR` or longer completes, for every input of that decision |
+
+- Each strategy declares the candle timeframes it decides on
+  (`SinglePositionStrategy.candle_timeframes`; synthetic `HOUR_2` completes only
+  at even hours). A decision waits **once**, for the longest delay any input
+  completing at its boundary needs. Where no candle of the strategy completes (an
+  `HOUR` strategy polled at :30), it does not wait.
+- The delay counts from the boundary. A cycle that starts later than the delay
+  does not wait again.
+- Session validation, pending confirmations, positions and candles are all read
+  **after** the wait, so ownership checks act on current broker state.
+- **The boundary never moves.** `CycleGuard` measures age from the original
+  boundary. A cycle that becomes stale while waiting is skipped with
+  `reason=stale_boundary stage=candle_settle`, before any read or order. The
+  freshness checks before the signal and each order are unchanged.
+- Impossible settings are refused before authentication. The parser refuses a
+  delay that is not below `--max-signal-delay`. The engine refuses a delay that
+  applies to the strategy and is not below its deadline, the smaller of
+  `--max-signal-delay` and the schedule interval
+  (`candle_settle_delay_exceeds_signal_deadline`). Example: sma and
+  moving-average decide every minute and need less than 60 s.
+- SIGINT/SIGTERM interrupt the wait. Nothing is read or sent.
+- `--read-only` never waits.
+- Request pacing, network recovery, uncertain-order handling, the LIVE gate,
+  strategy rules and backtests are unchanged. A missing or failed read after the
+  wait skips the cycle and keeps the position, as before.
+
+**Candidate values, not yet confirmed:** `--candle-settle-delay 30
+--hourly-candle-settle-delay 75`. In the issue #17 recording they reduced signal
+disagreement with the settled data from 494 to 2 of 7,017 paired decisions. They
+come from one dataset (HOUR_4 rests on six boundaries) and need the fresh DEMO
+validation run described in the recommendation before they could become
+defaults. Costs:
+
+- Decisions and fills come later, so fills move further from the next-open
+  fills the backtests assume.
+- Less time is left for the order and its confirmation. The tightest case is
+  sma and moving-average on `MINUTE`: about 29 s.
+- sma and moving-average read the open of the newest candle. After a 30 s wait,
+  that is the minute that has just started, not the previous one. This is their
+  documented rule, but their visible behavior changes.
 
 ## Execution states
 
@@ -394,6 +454,7 @@ loaded:
 | `--network-retries`, `--network-retry-delay`, `--network-retry-max-delay`, `--network-retry-jitter` | Read-only GET retries |
 | `--recovery-interval`, `--max-outage`, `--no-network-recovery` | DEMO pause/resume |
 | `--max-signal-delay` | Stale-cycle limit, seconds |
+| `--candle-settle-delay`, `--hourly-candle-settle-delay` | Opt-in wait before reads, seconds after the boundary; default 0 ([candle settle delay](#candle-settle-delay-issue-17)) |
 
 Strategy-specific options are unchanged (see the [CLI guide](cli.md)).
 

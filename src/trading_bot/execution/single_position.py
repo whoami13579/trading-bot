@@ -21,6 +21,18 @@ reuses the existing mechanisms instead of re-implementing them:
   broker stop, lock, durable journal, synchronous confirmation), bound to the
   cycle deadline. Every LIVE order goes through it via the client.
 
+Candle settle delay
+-------------------
+Capital.com can serve a just-completed candle without its final ticks, or with ask
+prices shifted by one candle, for seconds after its boundary (issue #17). With
+``--candle-settle-delay`` (and ``--hourly-candle-settle-delay`` at boundaries where
+one of ``strategy.candle_timeframes`` of HOUR or longer completes), each decision
+waits once, until that many seconds after its boundary, before any session,
+position or candle read. The boundary never moves: ``CycleGuard`` still measures
+the age from it, so a cycle that becomes stale while waiting reads and sends
+nothing. Settings that would make every affected decision stale are refused at
+startup. The default 0 keeps the original timing; ``--read-only`` never waits.
+
 Decision interface
 ------------------
 Each cycle, ``strategy.signal(api, boundary)`` reads market data and returns any
@@ -83,8 +95,10 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import sys
+import time
 
 from trading_bot.api.network_errors import TradingUnavailable
+from trading_bot.backtesting.timeframes import MINUTES, floor_time
 from trading_bot.config import strategy_defaults
 from trading_bot.config.trading_config import ConfigurationError, color_allowed, network_policies
 from trading_bot.utils.colors import paint_signal
@@ -136,6 +150,8 @@ class SinglePositionStrategy:
     reversal: str = REFUSE_REVERSAL  # What a BUY<->SELL target does; see REVERSAL_POLICIES.
     label: str = ""  # Concise strategy parameters and candle timeframe(s).
     format_signal: Callable = str
+    # Candle timeframes the signal decides on (logical, such as HOUR_2), for the settle delay.
+    candle_timeframes: tuple = ()
 
     def __post_init__(self):
         if not self.schedule:
@@ -145,6 +161,8 @@ class SinglePositionStrategy:
         if any(not (isinstance(timeframe, str) and type(count) is int and count > 0)
                for timeframe, count in self.probes):
             raise ValueError("invalid_read_only_probe")
+        if any(timeframe not in MINUTES for timeframe in self.candle_timeframes):
+            raise ValueError("invalid_candle_timeframe")
 
 
 @dataclass(frozen=True)
@@ -210,6 +228,11 @@ class SinglePositionExecution:
             symbol=strategy.symbol, shutdown=self.shutdown, pending=self.pending,
         )
         self.guard = CycleGuard(schedule_interval_seconds(strategy.schedule), args.max_signal_delay)
+        self.settle_delay = getattr(args, "candle_settle_delay", 0.0) or 0.0
+        hourly = getattr(args, "hourly_candle_settle_delay", None)
+        self.hourly_settle_delay = self.settle_delay if hourly is None else hourly
+        self._check_settle_delays()
+        self._sleep = None  # Tests inject a clock; None uses time.sleep.
         self.api = None  # The client in use, including after a recovery.
         self.desired = None  # Side requested by the latest decision; None for flat.
         self.verified = None  # Latest Verified broker state.
@@ -287,6 +310,8 @@ class SinglePositionExecution:
                     _LOGGER.debug("Strategy: %s | Symbol: %s | Size: %s | Trading days: %d",
                                   self.strategy.label or self.strategy.key, self.strategy.symbol,
                                   self.strategy.size, self.strategy.days)
+                if not self.read_only and not self._settle():
+                    continue
                 renewed = self.api.prepare_trading_cycle()
                 if self.read_only:
                     self._probe(completed, renewed)
@@ -300,6 +325,56 @@ class SinglePositionExecution:
                 if self.read_only:
                     raise SystemExit("DEMO read-only cycle failed; no order was submitted.") from None
                 _LOGGER.error("Scheduled cycle failed during wait or evaluation; cycle skipped")
+
+    # --- candle settle delay -------------------------------------------------
+
+    def _hourly(self, timeframes) -> bool:
+        return any(MINUTES[timeframe] >= MINUTES["HOUR"] for timeframe in timeframes)
+
+    def _check_settle_delays(self):
+        """Refuse, before authentication, a delay that leaves every affected decision stale."""
+        deadline = min(self.guard.max_delay, self.guard.interval)
+        timeframes = self.strategy.candle_timeframes
+        applied = [self.settle_delay]
+        if self._hourly(timeframes):
+            applied.append(self.hourly_settle_delay)
+        if max(applied) >= deadline:
+            raise SystemExit(
+                f"candle_settle_delay_exceeds_signal_deadline: a settle delay of {max(applied):g} s "
+                f"leaves every affected decision stale; it must be less than {deadline:g} s, the "
+                "smaller of --max-signal-delay and the schedule interval. Nothing was started."
+            )
+
+    def settle_delay_for(self, boundary) -> float:
+        """Seconds after ``boundary`` at which its decision reads candles.
+
+        The longest delay any input completing at ``boundary`` needs: the hourly delay
+        when a candle of HOUR or longer completes, otherwise the ordinary one, and none
+        when no candle of the strategy completes there. Without declared timeframes
+        the ordinary delay applies to every boundary.
+        """
+        timeframes = self.strategy.candle_timeframes
+        if not timeframes:
+            return self.settle_delay
+        completing = [timeframe for timeframe in timeframes
+                      if floor_time(boundary, timeframe) == boundary]
+        if not completing:
+            return 0.0
+        return max(self.settle_delay, self.hourly_settle_delay) if self._hourly(completing) \
+            else self.settle_delay
+
+    def _settle(self) -> bool:
+        """Wait once, until the settle delay after the boundary; False once it is stale."""
+        delay = self.settle_delay_for(self.guard.current)
+        remaining = delay - self.guard.age() if delay > 0 else 0.0
+        if remaining <= 0:
+            return True  # Already that late (or no delay): the cycle runs as before.
+        _LOGGER.debug("Candle settle delay: reading candles at boundary +%.0f s "
+                      "(waiting %.1f s)", delay, remaining)
+        self.shutdown.check()
+        (self._sleep or time.sleep)(remaining)  # SIGINT/SIGTERM interrupt it (GracefulShutdown).
+        self.shutdown.check()
+        return self.guard.fresh("candle_settle")
 
     def _probe(self, cycle, renewed):
         """--read-only: session and history reads only; no signal, position read or order."""

@@ -95,6 +95,7 @@ def main():
         schedule=timeframe_to_minutes(POLLING_TIME_FRAME),
         signal=signal, target=lambda side, position: side,
         probes=((POLLING_TIME_FRAME, MOVING_AVERAGE_PERIOD),),
+        candle_timeframes=(POLLING_TIME_FRAME,),
         label=f"Moving Average({MOVING_AVERAGE_PERIOD}) | {POLLING_TIME_FRAME}",
     )
     # Module-level names are resolved at call time, so they remain patch points.

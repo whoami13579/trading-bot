@@ -25,6 +25,13 @@ NETWORK_RETRY_JITTER = 0.2  # Each delay is randomized by up to +/-20%.
 RECOVERY_INTERVAL = 60.0  # Seconds between connectivity checks while paused (DEMO only).
 MAX_OUTAGE = 0.0  # Seconds paused before giving up; 0 waits indefinitely.
 MAX_SIGNAL_DELAY = 120.0  # Skip a cycle whose boundary is older than this, in seconds.
+# Seconds after a boundary before a decision reads candles (issue #17). 0 keeps the
+# original timing. Opt-in: the measured candidates (+30 s, +75 s when an HOUR or longer
+# candle completes) still need a confirming DEMO run; see
+# research/candle-publication-latency/RECOMMENDATION.md.
+CANDLE_SETTLE_DELAY = 0.0
+HOURLY_CANDLE_SETTLE_DELAY = None  # None: the same as CANDLE_SETTLE_DELAY.
+MAX_CANDLE_SETTLE_DELAY = 600.0
 # DEMO: an acknowledged order must be confirmed and visible in positions within this many
 # seconds; until then no strategy order is sent, afterwards trading stops for manual review.
 # The deadline is monotonic and independent of the candle schedule.
