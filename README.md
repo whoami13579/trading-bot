@@ -282,6 +282,7 @@ and [the unified framework, compatibility notes and strategy integration guide](
 - [Offline tests, read-only checks and order-capable integration tools](docs/integration-testing.md)
 - [Migration, compatibility and backtest corrections](docs/refactoring.md)
 - [Shared single-position execution and confirmed reversals](docs/shared-execution.md)
+- [Management status, events and local interface (`tb-manage`)](docs/management.md)
 - [Reversal DEMO validation report](docs/reversal-validation-report.md)
 - [Changelog: online behavior changes](CHANGELOG.md)
 

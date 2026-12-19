@@ -705,7 +705,9 @@ class BacktestEquivalenceTests(GuardedChild, unittest.TestCase):
 class ConsoleScriptTests(GuardedChild, unittest.TestCase):
     def test_preferred_and_legacy_commands_are_installed_with_matching_targets(self):
         scripts = console_scripts()
-        expected_tb = {"tb-trade", "tb-backtest", *(f"tb-{tool}" for tool in TOOL_ALIASES)}
+        # tb-manage (issue #37) is new and has no trading-bot-* alias.
+        expected_tb = {"tb-trade", "tb-backtest", "tb-manage",
+                       *(f"tb-{tool}" for tool in TOOL_ALIASES)}
         legacy = {f"trading-bot-{name}" for name in (*TRADABLE, "backtest", *TOOL_ALIASES)}
         self.assertEqual(set(scripts), expected_tb | legacy)
         self.assertEqual(scripts["tb-trade"].value, "trading_bot.tools.trade:main")

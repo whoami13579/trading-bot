@@ -83,6 +83,29 @@ state, and personal settings out of commits, logs, and pull requests. Use the
 repository's private configuration handling and redact diagnostics before sharing.
 See [configuration](docs/configuration.md).
 
+## Monitoring and remote control
+
+- Keep management frontend-independent. The execution engine reports transitions
+  to `src/trading_bot/management/`, and frontends such as `tb-manage`, Discord or
+  a dashboard use only its typed interface. Do not add frontend dependencies to the
+  execution engine. See [management](docs/management.md).
+- Monitoring and control integrations hold no broker credentials and never submit,
+  modify or cancel orders directly. Any future control acts through the engine's
+  existing safe paths, such as graceful shutdown, under its own issue. The DEMO and
+  LIVE rules above apply unchanged.
+- Management interfaces stay local-only, such as the private store or an
+  owner-only Unix domain socket. Exposing one on a network requires a separate,
+  explicitly authorized issue.
+- Store private runtime data in a dedicated owner-only runtime directory, outside
+  the checkout by default or under the Git-ignored `/.runtime/`. Persist only
+  sanitized schema fields, never secrets, raw broker payloads, full account or deal
+  IDs, or exception text. Keep runtime files out of commits and distribution
+  artifacts. Isolate data by instance and environment.
+- Publishing is optional, bounded and failure-isolated. It must never block or
+  change decisions, order confirmation, market reads, recovery or shutdown.
+- Test management offline with mocked brokers and temporary runtime directories.
+  CI needs no credentials, broker, Discord or other network connections.
+
 ## Backtesting and research
 
 - Preregister data, candidate rules, costs, evaluation windows, selection criteria,

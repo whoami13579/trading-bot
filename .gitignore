@@ -45,3 +45,9 @@ test.json
 /research/donchian/*.csv
 /research/donchian/*.json
 /research/donchian/*.jsonl
+
+# Private management runtime state (issue #37). The default store is outside the
+# checkout ($XDG_STATE_HOME/trading-bot/management); this is the repository-local
+# fallback: SQLite databases and -wal/-shm/-journal sidecars, instance locks, sockets
+# and logs.
+/.runtime/

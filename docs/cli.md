@@ -60,6 +60,7 @@ decisions still differ
 | `tb-demo-roundtrip` | DEMO BUY/close then SELL/close integration test | **Order-capable** unless `--read-only` |
 | `tb-live-preflight` | LIVE read-only preflight (`--REAL`) | LIVE reads; order test needs extra flags and typed confirmation |
 | `tb-ping` | Repeating session keep-alive/ping service | Authenticated reads, no orders |
+| `tb-manage` | Status and events of strategies run with `--management` ([management](management.md)) | None: reads the private local store only |
 
 Run each with `uv run` from the checkout, for example `uv run tb-trade --help`.
 
@@ -73,6 +74,7 @@ uv run tb-backtest --help
 uv run tb-backtest --list-strategies
 uv run tb-check-offline
 uv run tb-check-environment
+uv run tb-manage list                         # local management store, no broker
 ```
 
 Any rejected `tb-trade` command exits with status 2 before it imports a strategy
@@ -127,6 +129,7 @@ Rules:
 | `--size` | `100` | Finite positive size |
 | `--verbose` | off | Show candle, indicator, position, decision and scheduling diagnostics |
 | `--no-color` | off | Plain terminal output; see [terminal colors](#terminal-colors) |
+| `--management`, `--management-dir DIR`, `--instance-id ID` | off | Publish sanitized status and events to a private local store for `tb-manage`; see [management](management.md) |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |
@@ -146,7 +149,7 @@ The LIVE contract mapping remains **EURUSD, size 100, USD accounts**. See
 | --- | --- | --- | --- |
 | Command options | `--strategy`, `--list-strategies`, `--help` | own | own |
 | Shared by both commands, every strategy | `--symbol`, `--size` (grid: `--level-size`) | forwarded | yes |
-| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network and candle settle options (all order-capable strategies); `--days`, `--schedule-time-frame` (hma, ema-hma, multiple-hma), multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
+| Trading only | `--REAL`/`--real`, `--account`, LIVE limits, `--fee-profile`, `--read-only`, `--cycles`, `--verbose`, `--no-color`, network, candle settle and management options (all order-capable strategies); `--days`, `--schedule-time-frame` (hma, ema-hma, multiple-hma), multiple-hma `--short_term` | forwarded to the strategy's parser | refused (exit 2) |
 | Backtesting only | `--start`, `--end`, `--data-source`, `--initial-balance`, cost options, `--execution-model`, `--snapshot`, `--average-period`, `--fast-period`, … | refused (exit 2) | yes |
 | Strategy-specific, in both commands | hma `--hma-period`/`--hma_period`, `--direction`, `--time-frame`/`--time_frame`; ema-hma `--long_period`, `--short_period`, `--hma_period`, `--time_frame`; multiple-hma `--hma_period`, `--long_term` | forwarded for that strategy only | for that strategy only |
 

@@ -31,22 +31,7 @@ def wait_until_targets(
     ):
         raise ValueError("scheduler_requires_minutes_between_0_and_59")
     now = datetime.now()
-    current_min = now.minute
-
-    # Find the next target minute
-    # We look for the first target greater than current_min
-    future_targets = [t for t in target_minutes if t > current_min]
-
-    if future_targets:
-        # Next target is later this hour
-        next_min = min(future_targets)
-        target_time = now.replace(minute=next_min, second=0, microsecond=0)
-    else:
-        # Next target is the first one in the NEXT hour
-        next_min = min(target_minutes)
-        target_time = (now + timedelta(hours=1)).replace(
-            minute=next_min, second=0, microsecond=0
-        )
+    target_time = next_target(target_minutes, now)
 
     # Calculate sleep duration
     delay = (target_time - now).total_seconds()
@@ -63,6 +48,28 @@ def wait_until_targets(
     boundary = target_time.astimezone(timezone.utc)
     wait_seconds(delay, keepalive=keepalive, poll=poll)
     return boundary
+
+
+def next_target(target_minutes, now):
+    """The first scheduled minute boundary after ``now`` (same timezone as ``now``)."""
+    current_min = now.minute
+
+    # Find the next target minute
+    # We look for the first target greater than current_min
+    future_targets = [t for t in target_minutes if t > current_min]
+
+    if future_targets:
+        # Next target is later this hour
+        next_min = min(future_targets)
+        return now.replace(minute=next_min, second=0, microsecond=0)
+    # Next target is the first one in the NEXT hour
+    next_min = min(target_minutes)
+    return (now + timedelta(hours=1)).replace(minute=next_min, second=0, microsecond=0)
+
+
+def next_boundary(target_minutes):
+    """The boundary ``wait_until_targets`` would return if called now, in UTC."""
+    return next_target(target_minutes, datetime.now()).astimezone(timezone.utc)
 
 
 def wait_seconds(

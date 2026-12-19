@@ -317,11 +317,14 @@ class PendingOrders:
     """
 
     def __init__(self, symbol, *, enabled=True, timeout=300.0, poll_interval=10.0,
-                 monotonic=None, sleep=None, on_reconciled=None):
+                 monotonic=None, sleep=None, on_reconciled=None, on_confirmed=None):
         self.symbol = symbol
-        # Called with each entry once confirmed and reflected; an open entry then carries
-        # the broker's ``opened_deal_id``. Used to record position ownership.
+        # Called with each entry once confirmed and reflected, while it is still pending;
+        # an open entry then carries the broker's ``opened_deal_id``. Records position
+        # ownership: the entry is dropped only after this returns.
         self.on_reconciled = on_reconciled
+        # Called after the entry was dropped, for reporting only (management snapshots).
+        self.on_confirmed = on_confirmed
         self.enabled = enabled
         self.timeout = bounded_seconds(timeout, "order_confirmation_timeout", minimum=1.0, maximum=86400.0)
         self.poll_interval = bounded_seconds(
@@ -452,21 +455,27 @@ class PendingOrders:
             self._fail("order_confirmation_unresolved", self.entries[0], "confirmation_timeout")
 
     def _check(self, api):
-        """One read-only pass; drops every entry that is confirmed and reconciled."""
+        """One read-only pass; drops every entry that is confirmed and reconciled.
+
+        Per entry: confirmed and reflected, then ``on_reconciled`` records ownership,
+        then the entry is dropped, then ``on_confirmed`` reports it. An entry whose
+        ownership callback fails or is interrupted stays pending (never lost from
+        tracking; at worst counted both pending and owned). Entries reconciled
+        earlier in the pass stay reconciled when a later entry raises.
+        """
         positions = []  # Fetched at most once per pass, only after a confirmation.
-        remaining = []
         # Fixed for the whole pass: the earliest acknowledgement's deadline.
         deadline = self.deadline()
         with self.bounded_reads(api):
-            for entry in self.entries:
+            for entry in list(self.entries):
                 self._require_in_time(deadline, entry)  # No read starts after it.
                 if self._reconciled(api, entry, positions, deadline):
                     log_order_confirmed(entry["operation"])
                     if self.on_reconciled is not None:
                         self.on_reconciled(entry)
-                else:
-                    remaining.append(entry)
-        self.entries = remaining
+                    self.entries = [other for other in self.entries if other is not entry]
+                    if self.on_confirmed is not None:
+                        self.on_confirmed(entry)
 
     def resolve(self, api, *, attempts=1, delay=1.0) -> bool:
         """Return True once nothing is pending; False while confirmation is still pending.
@@ -560,6 +569,7 @@ class NetworkSupervisor:
         monotonic: Callable[[], float] | None = None,
         shutdown: GracefulShutdown | None = None,
         pending: PendingOrders | None = None,
+        observer: Callable | None = None,
     ):
         self.policy = policy
         self.environment = environment
@@ -569,6 +579,9 @@ class NetworkSupervisor:
         self._monotonic = monotonic
         self.shutdown = shutdown
         self.pending = pending
+        # Optional management observer: observer(stage, **fields) with stage "paused" or
+        # "resumed" and fixed codes only. Its failures never affect recovery.
+        self.observer = observer
         self.outages = 0
 
     def sleep(self, seconds):
@@ -576,6 +589,13 @@ class NetworkSupervisor:
 
     def monotonic(self):
         return (self._monotonic if self._monotonic is not None else time.monotonic)()
+
+    def _notify(self, stage, **fields):
+        if self.observer is not None:
+            try:
+                self.observer(stage, **fields)
+            except Exception:
+                pass
 
     def _require_recoverable(self, exc, api=None):
         reason = getattr(exc, "reason", None)
@@ -629,6 +649,7 @@ class NetworkSupervisor:
             reason, self.environment.upper(), phase, self.policy.interval,
             f"{self.policy.max_outage:.0f}" if self.policy.max_outage else "unlimited",
         )
+        self._notify("paused", reason=reason, phase=phase)
         attempt = 0
         while True:
             self._stop_at_deadline(exc, reason, started, deadline)
@@ -668,6 +689,8 @@ class NetworkSupervisor:
                 "Connectivity recovered environment=%s attempt=%d outage_seconds=%.0f",
                 self.environment.upper(), attempt, self.monotonic() - started,
             )
+            self._notify("resumed", phase=phase,
+                         pending_orders=len(self.pending) if self.pending is not None else 0)
             return result
 
     def start(self, factory: Callable):

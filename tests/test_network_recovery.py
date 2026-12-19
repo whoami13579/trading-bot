@@ -1009,6 +1009,42 @@ class PendingOrderTests(unittest.TestCase):
         for mutation in ("createPosition", "closePosition", "updatePosition", "createWorkingOrder"):
             getattr(api, mutation).assert_not_called()
 
+    def test_ownership_is_recorded_before_the_entry_leaves_pending_tracking(self):
+        seen = []
+        pending = self.tracker(
+            on_reconciled=lambda entry: seen.append(("ownership", len(pending))),
+            on_confirmed=lambda entry: seen.append(("reported", len(pending))))
+        with self.assertLogs("trading_bot", level="INFO"):
+            pending.record_open({"dealReference": "o_reference"}, direction="BUY", size=100)
+            self.assertTrue(pending.resolve(self.api([OPEN_CONFIRMATION], positions=[LISTED])))
+        self.assertEqual(seen, [("ownership", 1), ("reported", 0)])
+
+    def test_a_failed_or_interrupted_ownership_callback_keeps_the_order_pending(self):
+        close = {"dealReference": "p_reference", "dealStatus": "ACCEPTED"}
+        for failure in (RuntimeError("callback failed"), ShutdownRequested(signal.SIGTERM)):
+            with self.subTest(failure=type(failure).__name__):
+                owned, reported = [], []
+
+                def ownership(entry, _failure=failure):
+                    if entry["operation"] == "close":
+                        raise _failure  # Before the second entry's ownership is updated.
+                    owned.append(entry["opened_deal_id"])
+
+                pending = self.tracker(on_reconciled=ownership, on_confirmed=reported.append)
+                with self.assertLogs("trading_bot", level="INFO"):
+                    pending.record_open({"dealReference": "o_reference"}, direction="BUY", size=100)
+                    pending.record_close({"dealReference": "p_reference"}, deal_id="deal-9")
+                api = self.api([OPEN_CONFIRMATION, close], positions=[LISTED])
+                with self.assertLogs("trading_bot", level="INFO"), \
+                        self.assertRaises(type(failure)):
+                    pending.resolve(api)
+                # The first entry stays reconciled; the second is still tracked as pending.
+                self.assertEqual(owned, ["deal-1"])
+                self.assertEqual([entry["operation"] for entry in reported], ["open"])
+                self.assertEqual([entry["operation"] for entry in pending.entries], ["close"])
+                for mutation in ("createPosition", "closePosition"):
+                    getattr(api, mutation).assert_not_called()
+
     def test_close_resolves_once_the_position_is_gone(self):
         pending = self.tracker()
         with self.assertLogs("trading_bot", level="INFO"):

@@ -30,6 +30,7 @@ tb-diagnose-demo-auth = "trading_bot.tools.diagnose_demo_auth:main"
 tb-demo-roundtrip = "trading_bot.tools.demo_roundtrip:main"
 tb-live-preflight = "trading_bot.tools.live_preflight:main"
 tb-ping = "trading_bot.tools.ping_service:main"
+tb-manage = "trading_bot.tools.manage:main"
 # Backward-compatible commands; strategy commands equal tb-trade --strategy KEY.
 trading-bot-sma = "trading_bot.strategies.sma:main"
 trading-bot-hma = "trading_bot.strategies.hma:main"
