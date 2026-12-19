@@ -16,7 +16,8 @@ unless stated.
 - `tb-manage list|status|events` reads that store through a typed,
   frontend-independent interface. It needs no credentials and makes no broker
   request. Status is assessed when read: a stale heartbeat or a stopped process
-  makes the state `stale` and the position `unknown`.
+  makes the state `stale` and the position `unknown`, as does a recorded position
+  that contradicts its ownership count.
 - One writer per instance and environment, owner-only files and Git-ignored
   `/.runtime/`. Retention is bounded (2000 events, 30 days). Deal IDs, references,
   account data and exception text are never stored.

@@ -177,6 +177,50 @@ class AssessmentTests(unittest.TestCase):
                          ("stopped", "stopped", "flat"))
         self.assertIn("trading_halted", result["reasons"])
 
+    def test_a_position_contradicting_its_ownership_or_phase_is_unknown(self):
+        def position(state, owned, side=None):
+            return {"state": state, "side": side, "owned_positions": owned,
+                    "unowned_positions": 0}
+
+        for body in (
+                status_body(phase="open", position=position("flat", 1)),   # Open, unreported.
+                status_body(phase="flat", position=position("open", 0, "BUY")),  # Close.
+                status_body(position=position("flat", 1)),  # The count alone.
+                status_body(phase="open", position=position("flat", None)),  # The phase alone.
+                status_body(phase="open", position=position("unknown", 1)),  # Writer's verdict.
+                status_body(phase="flat", position=position("unknown", 0)),  # Never flat by count.
+                status_body(lifecycle=schema.STOPPED, phase="open",
+                            position=position("flat", 1))):
+            with self.subTest(phase=body["phase"], position=body["position"],
+                              lifecycle=body["lifecycle"]):
+                result = self.assess(body, process="running")
+                self.assertEqual(result["position"], "unknown")
+                self.assertIn("position_state_inconsistent", result["reasons"])
+                self.assertNotEqual(result["health"], "healthy")
+
+    def test_uncertainty_and_pending_orders_take_precedence_over_a_conflict(self):
+        conflict = {"state": "flat", "side": None, "owned_positions": 1}
+        uncertain = self.assess(status_body(phase="halted", position=conflict, orders={
+            "pending_entries": 0, "pending_exits": 0, "outcome_uncertain": True}))
+        pending = self.assess(status_body(phase="exit_pending", position=conflict, orders={
+            "pending_entries": 0, "pending_exits": 1, "outcome_uncertain": False}))
+        self.assertEqual((uncertain["position"], pending["position"]), ("uncertain", "changing"))
+        for result in (uncertain, pending):
+            self.assertNotIn("position_state_inconsistent", result["reasons"])
+
+    def test_consistent_and_unverified_positions_are_not_conflicts(self):
+        for body, expected in (
+                (status_body(phase="open", position={"state": "open", "side": "BUY",
+                                                     "owned_positions": 1}), "open"),
+                (status_body(position={"state": "flat", "side": None,
+                                       "owned_positions": 0}), "flat"),
+                (status_body(phase="open", position={"state": "unverified", "side": None,
+                                                     "owned_positions": 1}), "unverified")):
+            with self.subTest(position=body["position"]):
+                result = self.assess(body, process="running")
+                self.assertEqual(result["position"], expected)
+                self.assertNotIn("position_state_inconsistent", result["reasons"])
+
 
 class StoreTests(RuntimeDir):
     def test_runtime_files_are_private_including_sqlite_sidecars(self):
@@ -501,6 +545,49 @@ class EngineIntegrationTests(RuntimeDir):
         status, _ = self.recorded()
         self.assertEqual((status["orders"]["pending_exits"], status["position"]["state"]),
                          (0, "flat"))
+
+    def interrupt_confirmation_report(self, signals, operation):
+        """Stop after ``operation`` is reconciled (ownership recorded, no longer pending)
+        but before the monitor hears of its confirmation."""
+        def interrupted(execution, entry, _original=engine.SinglePositionExecution._confirmed):
+            if entry["operation"] == operation:
+                raise ShutdownRequested(signal.SIGTERM)
+            return _original(execution, entry)
+
+        with patch.object(engine.SinglePositionExecution, "_confirmed", autospec=True,
+                          side_effect=interrupted):
+            return self.run_managed(signals, expect=SystemExit)
+
+    def test_an_open_reconciled_before_its_report_is_not_published_as_flat(self):
+        run = self.interrupt_confirmation_report([BUY, HOLD], "open")
+        self.assertEqual((run.raised.code, run.orders), (143, [("open", BUY)]))
+        self.assertIn("strategy_owned_positions=1 pending_orders=0", run.output)
+        status, events = self.recorded()
+        self.assertNotIn("order.confirmed", types(events))
+        self.assertEqual(
+            (status["phase"], status["position"]["owned_positions"],
+             status["orders"]["pending_entries"], status["position"]["state"],
+             status["position"]["side"], status["position"]["verified_at"]),
+            ("open", 1, 0, "unknown", None, None))
+        result = schema.assess(status)
+        self.assertEqual((result["availability"], result["position"]), ("stopped", "unknown"))
+        self.assertIn("position_state_inconsistent", result["reasons"])
+
+    def test_a_close_reconciled_before_its_report_is_not_published_as_open(self):
+        run = self.interrupt_confirmation_report([BUY, HOLD, FLAT, HOLD], "close")
+        self.assertEqual((run.raised.code, run.orders), (143, [("open", BUY), ("close", "deal-1")]))
+        self.assertIn("strategy_owned_positions=0 pending_orders=0", run.output)
+        status, events = self.recorded()
+        self.assertEqual([fields["operation"] for fields in of_type(events, "order.confirmed")],
+                         ["open"])
+        self.assertEqual(
+            (status["phase"], status["position"]["owned_positions"],
+             status["orders"]["pending_exits"], status["position"]["state"],
+             status["position"]["side"]),
+            ("flat", 0, 0, "unknown", None))
+        result = schema.assess(status)
+        self.assertEqual(result["position"], "unknown")  # Never flat from the count alone.
+        self.assertIn("position_state_inconsistent", result["reasons"])
 
     def test_an_interrupted_ownership_update_keeps_the_order_pending(self):
         def interrupted(ownership, entry):

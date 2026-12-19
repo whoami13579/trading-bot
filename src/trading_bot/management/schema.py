@@ -161,6 +161,22 @@ HEARTBEAT_STALE_FACTOR = 3  # Missing heartbeats before a snapshot is stale.
 BOUNDARY_GRACE_SECONDS = 60.0  # Beyond --max-signal-delay before a boundary is overdue.
 
 
+def position_conflict(state, owned, phase) -> bool:
+    """Whether a reported ``flat`` or ``open`` position contradicts the ownership count
+    or the execution phase recorded beside it.
+
+    Ownership is recorded before the confirmation is reported, so an interruption or
+    a failed report in between leaves the reported position behind. A conflict means
+    the position is not known; the count alone never makes it ``flat`` or ``open``.
+    """
+    counted = type(owned) is int
+    if state == "open":
+        return (counted and owned == 0) or phase == "flat"
+    if state == "flat":
+        return (counted and owned > 0) or phase == "open"
+    return False
+
+
 def assess(status, *, now=None, process=None) -> dict:
     """What a reader may conclude from ``status`` now, never more than it supports.
 
@@ -171,7 +187,9 @@ def assess(status, *, now=None, process=None) -> dict:
     ``position``: ``unknown`` unless current (or stopped, as last verified);
     ``unverified`` before the first broker verification of this run;
     ``uncertain`` with an uncertain order outcome; ``changing`` while an order awaits
-    confirmation; otherwise the verified ``flat`` or ``open``.
+    confirmation; ``unknown`` (reason ``position_state_inconsistent``) when the
+    recorded position contradicts its ownership count or phase; otherwise the
+    verified ``flat`` or ``open``.
 
     ``health``: ``healthy`` only for a current, running (or waiting for the market to
     open) instance without halts, uncertainty, pending orders, unowned positions on
@@ -205,14 +223,18 @@ def assess(status, *, now=None, process=None) -> dict:
     else:
         availability = "current"
 
+    inconsistent = False
     if availability in ("current", "stopped"):
         if uncertain:
             position_state = "uncertain"
         elif pending:
             position_state = "changing"
         else:
-            position_state = position.get("state") if position.get("state") in (
-                "unverified", "flat", "open") else "unknown"
+            # The writer records ``unknown`` for a conflict it detected itself.
+            inconsistent = position.get("state") == "unknown" or position_conflict(
+                position.get("state"), position.get("owned_positions"), status.get("phase"))
+            position_state = position.get("state") if not inconsistent and position.get(
+                "state") in ("unverified", "flat", "open") else "unknown"
     else:
         position_state = "unknown"
 
@@ -220,6 +242,8 @@ def assess(status, *, now=None, process=None) -> dict:
         reasons.append("order_outcome_uncertain")
     if pending:
         reasons.append("orders_pending_confirmation")
+    if inconsistent:
+        reasons.append("position_state_inconsistent")
     if lifecycle == HALTED or status.get("phase") == "halted":
         reasons.append("trading_halted")
     if lifecycle == PAUSED:

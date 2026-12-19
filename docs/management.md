@@ -180,7 +180,11 @@ interpreter has run it.
   confirmation. The snapshot published with `order.confirmed` therefore already shows
   the updated pending count and ownership, also for confirmations found while waiting
   between boundaries. If ownership recording fails or is interrupted, the order stays
-  pending.
+  pending. If the run stops (or the report fails) after ownership was recorded but
+  before the confirmation was reported, the snapshot's `state` is `unknown`, with no
+  `side` or `verified_at`, whenever the last reported `flat` or `open` contradicts
+  `owned_positions` or `phase`. The ownership count alone never makes it `flat` or
+  `open`.
 - `orders`: acknowledged orders still awaiting confirmation, and whether an order
   outcome is uncertain.
 - Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `next_boundary` is the boundary the
@@ -194,9 +198,9 @@ A stored snapshot is never treated as current, healthy or flat by itself.
 | Field | Values |
 | --- | --- |
 | `availability` | `unknown` (no snapshot), `stale` (heartbeat older than 3 intervals, or the writer no longer holds its lock), `stopped` (the run ended) or `current` |
-| `position` | `unknown` unless current or stopped. Otherwise `unverified`, `uncertain` (order outcome uncertain), `changing` (order awaiting confirmation), or the verified `flat` or `open` |
+| `position` | `unknown` unless current or stopped. Otherwise, in this order of precedence: `uncertain` (order outcome uncertain), `changing` (order awaiting confirmation), `unknown` when the recorded position contradicts its ownership count or phase, `unverified`, or the verified `flat` or `open` |
 | `health` | `healthy` only when current, running (or waiting for the market to open) and none of the `reasons` apply. Otherwise `attention`, `stopped` or `unknown` |
-| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
+| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
 
 ## Events
 

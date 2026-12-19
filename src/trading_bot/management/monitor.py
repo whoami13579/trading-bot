@@ -119,15 +119,21 @@ class ExecutionMonitor(Monitor):
         pending_entries = state.get("pending_entries")
         pending_exits = state.get("pending_exits")
         owned = state.get("owned_positions")
+        owned = owned if type(owned) is int else None
+        phase = schema.field(schema.PHASE, state.get("phase"))
+        position = {**self.position, "owned_positions": owned}
+        if schema.position_conflict(position["state"], owned, phase):
+            # Ownership changed without a confirmation report (interrupted or failed):
+            # the last reported position is no longer known to hold.
+            position.update(state="unknown", side=None, verified_at=None)
         return {
             "schema_version": schema.SCHEMA_VERSION,
             "instance": self.identity,
             "lifecycle": self.lifecycle,
-            "phase": schema.field(schema.PHASE, state.get("phase")),
+            "phase": phase,
             "halt_reason": self.halt_reason,
             "stop_reason": self.stop_reason,
-            "position": {**self.position,
-                         "owned_positions": owned if type(owned) is int else None},
+            "position": position,
             "orders": {
                 "pending_entries": pending_entries if type(pending_entries) is int else None,
                 "pending_exits": pending_exits if type(pending_exits) is int else None,
