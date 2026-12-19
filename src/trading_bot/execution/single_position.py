@@ -633,6 +633,9 @@ class SinglePositionExecution:
         symbol, size = self.strategy.symbol, self.strategy.size
 
         def request():
+            # Inside the order's critical section: a pending shutdown was checked, and
+            # the request is sent next. Its outcome is not known yet.
+            self.monitor.requested("open", side, reversal=self.reversal is not None)
             result, code = api.createPosition(symbol, side, size)
             if code == 200:  # Recorded before a deferred shutdown can take effect.
                 self.pending.record_open(result, direction=side, size=size)
@@ -641,7 +644,9 @@ class SinglePositionExecution:
 
         _, code = self._mutate(request)
         if code is None:
-            return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
+            # LIVE gate: the cycle expired during its checks; nothing was sent.
+            self.monitor.not_sent("open", side, reason="cycle_expired")
+            return False
         if code != 200:
             self._halt("order_response_unexpected", f"entry answered HTTP {code}")
         return True
@@ -657,6 +662,7 @@ class SinglePositionExecution:
         strict = {"require_full_close": True} if require_full_close else {}
 
         def request():
+            self.monitor.requested("close", reversal=self.reversal is not None)
             result, code = api.closePosition(deal_id, **strict)
             if code == 200:  # Recorded before a deferred shutdown can take effect.
                 self.pending.record_close(result, deal_id=deal_id,
@@ -668,7 +674,9 @@ class SinglePositionExecution:
 
         _, code = self._mutate(request)
         if code is None:
-            return False  # LIVE gate: the cycle expired during its checks; nothing was sent.
+            # LIVE gate: the cycle expired during its checks; nothing was sent.
+            self.monitor.not_sent("close", reason="cycle_expired")
+            return False
         if code != 200:
             self._halt("order_response_unexpected", f"close answered HTTP {code}")
         return True

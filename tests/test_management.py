@@ -9,6 +9,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import sqlite3
 import stat
@@ -223,6 +224,46 @@ class AssessmentTests(unittest.TestCase):
 
 
 class StoreTests(RuntimeDir):
+    def test_a_new_database_appears_only_once_initialized(self):
+        # Readers must never find a database without its tables (formerly a race in which
+        # a reader saw store_read_failed while the writer was creating the store).
+        from trading_bot.management import store as store_module
+        reader = self.reader()
+        moved = []
+        replace = os.replace
+
+        def checked(source, target):
+            moved.append(Path(target).name)
+            self.assertTrue(Path(source).name.endswith(".sqlite3.init"))
+            self.assertFalse(Path(target).exists())
+            self.assertEqual(reader.instances(), [])  # The temporary file is never listed.
+            self.assertIsNone(reader.status("demo", INSTANCE))
+            self.assertEqual(stat.S_IMODE(os.stat(source).st_mode), 0o600)
+            return replace(source, target)
+
+        with patch.object(store_module.os, "replace", side_effect=checked):
+            self.store()
+        self.assertEqual(moved, [f"{INSTANCE}.sqlite3"])
+        self.assertIsNone(reader.status("demo", INSTANCE))  # Initialized, nothing recorded.
+        self.assertEqual(reader.events("demo", INSTANCE), [])
+        self.assertEqual([entry["instance_id"] for entry in reader.instances()], [INSTANCE])
+        store_module.ManagementStore(self.runtime, "live", INSTANCE).open().close()
+        with patch.object(store_module.os, "replace", side_effect=AssertionError):
+            self.store("live")  # An existing database is opened in place.
+
+    def test_an_interrupted_creation_is_cleaned_up(self):
+        directory = self.runtime / "demo"
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(self.runtime, 0o700)
+        leftovers = [directory / f"{INSTANCE}.sqlite3.init",
+                     directory / f"{INSTANCE}.sqlite3.init-journal"]
+        for path in leftovers:
+            path.write_bytes(b"partial")
+        self.assertEqual(self.reader().instances(), [])
+        self.store().write(run_id="run-1", status=status_body())
+        self.assertFalse(any(path.exists() for path in leftovers))
+        self.assertEqual(self.reader().status("demo", INSTANCE)["lifecycle"], "running")
+
     def test_runtime_files_are_private_including_sqlite_sidecars(self):
         store = self.store()
         store.write(run_id="run-1", events=[event(1)], status=status_body(),
@@ -495,9 +536,13 @@ class EngineIntegrationTests(RuntimeDir):
         status, events = self.recorded()
         # Each confirmation is found while waiting for the following boundary.
         self.assertEqual(types(events), [
-            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "lifecycle.stopped"])
+            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.requested",
+            "order.submitted", "order.confirmed", "signal.changed", "signal.changed",
+            "order.requested", "order.submitted", "order.confirmed", "signal.changed",
+            "lifecycle.stopped"])
+        self.assertEqual(of_type(events, "order.requested"), [
+            {"operation": "open", "direction": "BUY", "reversal": False},
+            {"operation": "close", "direction": None, "reversal": False}])
         self.assertEqual(of_type(events, "order.submitted")[0], {
             "operation": "open", "direction": "BUY", "reversal": False,
             "awaiting": "broker_confirmation"})
@@ -512,6 +557,29 @@ class EngineIntegrationTests(RuntimeDir):
                          ("stopped", "flat", "flat"))
         self.assertEqual(status["instance"]["environment"], "demo")
         self.assertEqual(len({entry["run_id"] for entry in events}), 1)
+
+    def test_requested_orders_report_withdrawn_and_uncertain_outcomes(self):
+        # The LIVE gate answers (None, None) when the cycle expired during its checks.
+        run = Harness(self, [BUY])
+        run.broker.createPosition = lambda epic, direction, size: (None, None)
+        run.run("--management-dir", str(self.runtime))
+        _, events = self.recorded()
+        self.assertEqual(of_type(events, "order.requested"),
+                         [{"operation": "open", "direction": "BUY", "reversal": False}])
+        self.assertEqual(of_type(events, "order.not_sent"), [
+            {"operation": "open", "direction": "BUY", "reason": "cycle_expired"}])
+        self.assertNotIn("order.submitted", types(events))
+
+        # A request that fails unexpectedly: requested, never submitted, halted uncertain.
+        shutil.rmtree(self.runtime)
+        run = Harness(self, [BUY])
+        run.broker.mutation_error = RuntimeError("connection reset")
+        run.run("--management-dir", str(self.runtime), expect=ExecutionHalted)
+        _, events = self.recorded()
+        self.assertEqual(types(events)[-3:],
+                         ["order.requested", "trading.halted", "lifecycle.stopped"])
+        self.assertIs(of_type(events, "trading.halted")[0]["outcome_uncertain"], True)
+        self.assertNotIn("order.submitted", types(events))
 
     def test_confirmations_between_boundaries_publish_consistent_snapshots(self):
         published = []

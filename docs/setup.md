@@ -27,6 +27,11 @@ If Python 3.12 is absent, run `uv python install 3.12`, then `uv sync --frozen`.
 The first sync downloads locked packages from PyPI. It does not contact Capital.com.
 `--frozen` preserves `uv.lock`; do not regenerate it as part of setup.
 
+The read-only Discord monitor uses the optional `discord` extra (discord.py and
+aiohttp). Install it only where `tb-discord` runs: `uv sync --frozen --extra discord`
+(or `--locked`). A plain sync without `--extra discord` removes it again.
+`tb-check-environment` reports whether it is installed. See [Discord monitoring](discord.md).
+
 The cache override makes uv usable within the restricted development workspace,
 where the default home cache is read-only. It applies only to the current shell.
 If uv reports a hardlink fallback across filesystems, copying is harmless; set

@@ -46,6 +46,7 @@ SQLITE_TIMEOUT = 1.0  # Seconds a write or read waits for a database lock.
 DATABASE_SUFFIX = ".sqlite3"
 LOCK_SUFFIX = ".lock"
 SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+INIT_SUFFIX = ".init"  # Temporary name of a database being created; never read.
 # Evaluated without assuming POSIX: importing this module (and so the execution engine)
 # must work where these facilities are missing, such as native Windows.
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", None)
@@ -236,6 +237,7 @@ class ManagementStore:
         _private_directory(self.path.parent)
         self._lock.acquire()
         try:
+            self._create_atomically()
             os.close(_private_file(self.path))
             connection = sqlite3.connect(self.path, timeout=self.timeout, isolation_level=None,
                                          check_same_thread=False)
@@ -262,6 +264,43 @@ class ManagementStore:
             raise
         self._connection = connection
         return self
+
+    def _create_atomically(self):
+        """Create a missing database complete, under the instance lock.
+
+        The schema and identity are committed in a private temporary file that readers
+        never list (``<instance>.sqlite3.init``), which then replaces the final path in
+        one rename. A reader therefore finds either no database or an initialized one,
+        never a file without its tables. Leftovers of an interrupted creation are
+        removed first; only the lock holder creates or removes them.
+        """
+        try:
+            os.lstat(self.path)
+            return  # Existing (or not a regular file: refused by _private_file next).
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise StoreUnavailable("runtime_file_unavailable") from None
+        temporary = self.path.with_name(self.path.name + INIT_SUFFIX)
+        for leftover in (temporary, temporary.with_name(temporary.name + "-journal")):
+            try:
+                os.unlink(leftover)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise StoreUnavailable("runtime_file_unavailable") from None
+        os.close(_private_file(temporary))
+        connection = sqlite3.connect(temporary, timeout=self.timeout, isolation_level=None)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            for statement in _TABLES:
+                connection.execute(statement)
+            connection.executemany("INSERT INTO meta (key, value) VALUES (?, ?)",
+                                   _identity(self.environment, self.instance_id).items())
+            connection.execute("COMMIT")
+        finally:
+            connection.close()  # Rollback journal: no sidecar remains after the commit.
+        os.replace(temporary, self.path)
 
     def write(self, *, run_id, events=(), status=None, heartbeat_at=None):
         """One transaction: append events, replace the status or refresh the heartbeat,

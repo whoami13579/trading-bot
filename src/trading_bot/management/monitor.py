@@ -67,6 +67,12 @@ class Monitor:
     def verified(self, side, unowned):
         pass
 
+    def requested(self, operation, direction=None, *, reversal=False):
+        pass
+
+    def not_sent(self, operation, direction=None, *, reason):
+        pass
+
     def submitted(self, operation, direction=None, *, reversal=False, awaiting=None):
         pass
 
@@ -202,6 +208,17 @@ class ExecutionMonitor(Monitor):
                          "verified_at": schema.iso(self._clock()),
                          "unowned_positions": unowned if type(unowned) is int else None}
         self._publish()
+
+    @_isolated
+    def requested(self, operation, direction=None, *, reversal=False):
+        """The order request is about to be sent; its outcome is not known yet."""
+        self._publish("order.requested", operation=operation, direction=direction,
+                      reversal=reversal)
+
+    @_isolated
+    def not_sent(self, operation, direction=None, *, reason):
+        """A requested order was withdrawn before it was sent (LIVE gate)."""
+        self._publish("order.not_sent", operation=operation, direction=direction, reason=reason)
 
     @_isolated
     def submitted(self, operation, direction=None, *, reversal=False, awaiting=None):

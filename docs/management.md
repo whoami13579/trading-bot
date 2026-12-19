@@ -2,10 +2,10 @@
 
 Issue #37, phase 1. A running strategy can publish a sanitized status snapshot and
 structured events to a private local store. Separate local programs read them
-through one frontend-independent interface. `tb-manage` is the first such reader.
-A Discord service or a dashboard can build on the same interface later, without
-touching the execution engine. Remote control, Discord and the dashboard are
-separate issues.
+through one frontend-independent interface. `tb-manage` is the first such reader,
+and the read-only Discord monitor `tb-discord` ([Discord](discord.md), issue #38) is
+the second. A dashboard can build on the same interface later, without touching the
+execution engine. Remote control and the dashboard are separate issues.
 
 Publishing is **off by default**. Without the options below, a strategy writes no
 management files and starts no thread, and its trading is unchanged.
@@ -25,7 +25,8 @@ management/store.py            ManagementStore -> <runtime>/<env>/<instance>.sql
                                          ^ read-only (mode=ro)
 management/store.py            ManagementReader
 management/interface.py        ControlRequest -> ManagementInterface -> ControlResponse
-tools/manage.py                tb-manage (frontend); later Discord, dashboard
+tools/manage.py                tb-manage (frontend)
+discord_monitor/               tb-discord (read-only Discord frontend); later a dashboard
 ```
 
 The `trading_bot.management` package imports no broker, credential, risk or
@@ -104,6 +105,12 @@ Defaults for the store live in `src/trading_bot/management/`:
 - **Retention.** Every write, including status-only and heartbeat-only writes (at
   least once per heartbeat interval while a writer runs), removes events older than
   30 days and all but the newest 2000. The status row is replaced by each run.
+- **Atomic creation.** A new database is created complete, under the instance lock:
+  the schema and identity are committed in a temporary `<instance>.sqlite3.init`
+  (owner-only, never listed or read), which then replaces the final path in one
+  rename. A reader therefore finds either no database or an initialized one, never a
+  file without its tables (formerly a `store_read_failed` race). Leftovers of an
+  interrupted creation are removed by the next writer.
 - **Crash safety.** A writer that exits normally returns the database to a
   self-contained rollback journal. After a crash the WAL remains readable, and the
   free lock shows that the process is gone.
@@ -215,6 +222,8 @@ Each event has `id` (store order), `run_id`, `seq` (per run, gaps mean drops), `
 | `signal.changed` | `signal`, `previous`, `boundary` | A calculated signal differs from the previous one |
 | `cycle.skipped` | `reason`, `boundary` | `stale_boundary`, `stale_after_settle_delay`, `order_confirmation_pending`, `stale_signal`, `signal_unavailable` |
 | `cycle.failed` | `boundary` | A cycle failed during wait or evaluation, and the cycle was skipped |
+| `order.requested` | `operation` (`open`/`close`), `direction`, `reversal` | The order request is about to be sent: after the freshness and pending-order checks, inside the order's critical section (a pending shutdown was checked). Its outcome is not known yet. A request that fails unexpectedly ends in `trading.halted` (or `lifecycle.stopped`) with `outcome_uncertain=true` |
+| `order.not_sent` | `operation`, `direction`, `reason` | A requested order was withdrawn before it was sent: `cycle_expired` (the LIVE gate found the cycle expired during its checks) |
 | `order.submitted` | `operation` (`open`/`close`), `direction`, `reversal`, `awaiting` | The broker acknowledged the order (HTTP 200). DEMO: `awaiting=broker_confirmation` |
 | `order.confirmed` | `operation`, `direction`, `confirmed_by` | DEMO: `broker_confirmation` once the confirmation and the position list agree. LIVE: `live_gate`, emitted with the submission because the gate confirms and verifies before it returns |
 | `trading.halted` | `reason`, `phase`, `outcome_uncertain` | A fail-closed stop (`ExecutionHalted`) |
