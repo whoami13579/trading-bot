@@ -39,6 +39,14 @@ client) and, for issue #10, `PendingOrders.record_close(require_full_close=True)
 and `PendingOrders.settle()` (below). The engine is imported only by online entry points, never by
 backtesting.
 
+Issue #37 adds an optional observer (`self.monitor`, off by default). The engine
+reports the transitions it already makes: lifecycle, signals, skipped cycles,
+acknowledged and confirmed orders, halts, recovery and schedule-based market
+status. `PendingOrders` confirms through `SinglePositionExecution._reconciled`,
+which records ownership as before and then reports the confirmation.
+`NetworkSupervisor` accepts an `observer` for pause and resume. Monitoring only
+updates memory and never raises into the engine; see [management](management.md).
+
 ## Strategy decision interface
 
 ```python

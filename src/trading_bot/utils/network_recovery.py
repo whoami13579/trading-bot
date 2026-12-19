@@ -560,6 +560,7 @@ class NetworkSupervisor:
         monotonic: Callable[[], float] | None = None,
         shutdown: GracefulShutdown | None = None,
         pending: PendingOrders | None = None,
+        observer: Callable | None = None,
     ):
         self.policy = policy
         self.environment = environment
@@ -569,6 +570,9 @@ class NetworkSupervisor:
         self._monotonic = monotonic
         self.shutdown = shutdown
         self.pending = pending
+        # Optional management observer: observer(stage, **fields) with stage "paused" or
+        # "resumed" and fixed codes only. Its failures never affect recovery.
+        self.observer = observer
         self.outages = 0
 
     def sleep(self, seconds):
@@ -576,6 +580,13 @@ class NetworkSupervisor:
 
     def monotonic(self):
         return (self._monotonic if self._monotonic is not None else time.monotonic)()
+
+    def _notify(self, stage, **fields):
+        if self.observer is not None:
+            try:
+                self.observer(stage, **fields)
+            except Exception:
+                pass
 
     def _require_recoverable(self, exc, api=None):
         reason = getattr(exc, "reason", None)
@@ -629,6 +640,7 @@ class NetworkSupervisor:
             reason, self.environment.upper(), phase, self.policy.interval,
             f"{self.policy.max_outage:.0f}" if self.policy.max_outage else "unlimited",
         )
+        self._notify("paused", reason=reason, phase=phase)
         attempt = 0
         while True:
             self._stop_at_deadline(exc, reason, started, deadline)
@@ -668,6 +680,8 @@ class NetworkSupervisor:
                 "Connectivity recovered environment=%s attempt=%d outage_seconds=%.0f",
                 self.environment.upper(), attempt, self.monotonic() - started,
             )
+            self._notify("resumed", phase=phase,
+                         pending_orders=len(self.pending) if self.pending is not None else 0)
             return result
 
     def start(self, factory: Callable):

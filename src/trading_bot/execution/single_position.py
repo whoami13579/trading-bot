@@ -102,6 +102,7 @@ from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.backtesting.timeframes import MINUTES, floor_time
 from trading_bot.config import strategy_defaults
 from trading_bot.config.trading_config import ConfigurationError, color_allowed, network_policies
+from trading_bot.management.monitor import monitor_for
 from trading_bot.utils.colors import paint_signal
 from trading_bot.utils.network_recovery import (
     CycleGuard,
@@ -217,18 +218,23 @@ class SinglePositionExecution:
         self.retry_policy, recovery_policy = network_policies(args)
         self.shutdown = GracefulShutdown()
         self.ownership = Ownership()
+        interval = schedule_interval_seconds(strategy.schedule)
+        # Optional status and event publishing (docs/management.md). Isolated: it never
+        # changes a decision, an order, a confirmation, recovery or shutdown.
+        self.monitor = monitor_for(strategy, args, live=self.live, schedule_interval=interval)
         # Held here, not by a client, so unconfirmed DEMO orders survive client replacement.
         self.pending = PendingOrders(
             strategy.symbol, enabled=not self.live,
             timeout=strategy_defaults.ORDER_CONFIRMATION_TIMEOUT,
             poll_interval=strategy_defaults.ORDER_CONFIRMATION_POLL_INTERVAL,
-            on_reconciled=self.ownership.reconciled,
+            on_reconciled=self._reconciled,
         )
         self.supervisor = NetworkSupervisor(
             recovery_policy, environment="live" if self.live else "demo",
             symbol=strategy.symbol, shutdown=self.shutdown, pending=self.pending,
+            observer=self.monitor.recovery,
         )
-        self.guard = CycleGuard(schedule_interval_seconds(strategy.schedule), args.max_signal_delay)
+        self.guard = CycleGuard(interval, args.max_signal_delay)
         self.settle_delay = getattr(args, "candle_settle_delay", 0.0) or 0.0
         hourly = getattr(args, "hourly_candle_settle_delay", None)
         self.hourly_settle_delay = self.settle_delay if hourly is None else hourly
@@ -240,6 +246,8 @@ class SinglePositionExecution:
         self.reversal = None  # In-progress reversal: {"from", "to", "stage"}; None otherwise.
         self.halted = None
         self._unowned_reported = 0
+        self._stop_reason = None  # Fixed code of how the run ended, for the monitor.
+        self.monitor.bind(self.status)
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -248,6 +256,21 @@ class SinglePositionExecution:
             self._run()
 
     def _run(self):
+        """``_execute`` with management lifecycle reporting around it."""
+        self.monitor.starting(read_only=self.read_only)
+        reason, uncertain = "cycles_complete", False
+        try:
+            self._execute()
+        except BaseException as error:
+            reason = self.halted or getattr(error, "reason", None) or self._stop_reason \
+                or "stopped"
+            uncertain = (getattr(error, "outcome_uncertain", False) is True
+                         or self.halted == "order_outcome_uncertain")
+            raise
+        finally:
+            self.monitor.stopped(reason, outcome_uncertain=uncertain)
+
+    def _execute(self):
         try:
             with self.shutdown:
                 # A transient DEMO startup outage waits before any trade.
@@ -264,27 +287,39 @@ class SinglePositionExecution:
                         # this cycle's deadline immediately before the order itself.
                         gate.bind_cycle(lambda: self.guard.fresh("live_send"))
                         self.ownership.gate = gate
+                self.monitor.running()
                 self._loop()
             self._report("Scheduled cycles complete")
         except ShutdownRequested as stop:
+            self._stop_reason = "shutdown_requested"
             self._report_shutdown()
             raise SystemExit(stop.exit_code) from None
         except KeyboardInterrupt:
+            self._stop_reason = "interrupted"
             self._report_shutdown()
             raise SystemExit(130) from None
         except ConfigurationError:
+            self._stop_reason = "configuration_error"
             raise  # Fixed configuration code with no credential values.
         except Exception as error:
+            self._stop_reason = "unexpected_failure"
             if self.live:
                 from trading_bot.risk.live_risk import IntegrationError
 
                 if isinstance(error, IntegrationError):
+                    self._stop_reason = "live_safety_stop"
                     raise  # Fixed LIVE preflight or risk code.
             raise SystemExit("Trading stopped after an unexpected startup or recovery failure.") from None
         finally:
             # Every exit, including normal --cycles completion and any stop: acknowledged
             # orders still awaiting confirmation must be reconciled before a restart.
             warn_unconfirmed(self.pending)
+
+    def _reconciled(self, entry):
+        """``PendingOrders`` callback: record ownership, then report the confirmation."""
+        self.ownership.reconciled(entry)
+        self.monitor.confirmed(entry["operation"], entry.get("direction"),
+                               confirmed_by="broker_confirmation")
 
     def _pending_poll(self):
         return {"poll": lambda: self.pending.poll(self.api)} if self.pending.pollable() else {}
@@ -293,18 +328,23 @@ class SinglePositionExecution:
         completed = 0
         while self.args.cycles is None or completed < self.args.cycles:
             try:
+                self.monitor.waiting(self.strategy.schedule)
                 # Pending confirmations are polled (reads only) while waiting, so their
                 # deadline does not depend on the candle schedule.
                 boundary = self.wait(self.strategy.schedule, verbose=self.verbose,
                                      keepalive=self.api.prepare_trading_cycle,
                                      **self._pending_poll())
                 completed += 1
+                self.monitor.boundary(boundary)
                 if self.strategy.days == 5 and not self.api.is_market_open():
                     # Confirmation checks and their deadline stay active over the weekend.
                     # The boundary that found the market closed is stale by reopening.
+                    self.monitor.market("closed")
                     self.api.wait_until_open(**self._pending_poll())
+                    self.monitor.market("open")
                 # Each boundary runs at most once, and never after it has become stale.
                 if not self.guard.start(boundary):
+                    self.monitor.skipped("stale_boundary", boundary)
                     continue
                 if self.verbose:
                     _LOGGER.debug("Current execution time: %s", datetime.now().strftime("%H:%M:%S"))
@@ -312,6 +352,7 @@ class SinglePositionExecution:
                                   self.strategy.label or self.strategy.key, self.strategy.symbol,
                                   self.strategy.size, self.strategy.days)
                 if not self.read_only and not self._settle():
+                    self.monitor.skipped("stale_after_settle_delay", boundary)
                     continue
                 renewed = self.api.prepare_trading_cycle()
                 if self.read_only:
@@ -324,8 +365,10 @@ class SinglePositionExecution:
                 self.api = self.supervisor.recover(unavailable, self.api)
             except Exception:
                 if self.read_only:
+                    self._stop_reason = "read_only_cycle_failed"
                     raise SystemExit("DEMO read-only cycle failed; no order was submitted.") from None
                 _LOGGER.error("Scheduled cycle failed during wait or evaluation; cycle skipped")
+                self.monitor.cycle_failed()
 
     # --- candle settle delay -------------------------------------------------
 
@@ -398,15 +441,22 @@ class SinglePositionExecution:
         self.reversal = None
         # Positions are only trustworthy once every acknowledged order is reflected.
         if not self.pending.resolve(api):
+            self.monitor.skipped("order_confirmation_pending", self.guard.current)
             return
         if not self.guard.fresh("signal"):
+            self.monitor.skipped("stale_signal", self.guard.current)
             return
         value = self.strategy.signal(api, self.guard.current)
         if value is None:
-            return  # Signal unavailable for this boundary: no decision, no order.
-        shown = paint_signal(self.strategy.format_signal(value), sys.stdout, allowed=self.color)
+            # Signal unavailable for this boundary: no decision, no order.
+            self.monitor.skipped("signal_unavailable", self.guard.current)
+            return
+        display = self.strategy.format_signal(value)
+        shown = paint_signal(display, sys.stdout, allowed=self.color)
         print(f"\n{self.strategy.label or self.strategy.key}\nSignal: {shown}", flush=True)
+        self.monitor.signal(display, self.guard.current)
         verified = self.verified = self._verify(api)
+        self.monitor.verified(verified.side, verified.unowned)
         self._transition(api, verified, self.strategy.target(value, verified.side))
 
     # --- broker state ------------------------------------------------------
@@ -534,6 +584,7 @@ class SinglePositionExecution:
     def _entry_after_close(self, api, deal_id, held, side) -> bool:
         """Every condition for the opposite entry, rechecked after the confirmed close."""
         verified = self.verified = self._verify(api)
+        self.monitor.verified(verified.side, verified.unowned)
         if verified.side is not None or deal_id in verified.listed:
             self._halt("reversal_close_not_reflected",
                        "the close was confirmed but the position list still shows the deal or "
@@ -584,6 +635,7 @@ class SinglePositionExecution:
             result, code = api.createPosition(symbol, side, size)
             if code == 200:  # Recorded before a deferred shutdown can take effect.
                 self.pending.record_open(result, direction=side, size=size)
+                self._submitted("open", side)
             return result, code
 
         _, code = self._mutate(request)
@@ -610,6 +662,7 @@ class SinglePositionExecution:
                                           require_full_close=require_full_close)
                 if self.reversal is not None:
                     self.reversal["stage"] = "confirming_close"
+                self._submitted("close")
             return result, code
 
         _, code = self._mutate(request)
@@ -618,6 +671,17 @@ class SinglePositionExecution:
         if code != 200:
             self._halt("order_response_unexpected", f"close answered HTTP {code}")
         return True
+
+    def _submitted(self, operation, direction=None):
+        """Report an acknowledged order. DEMO awaits ``PendingOrders`` confirmation; the
+        LIVE gate returns HTTP 200 only after it confirmed and verified the order."""
+        reversal = self.reversal is not None
+        if self.live:
+            self.monitor.submitted(operation, direction, reversal=reversal, awaiting="none")
+            self.monitor.confirmed(operation, direction, confirmed_by="live_gate")
+        else:
+            self.monitor.submitted(operation, direction, reversal=reversal,
+                                   awaiting="broker_confirmation")
 
     # --- stops and reports -------------------------------------------------
 
@@ -661,6 +725,7 @@ class SinglePositionExecution:
             "restarting.", reason, self.strategy.key, "LIVE" if self.live else "DEMO", detail,
             self._exposure_note(self.status()),
         )
+        self.monitor.halted(reason, outcome_uncertain=reason == "order_outcome_uncertain")
         raise ExecutionHalted(reason)
 
     def _report_shutdown(self):

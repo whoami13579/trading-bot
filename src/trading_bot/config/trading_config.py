@@ -143,6 +143,40 @@ def add_execution_arguments(parser):
                              "and never with the NO_COLOR environment variable set")
     add_candle_settle_arguments(parser)
     add_network_arguments(parser)
+    add_management_arguments(parser)
+
+
+def add_management_arguments(parser):
+    """Optional local status and event publishing (issue #37; docs/management.md)."""
+    group = parser.add_argument_group(
+        "management",
+        "Publish sanitized status and events to a private local store for tb-manage and "
+        "future monitoring frontends. Off by default. Never blocks trading: failures only "
+        "disable publishing.",
+    )
+    group.add_argument("--management", action="store_true",
+                       help="Publish status and events (default store: "
+                            "$XDG_STATE_HOME/trading-bot/management, else "
+                            "~/.local/state/trading-bot/management)")
+    group.add_argument("--management-dir", type=_absolute_path, metavar="DIR",
+                       help="Private runtime directory of the store; implies --management")
+    group.add_argument("--instance-id", type=_instance_id, metavar="ID",
+                       help="Instance name in the store, unique per environment; implies "
+                            "--management (default: STRATEGY-SYMBOL, such as hma-eurusd)")
+
+
+def _absolute_path(value):
+    return Path(value).expanduser().absolute()
+
+
+def _instance_id(value):
+    import argparse
+    from trading_bot.management.schema import valid_instance_id
+
+    if not valid_instance_id(value):
+        raise argparse.ArgumentTypeError(
+            "expected 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit")
+    return value
 
 
 def add_candle_settle_arguments(parser):

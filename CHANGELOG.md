@@ -5,6 +5,24 @@ unless stated.
 
 ## Unreleased
 
+### Added: optional management status, events and `tb-manage` (issue #37)
+
+- All five trading strategies accept `--management`, `--management-dir DIR` and
+  `--instance-id ID`. The bot then publishes a versioned, sanitized status snapshot
+  and structured events to a private local SQLite store, by default
+  `~/.local/state/trading-bot/management`. Events cover lifecycle, signal changes,
+  submitted versus confirmed orders, skipped and failed cycles, halts, network
+  recovery and schedule-based market status.
+- `tb-manage list|status|events` reads that store through a typed,
+  frontend-independent interface. It needs no credentials and makes no broker
+  request. Status is assessed when read: a stale heartbeat or a stopped process
+  makes the state `stale` and the position `unknown`.
+- One writer per instance and environment, owner-only files and Git-ignored
+  `/.runtime/`. Retention is bounded (2000 events, 30 days). Deal IDs, references,
+  account data and exception text are never stored.
+- Off by default. Publishing is non-blocking and bounded. A storage failure only
+  disables publishing; trading is unchanged. See [management](docs/management.md).
+
 ### Added: opt-in candle settle delay (issue #17)
 
 - All five trading strategies accept `--candle-settle-delay S` and
