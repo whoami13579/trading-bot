@@ -6,7 +6,9 @@ the store and performs every SQLite write. Guarantees:
 
 * Bounded memory: at most ``capacity`` queued events (later ones are dropped and
   counted; event ``seq`` numbers leave a visible gap) and one latest status.
-* No retry growth: a failed write is discarded, never retried. After
+* No retry growth: the events of a failed write are discarded, never replayed. Only
+  the newest unwritten status snapshot is kept (one slot) and written by the next
+  pass, so a heartbeat never refreshes an older snapshot. After
   ``max_failures`` consecutive failures, or when the store cannot be opened (for
   example ``instance_in_use``), publishing is disabled for the rest of the run with
   one warning. Trading continues either way.
@@ -55,6 +57,10 @@ class ManagementPublisher:
         self.disabled = None  # Fixed reason code once publishing is disabled.
         self.dropped_events = 0
         self.write_failures = 0
+        # Writer-thread state.
+        self._consecutive_failures = 0
+        self._last_write = None  # Monotonic time of the last successful write.
+        self._written_status = False  # Heartbeats only refresh a snapshot this run wrote.
 
     # --- trading thread: memory only --------------------------------------------
 
@@ -120,6 +126,47 @@ class ManagementPublisher:
             self._status_dirty = False
             return events, status, self._closing, self.dropped_events
 
+    def _keep_unwritten(self, status):
+        """After a failed write, the latest snapshot stays pending (one slot, newest wins):
+        a later heartbeat must never refresh an older snapshot as if it were current."""
+        with self._lock:
+            if not self._status_dirty and not self.disabled:
+                self._status = status
+                self._status_dirty = True
+
+    def _flush(self, store) -> bool:
+        """One writer pass: queued events, the pending snapshot or a due heartbeat.
+
+        Returns True once the publisher is closing or disabled. A failed write discards
+        its events (never replayed) and keeps only the newest unwritten snapshot, which
+        the next pass writes with its heartbeat; nothing else is retried, and
+        ``max_failures`` consecutive failures disable publishing.
+        """
+        events, status, closing, dropped = self._take()
+        due = (self._last_write is None
+               or _monotonic() - self._last_write >= self.heartbeat_interval)
+        if not (events or status is not None or (due and self._written_status)):
+            return closing
+        stored = None if status is None else {
+            **status, "publisher": {"dropped_events": dropped,
+                                    "write_failures": self.write_failures}}
+        try:
+            store.write(run_id=self.run_id, events=events, status=stored,
+                        heartbeat_at=schema.iso(self._clock()))
+        except Exception:
+            self.write_failures += 1
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= self.max_failures:
+                self._disable("store_write_failed")
+                return True
+            if status is not None:
+                self._keep_unwritten(status)
+            return closing
+        self._consecutive_failures = 0
+        self._last_write = _monotonic()
+        self._written_status = self._written_status or status is not None
+        return closing
+
     def _write_loop(self):
         try:
             store = self._store_factory()
@@ -130,34 +177,11 @@ class ManagementPublisher:
         except Exception:
             self._disable("store_open_failed")
             return
-        consecutive = 0
-        last_write = None
-        written_status = False
         try:
             while True:
                 self._wake.wait(self.heartbeat_interval)
                 self._wake.clear()
-                events, status, closing, dropped = self._take()
-                due = last_write is None or _monotonic() - last_write >= self.heartbeat_interval
-                if events or status is not None or (due and written_status):
-                    if status is not None:
-                        status = {**status, "publisher": {"dropped_events": dropped,
-                                                          "write_failures": self.write_failures}}
-                    try:
-                        store.write(run_id=self.run_id, events=events, status=status,
-                                    heartbeat_at=schema.iso(self._clock()))
-                    except Exception:
-                        # Discarded, never retried: memory and retries stay bounded.
-                        self.write_failures += 1
-                        consecutive += 1
-                        if consecutive >= self.max_failures:
-                            self._disable("store_write_failed")
-                            return
-                    else:
-                        consecutive = 0
-                        last_write = _monotonic()
-                        written_status = written_status or status is not None
-                if closing:
+                if self._flush(store):
                     return
         finally:
             try:

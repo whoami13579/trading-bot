@@ -37,7 +37,7 @@ from trading_bot.management import schema
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - not available on Windows.
+except ImportError:  # Not available on native Windows.
     fcntl = None
 
 DEFAULT_MAX_EVENTS = 2000  # Events kept per instance and environment.
@@ -46,7 +46,22 @@ SQLITE_TIMEOUT = 1.0  # Seconds a write or read waits for a database lock.
 DATABASE_SUFFIX = ".sqlite3"
 LOCK_SUFFIX = ".lock"
 SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
-_FLAGS = os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+# Evaluated without assuming POSIX: importing this module (and so the execution engine)
+# must work where these facilities are missing, such as native Windows.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", None)
+_FLAGS = (_NOFOLLOW or 0) | getattr(os, "O_CLOEXEC", 0)
+
+
+def platform_supported() -> bool:
+    """Whether the writer's protections exist: ``flock``, ``O_NOFOLLOW``, owner checks.
+
+    Supported: Linux (including WSL) and other POSIX systems with these facilities.
+    Elsewhere, such as native Windows, the writer refuses to open
+    (``management_platform_unsupported``) instead of weakening them; trading is not
+    affected.
+    """
+    return (fcntl is not None and _NOFOLLOW is not None
+            and all(hasattr(os, name) for name in ("getuid", "fchmod")))
 
 
 class StoreUnavailable(Exception):
@@ -133,8 +148,8 @@ class InstanceLock:
         self.fd = None
 
     def acquire(self):
-        if fcntl is None:
-            raise StoreUnavailable("instance_lock_unsupported")
+        if not platform_supported():
+            raise StoreUnavailable("management_platform_unsupported")
         fd = _private_file(self.path)
         for attempt in range(self.ATTEMPTS):
             try:
@@ -155,7 +170,7 @@ class InstanceLock:
 
 def process_state(path: Path) -> str:
     """``running`` while a writer holds the lock, ``not_running``, or ``unknown``."""
-    if fcntl is None:
+    if not platform_supported():
         return "unknown"
     try:
         fd = os.open(path, os.O_RDONLY | _FLAGS)
@@ -215,6 +230,8 @@ class ManagementStore:
         self._connection = None
 
     def open(self):
+        if not platform_supported():
+            raise StoreUnavailable("management_platform_unsupported")
         _private_directory(self.runtime_dir)
         _private_directory(self.path.parent)
         self._lock.acquire()
@@ -269,8 +286,9 @@ class ManagementStore:
             elif heartbeat_at is not None:
                 connection.execute("UPDATE status SET heartbeat_at = ? WHERE run_id = ?",
                                    (heartbeat_at, run_id))
-            if events:
-                self._retain(connection)
+            # Every write, also status- or heartbeat-only ones (at least once per
+            # heartbeat interval while a writer runs): old events age out without new ones.
+            self._retain(connection)
             connection.execute("COMMIT")
         except BaseException:
             if connection.in_transaction:

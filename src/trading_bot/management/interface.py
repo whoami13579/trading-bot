@@ -54,11 +54,14 @@ class ControlRequest:
     version: int = CONTRACT_VERSION
 
     def __post_init__(self):
+        if type(self.version) is not int:
+            raise ContractError("invalid_request")
         if self.version != CONTRACT_VERSION:
             raise ContractError("unsupported_contract_version")
         if not isinstance(self.command, Command):
             raise ContractError("unknown_command")
-        if self.environment is not None and self.environment not in schema.ENVIRONMENTS:
+        if self.environment is not None and (not isinstance(self.environment, str)
+                                             or self.environment not in schema.ENVIRONMENTS):
             raise ContractError("invalid_request")
         if self.instance_id is not None and not schema.valid_instance_id(self.instance_id):
             raise ContractError("invalid_request")
@@ -69,9 +72,13 @@ class ControlRequest:
 
     @classmethod
     def from_dict(cls, data) -> "ControlRequest":
-        if not isinstance(data, dict):
+        """Validate a decoded JSON object. Field types are checked before any lookup, so
+        malformed input yields a fixed error code, never an exception."""
+        if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
             raise ContractError("invalid_request")
         name = data.get("command")
+        if not isinstance(name, str):
+            raise ContractError("invalid_request")
         if name in RESERVED_COMMANDS:
             raise ContractError("command_not_implemented")
         try:

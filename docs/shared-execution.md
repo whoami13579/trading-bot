@@ -43,7 +43,9 @@ Issue #37 adds an optional observer (`self.monitor`, off by default). The engine
 reports the transitions it already makes: lifecycle, signals, skipped cycles,
 acknowledged and confirmed orders, halts, recovery and schedule-based market
 status. `PendingOrders` confirms through `SinglePositionExecution._reconciled`,
-which records ownership as before and then reports the confirmation.
+which records ownership as before and then reports the confirmation. `PendingOrders`
+drops each confirmed and reflected entry before that callback, so the callback sees
+it as no longer pending. Entries that are unchecked or failing stay pending.
 `NetworkSupervisor` accepts an `observer` for pause and resume. Monitoring only
 updates memory and never raises into the engine; see [management](management.md).
 

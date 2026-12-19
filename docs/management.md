@@ -101,8 +101,9 @@ Defaults for the store live in `src/trading_bot/management/`:
   is single-line, printable and at most 80 characters. The schema has no field for
   deal IDs, order references, account identifiers, credentials, tokens, URLs, raw
   broker payloads or exception text.
-- **Retention.** Each write removes events older than 30 days and all but the newest
-  2000. The status row is replaced by each run.
+- **Retention.** Every write, including status-only and heartbeat-only writes (at
+  least once per heartbeat interval while a writer runs), removes events older than
+  30 days and all but the newest 2000. The status row is replaced by each run.
 - **Crash safety.** A writer that exits normally returns the database to a
   self-contained rollback journal. After a crash the WAL remains readable, and the
   free lock shows that the process is gone.
@@ -115,15 +116,32 @@ Observability never blocks order confirmation, market reads, recovery or shutdow
   catches and counts its own errors. Signals and `SystemExit` pass through as
   before.
 - One daemon thread opens the store and performs every write. An unavailable store
-  (`instance_in_use`, `runtime_directory_not_private`, `store_open_failed`, …) disables
+  (`instance_in_use`, `runtime_directory_not_private`, `management_platform_unsupported`,
+  `store_open_failed`, …) disables
   publishing with one warning, and trading continues.
 - The queue is bounded. Further events are dropped and counted. Their `seq` numbers
   leave a visible gap, and the status reports `publisher.dropped_events`. Only the
   latest status is kept.
-- A failed write is discarded, never retried. After three consecutive failures
-  publishing is disabled.
+- A failed write's events are discarded and never replayed. Only the newest
+  unwritten status snapshot is kept, in one slot, and the next writer pass writes it
+  with its heartbeat. A heartbeat therefore never refreshes an older snapshot as if
+  it were current. While storage fails, the last stored snapshot keeps its old
+  heartbeat and becomes `stale` after three intervals. After three consecutive
+  failures publishing is disabled.
 - At exit the engine waits at most 2 s for the writer. The thread is a daemon, so it
   never keeps the process alive.
+
+## Platform support
+
+Publishing needs `fcntl.flock`, `os.O_NOFOLLOW` and owner checks (`os.getuid`,
+`os.fchmod`). Linux, including WSL, and other POSIX systems with these facilities
+are supported. On platforms without them, such as native Windows, modules still
+import and trading runs normally. Publishing is refused with one warning,
+`Management publishing disabled reason=management_platform_unsupported`, and no
+runtime files are created. There is no fallback without symlink protection or the
+writer lock. `tb-manage` still reads an existing store there, and process state is
+`unknown`. This is tested by simulating the missing facilities. No native Windows
+interpreter has run it.
 
 ## Status snapshot (schema version 1)
 
@@ -157,7 +175,10 @@ Observability never blocks order confirmation, market reads, recovery or shutdow
 - `position.state`: `unverified` until this run first reads the broker's position
   list, then `flat` or `open` from that list. DEMO ownership is never carried
   across a restart. A confirmed order updates it only after the broker confirmation
-  and the position list both reflect it.
+  and the position list both reflect it. `PendingOrders` drops the confirmed order
+  from its pending entries before the confirmation is reported, so the snapshot
+  published with `order.confirmed` already shows the updated pending count and
+  ownership, also for confirmations found while waiting between boundaries.
 - `orders`: acknowledged orders still awaiting confirmation, and whether an order
   outcome is uncertain.
 - Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `next_boundary` is the boundary the
@@ -221,7 +242,10 @@ response.to_dict()
 
 `environment` and `instance_id` may be omitted only when exactly one recorded
 instance matches (otherwise `instance_ambiguous` or `instance_not_found`). Unknown
-fields are refused (`invalid_request`). `request_stop`, `pause_trading`,
+fields, non-string keys or commands, and wrongly typed `environment`, `instance_id`,
+`limit`, `after_id` or `version` values are refused with `invalid_request`. Field
+types are checked before any lookup, so malformed JSON input never raises.
+`request_stop`, `pause_trading`,
 `resume_trading` and `close_position` are reserved and refused with
 `command_not_implemented`. Errors are fixed codes, and `tb-manage` prints them and
 exits with status 1.
@@ -255,6 +279,9 @@ broker, credential or execution module.
 engine against the fake DEMO broker. It covers submitted versus confirmed orders,
 pending and uncertain orders, halts, shutdown, skipped and failed cycles,
 recovery, schedule-based market status, private content and permissions,
-retention, isolation between instances and environments, misattribution, stale
-heartbeats, crashed writers, a full queue, failing, hanging and unavailable
-stores, and a separate reader process with network and credential access blocked.
+retention (also without new events), isolation between instances and environments,
+misattribution, stale heartbeats and snapshots whose write failed, crashed writers,
+a full queue, failing, hanging and unavailable stores, consistent snapshots for
+confirmations between boundaries, malformed requests, simulated platforms without
+POSIX facilities, and a separate reader process with network and credential access
+blocked.

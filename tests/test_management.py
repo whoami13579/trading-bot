@@ -58,6 +58,12 @@ class RuntimeDir(unittest.TestCase):
                 reader.events(environment, instance, limit=500))
 
 
+def run_boundary(index):
+    from test_single_position_execution import BOUNDARY, STEP
+
+    return BOUNDARY + index * STEP
+
+
 def status_body(instance=INSTANCE, environment="demo", run_id="run-1", **changes):
     now = schema.utc_now()
     body = {"schema_version": 1, "lifecycle": schema.RUNNING, "phase": "flat",
@@ -207,6 +213,20 @@ class StoreTests(RuntimeDir):
             store.write(run_id="run-1", events=[event(seq)])
         self.assertEqual([entry["seq"] for entry in self.recorded()[1]], [5, 6, 7])
 
+    def test_old_events_age_out_without_new_events(self):
+        store = self.store()
+        now = schema.utc_now()
+        later = now + timedelta(days=31)
+        store.write(run_id="run-1", events=[event(1), {**event(2), "at": schema.iso(later)}],
+                    status=status_body())
+        with patch("trading_bot.management.store.schema.utc_now", return_value=later):
+            store.write(run_id="run-1", heartbeat_at=schema.iso(later))  # Heartbeat only.
+        self.assertEqual([entry["seq"] for entry in self.recorded()[1]], [2])
+        with patch("trading_bot.management.store.schema.utc_now",
+                   return_value=later + timedelta(days=31)):
+            store.write(run_id="run-1", status=status_body())  # Status only.
+        self.assertEqual(self.recorded()[1], [])
+
     def test_instances_and_environments_never_share_or_overwrite_data(self):
         demo, live = self.store("demo"), self.store("live")
         other = self.store("demo", "other")
@@ -299,6 +319,46 @@ class PublisherTests(RuntimeDir):
         status, events = self.recorded()
         self.assertEqual([entry["seq"] for entry in events], [1, 2])  # 3 and 4: a visible gap.
         self.assertEqual(status["publisher"], {"dropped_events": 2, "write_failures": 0})
+
+    def test_a_failed_snapshot_is_never_refreshed_by_a_later_heartbeat(self):
+        """Deterministic writer passes (``_flush``) instead of the thread's timing."""
+        class Flaky:
+            def __init__(self, store):
+                self.store, self.fail = store, False
+
+            def write(self, **write):
+                if self.fail:
+                    raise sqlite3.OperationalError("disk I/O error")
+                return self.store.write(**write)
+
+        store = Flaky(self.store())
+        publisher = ManagementPublisher(lambda: store, run_id="run-1", heartbeat_interval=30.0)
+        flat = status_body(position={"state": "flat", "side": None, "unowned_positions": 0})
+        opened = status_body(phase="open",
+                             position={"state": "open", "side": "BUY", "unowned_positions": 0})
+        publisher.status(flat)
+        publisher._flush(store)
+        first_beat = self.recorded()[0]["heartbeat_at"]
+        # The trading state changes to open, but that write fails.
+        publisher.status(opened)
+        publisher.event("order.confirmed", {"operation": "open", "direction": "BUY",
+                                            "confirmed_by": "broker_confirmation"})
+        store.fail = True
+        publisher._flush(store)
+        stale = self.recorded()[0]
+        self.assertEqual((stale["position"]["state"], stale["heartbeat_at"]), ("flat", first_beat))
+        self.assertEqual(schema.assess(stale, now=schema.parse_time(first_beat)
+                                       + timedelta(seconds=91))["position"], "unknown")
+        # Storage recovers; no further trading transition. A due heartbeat pass must
+        # write the unwritten open snapshot, not refresh the old flat one.
+        store.fail = False
+        with patch("trading_bot.management.publisher._monotonic", return_value=10.0**9):
+            publisher._flush(store)
+        status, events = self.recorded()
+        self.assertEqual((status["position"]["state"], status["phase"]), ("open", "open"))
+        self.assertEqual(schema.assess(status)["position"], "open")
+        self.assertEqual(status["publisher"]["write_failures"], 1)
+        self.assertEqual(events, [])  # The failed write's events are not replayed.
 
     def test_write_failures_disable_publishing_without_retries_or_raising(self):
         store = FakeStore(fail=sqlite3.OperationalError("disk I/O error"))
@@ -406,6 +466,39 @@ class EngineIntegrationTests(RuntimeDir):
                          ("stopped", "flat", "flat"))
         self.assertEqual(status["instance"]["environment"], "demo")
         self.assertEqual(len({entry["run_id"] for entry in events}), 1)
+
+    def test_confirmations_between_boundaries_publish_consistent_snapshots(self):
+        published = []
+
+        def record_event(publisher, event_type, fields, _original=ManagementPublisher.event):
+            published.append(("event", event_type))
+            return _original(publisher, event_type, fields)
+
+        def record_status(publisher, snapshot, _original=ManagementPublisher.status):
+            published.append(("status", snapshot))
+            return _original(publisher, snapshot)
+
+        def stop(run, index):
+            if index == 3:  # After the wait confirmed the close: no further cycle.
+                signal.raise_signal(signal.SIGTERM)
+
+        with patch.object(ManagementPublisher, "event", autospec=True, side_effect=record_event), \
+                patch.object(ManagementPublisher, "status", autospec=True,
+                             side_effect=record_status):
+            run = self.run_managed([BUY, HOLD, FLAT], on_boundary=stop,
+                                   boundaries=[run_boundary(i) for i in range(4)],
+                                   expect=SystemExit)
+        self.assertEqual(run.orders, [("open", BUY), ("close", "deal-1")])
+        confirmed = [published[index + 1][1] for index, item in enumerate(published)
+                     if item == ("event", "order.confirmed")]
+        self.assertEqual(
+            [(snap["phase"], snap["orders"]["pending_entries"], snap["orders"]["pending_exits"],
+              snap["position"]["state"], snap["position"]["owned_positions"])
+             for snap in confirmed],
+            [("open", 0, 0, "open", 1), ("flat", 0, 0, "flat", 0)])
+        status, _ = self.recorded()
+        self.assertEqual((status["orders"]["pending_exits"], status["position"]["state"]),
+                         (0, "flat"))
 
     def test_pending_orders_are_shown_as_pending_not_as_positions(self):
         snapshots = []
@@ -544,6 +637,18 @@ class EngineIntegrationTests(RuntimeDir):
         run = self.run_managed([BUY], "--instance-id", "second")
         self.assertEqual(self.recorded("demo", "second")[0]["lifecycle"], "stopped")
 
+    def test_an_unsupported_platform_disables_publishing_only(self):
+        baseline = Harness(self, [BUY, FLAT])
+        baseline.run()
+        for name, value in (("fcntl", None), ("_NOFOLLOW", None)):
+            with self.subTest(missing=name), \
+                    patch(f"trading_bot.management.store.{name}", value):
+                run = self.run_managed([BUY, FLAT])
+                self.assertEqual(run.orders, baseline.orders)
+                self.assertIn("Management publishing disabled "
+                              "reason=management_platform_unsupported", run.output)
+                self.assertFalse(self.runtime.exists())  # No insecure fallback files.
+
     def test_live_orders_are_reported_confirmed_by_the_gate(self):
         harness = Harness(self, [BUY])
         harness.flags = (*harness.flags, "--REAL")
@@ -554,6 +659,36 @@ class EngineIntegrationTests(RuntimeDir):
         self.assertEqual(recorder.calls, [
             ("submitted", ("open", BUY), {"reversal": False, "awaiting": "none"}),
             ("confirmed", ("open", BUY), {"confirmed_by": "live_gate"})])
+
+
+class PlatformTests(unittest.TestCase):
+    def test_imports_and_reads_work_without_posix_only_facilities(self):
+        """Simulates native Windows: no fcntl, os.O_NOFOLLOW, os.getuid or os.fchmod."""
+        code = (
+            "import os, sys, tempfile\n"
+            "sys.modules['fcntl'] = None\n"
+            "for name in ('O_NOFOLLOW', 'getuid', 'fchmod'):\n"
+            "    delattr(os, name)\n"
+            "import trading_bot.execution.single_position\n"
+            "import trading_bot.strategies.hma\n"
+            "from trading_bot.management import store\n"
+            "from trading_bot.tools import manage\n"
+            "assert not store.platform_supported()\n"
+            "runtime = os.path.join(tempfile.mkdtemp(), 'runtime')\n"
+            "try:\n"
+            "    store.ManagementStore(runtime, 'demo', 'hma-eurusd').open()\n"
+            "except store.StoreUnavailable as error:\n"
+            "    assert error.reason == 'management_platform_unsupported', error.reason\n"
+            "else:\n"
+            "    raise AssertionError('writer opened without its protections')\n"
+            "assert not os.path.exists(runtime)\n"
+            "assert store.process_state(os.path.join(runtime, 'x.lock')) == 'unknown'\n"
+            "assert manage.main(['--runtime-dir', runtime, 'list']) == 0\n"
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No recorded instances.", result.stdout)
 
 
 class InterfaceTests(RuntimeDir):
@@ -574,6 +709,21 @@ class InterfaceTests(RuntimeDir):
             with self.subTest(data=data):
                 response = self.interface.handle(data)
                 self.assertEqual((response.ok, response.error), (False, code))
+        malformed = ({"command": ["get_status"]}, {"command": {"name": "get_status"}},
+                     {"command": None}, {"command": 7}, {}, [], "get_status", None,
+                     {"command": "get_status", "environment": ["demo"]},
+                     {"command": "get_status", "environment": {"demo": 1}},
+                     {"command": "get_status", "instance_id": ["x"]},
+                     {"command": "get_events", "limit": "10"},
+                     {"command": "get_events", "limit": True},
+                     {"command": "get_events", "after_id": 1.5},
+                     {"command": "get_events", "after_id": -1},
+                     {"command": "ping", "version": "1"}, {"command": "ping", "version": True},
+                     {"command": "ping", 1: "x"})
+        for data in malformed:
+            with self.subTest(data=data):
+                response = self.interface.handle(data)
+                self.assertEqual((response.ok, response.error), (False, "invalid_request"))
         request = ControlRequest.from_dict({"command": "get_events", "limit": 1})
         self.assertEqual((request.command, request.limit), (Command.GET_EVENTS, 1))
         with self.assertRaises(ContractError):

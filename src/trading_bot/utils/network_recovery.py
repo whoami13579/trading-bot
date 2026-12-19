@@ -452,21 +452,24 @@ class PendingOrders:
             self._fail("order_confirmation_unresolved", self.entries[0], "confirmation_timeout")
 
     def _check(self, api):
-        """One read-only pass; drops every entry that is confirmed and reconciled."""
+        """One read-only pass; drops every entry that is confirmed and reconciled.
+
+        Each such entry leaves ``entries`` before ``on_reconciled`` runs, so the
+        callback (ownership, then the management snapshot) sees it as no longer
+        pending. An entry is dropped only once confirmed and reflected; when a later
+        entry raises, the unchecked and failing entries stay pending.
+        """
         positions = []  # Fetched at most once per pass, only after a confirmation.
-        remaining = []
         # Fixed for the whole pass: the earliest acknowledgement's deadline.
         deadline = self.deadline()
         with self.bounded_reads(api):
-            for entry in self.entries:
+            for entry in list(self.entries):
                 self._require_in_time(deadline, entry)  # No read starts after it.
                 if self._reconciled(api, entry, positions, deadline):
+                    self.entries = [other for other in self.entries if other is not entry]
                     log_order_confirmed(entry["operation"])
                     if self.on_reconciled is not None:
                         self.on_reconciled(entry)
-                else:
-                    remaining.append(entry)
-        self.entries = remaining
 
     def resolve(self, api, *, attempts=1, delay=1.0) -> bool:
         """Return True once nothing is pending; False while confirmation is still pending.
