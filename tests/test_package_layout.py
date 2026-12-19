@@ -146,12 +146,13 @@ with patch.object(TradingApi, "__init__", forbidden), patch.object(requests.sess
                 self.assertIsNone(importlib.machinery.PathFinder.find_spec(name, [str(ROOT)]))
 
     def test_packaging_discovers_only_src_and_has_all_console_commands(self):
-        # 13 original trading-bot-* commands plus 10 preferred tb-* commands (with tb-manage).
+        # 13 original trading-bot-* commands plus 11 preferred tb-* commands (with tb-manage
+        # and tb-discord).
         names = [entry.name for entry in distribution("trading-bot").entry_points
                  if entry.group == "console_scripts"]
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 24)
         self.assertEqual(len([name for name in names if name.startswith("trading-bot-")]), 13)
-        self.assertEqual(len([name for name in names if name.startswith("tb-")]), 10)
+        self.assertEqual(len([name for name in names if name.startswith("tb-")]), 11)
         self.assertTrue((ROOT / "src/trading_bot/api/client.py").is_file())
 
     def test_fixed_credentials_path_ignores_working_directory(self):

@@ -31,6 +31,7 @@ tb-demo-roundtrip = "trading_bot.tools.demo_roundtrip:main"
 tb-live-preflight = "trading_bot.tools.live_preflight:main"
 tb-ping = "trading_bot.tools.ping_service:main"
 tb-manage = "trading_bot.tools.manage:main"
+tb-discord = "trading_bot.tools.discord_bot:main"
 # Backward-compatible commands; strategy commands equal tb-trade --strategy KEY.
 trading-bot-sma = "trading_bot.strategies.sma:main"
 trading-bot-hma = "trading_bot.strategies.hma:main"
@@ -45,3 +46,8 @@ trading-bot-live-preflight = "trading_bot.tools.live_preflight:main"
 trading-bot-ping = "trading_bot.tools.ping_service:main"
 trading-bot-check-environment = "trading_bot.tools.check_environment:main"
 trading-bot-check-offline = "trading_bot.tools.check_offline:main"
+
+[project.optional-dependencies]
+discord = [
+    "discord-py>=2.5,<3",
+]

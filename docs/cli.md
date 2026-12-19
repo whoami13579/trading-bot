@@ -61,6 +61,7 @@ decisions still differ
 | `tb-live-preflight` | LIVE read-only preflight (`--REAL`) | LIVE reads; order test needs extra flags and typed confirmation |
 | `tb-ping` | Repeating session keep-alive/ping service | Authenticated reads, no orders |
 | `tb-manage` | Status and events of strategies run with `--management` ([management](management.md)) | None: reads the private local store only |
+| `tb-discord` | Read-only Discord monitor: seven slash commands and notifications ([Discord](discord.md)). Needs the `discord` extra and `.env.discord` | None: reads the private local store; connects only to Discord |
 
 Run each with `uv run` from the checkout, for example `uv run tb-trade --help`.
 
@@ -75,7 +76,15 @@ uv run tb-backtest --list-strategies
 uv run tb-check-offline
 uv run tb-check-environment
 uv run tb-manage list                         # local management store, no broker
+uv run tb-discord --help                      # also without the discord extra
 ```
+
+`tb-discord --check-config` reads the private `.env.discord`, validates it and the
+store, and prints a summary without the token or IDs. It does not connect to
+Discord. `tb-discord` options: `--config FILE` (default `.env.discord` in the checkout),
+`--runtime-dir DIR` (the management store, as for `tb-manage`), `--poll-interval
+SECONDS` (default 5, 1-3600) and `--check-config`. It exits with status 2 for a
+configuration error or a missing `discord` extra.
 
 Any rejected `tb-trade` command exits with status 2 before it imports a strategy
 or broker module. That covers a missing, unknown, repeated or backtest-only

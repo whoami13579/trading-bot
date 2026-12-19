@@ -106,6 +106,34 @@ See [configuration](docs/configuration.md).
 - Test management offline with mocked brokers and temporary runtime directories.
   CI needs no credentials, broker, Discord or other network connections.
 
+### Discord monitoring
+
+- `tb-discord` (`src/trading_bot/discord_monitor/`) is an optional, independent,
+  read-only frontend of the management interface. Keep discord.py in the optional
+  `discord` extra and import it only in `gateway.py`. Trading, backtesting and
+  offline checks must work without the extra, its configuration or Discord
+  connectivity. See [Discord monitoring](docs/discord.md).
+- Use least privilege. Register guild-scoped slash commands and request no gateway
+  intents (`Intents.none()`), no privileged or Message Content intent and no
+  Administrator. The only bot permissions are View Channels, Send Messages and Embed
+  Links. Send without mentions.
+- Authorize every command and interaction, deny by default. Each needs the
+  configured guild, an allowlisted channel and an allowlisted numeric user ID; all
+  three allowlists are mandatory. Reject DMs, other guilds, unlisted channels or
+  threads and unknown users with one generic reply that reveals no data.
+- Monitoring only. No Discord command may change a bot, read the broker, or submit,
+  modify or cancel orders. Any later control command needs its own issue and acts
+  only through the management interface and the engine's safe paths.
+- Keep Discord settings only in the private, Git-ignored `.env.discord` (mode 600),
+  read by its own loader. Never add them to the Capital.com `.env` and never put
+  broker credentials in `.env.discord`. Track only the placeholder-only
+  `.env.discord.example`. Never log, print, post or commit tokens, IDs or private
+  Discord configuration. Use synthetic tokens and IDs in examples and tests.
+- Test Discord with the fake transport, temporary management stores and local status
+  and event fixtures. Adapter tests build the client without logging in. CI and
+  offline checks never connect to Discord or a broker. A manual check against a real
+  private server is separate and uses only the private configuration.
+
 ## Backtesting and research
 
 - Preregister data, candidate rules, costs, evaluation windows, selection criteria,

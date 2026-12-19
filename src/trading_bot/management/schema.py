@@ -56,7 +56,11 @@ EVENT_TYPES = {
     "signal.changed": {"signal": TEXT, "previous": TEXT, "boundary": TIME},
     "cycle.skipped": {"reason": CODE, "boundary": TIME},
     "cycle.failed": {"boundary": TIME},
-    # Orders: an acknowledgement is not a confirmation.
+    # Orders: a request is not an acknowledgement, and an acknowledgement is not a
+    # confirmation. A request whose outcome is uncertain ends in ``trading.halted`` or
+    # ``lifecycle.stopped`` with ``outcome_uncertain``.
+    "order.requested": {"operation": OPERATION, "direction": SIDE, "reversal": BOOL},
+    "order.not_sent": {"operation": OPERATION, "direction": SIDE, "reason": CODE},
     "order.submitted": {"operation": OPERATION, "direction": SIDE, "reversal": BOOL,
                         "awaiting": CODE},
     "order.confirmed": {"operation": OPERATION, "direction": SIDE, "confirmed_by": CODE},

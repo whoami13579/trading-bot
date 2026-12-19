@@ -9,6 +9,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import sqlite3
 import stat
@@ -495,9 +496,13 @@ class EngineIntegrationTests(RuntimeDir):
         status, events = self.recorded()
         # Each confirmation is found while waiting for the following boundary.
         self.assertEqual(types(events), [
-            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "lifecycle.stopped"])
+            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.requested",
+            "order.submitted", "order.confirmed", "signal.changed", "signal.changed",
+            "order.requested", "order.submitted", "order.confirmed", "signal.changed",
+            "lifecycle.stopped"])
+        self.assertEqual(of_type(events, "order.requested"), [
+            {"operation": "open", "direction": "BUY", "reversal": False},
+            {"operation": "close", "direction": None, "reversal": False}])
         self.assertEqual(of_type(events, "order.submitted")[0], {
             "operation": "open", "direction": "BUY", "reversal": False,
             "awaiting": "broker_confirmation"})
@@ -512,6 +517,29 @@ class EngineIntegrationTests(RuntimeDir):
                          ("stopped", "flat", "flat"))
         self.assertEqual(status["instance"]["environment"], "demo")
         self.assertEqual(len({entry["run_id"] for entry in events}), 1)
+
+    def test_requested_orders_report_withdrawn_and_uncertain_outcomes(self):
+        # The LIVE gate answers (None, None) when the cycle expired during its checks.
+        run = Harness(self, [BUY])
+        run.broker.createPosition = lambda epic, direction, size: (None, None)
+        run.run("--management-dir", str(self.runtime))
+        _, events = self.recorded()
+        self.assertEqual(of_type(events, "order.requested"),
+                         [{"operation": "open", "direction": "BUY", "reversal": False}])
+        self.assertEqual(of_type(events, "order.not_sent"), [
+            {"operation": "open", "direction": "BUY", "reason": "cycle_expired"}])
+        self.assertNotIn("order.submitted", types(events))
+
+        # A request that fails unexpectedly: requested, never submitted, halted uncertain.
+        shutil.rmtree(self.runtime)
+        run = Harness(self, [BUY])
+        run.broker.mutation_error = RuntimeError("connection reset")
+        run.run("--management-dir", str(self.runtime), expect=ExecutionHalted)
+        _, events = self.recorded()
+        self.assertEqual(types(events)[-3:],
+                         ["order.requested", "trading.halted", "lifecycle.stopped"])
+        self.assertIs(of_type(events, "trading.halted")[0]["outcome_uncertain"], True)
+        self.assertNotIn("order.submitted", types(events))
 
     def test_confirmations_between_boundaries_publish_consistent_snapshots(self):
         published = []

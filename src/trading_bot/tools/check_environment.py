@@ -3,7 +3,7 @@
 import ast
 from contextlib import redirect_stdout
 import importlib
-from importlib.metadata import distribution, version
+from importlib.metadata import PackageNotFoundError, distribution, version
 import inspect
 import io
 from pathlib import Path
@@ -32,6 +32,41 @@ def block_network(event, args):
         forbidden()
 
 
+def locked_requirements(lock):
+    """Registry packages the project always needs, and the direct packages of each
+    optional extra. Markers are not evaluated: every package reachable from the
+    project's own dependencies is required, as before extras existed."""
+    by_name = {package["name"]: package for package in lock["package"]}
+    project = by_name["trading-bot"]
+
+    def reachable(dependencies):
+        seen, stack = set(), list(dependencies)
+        while stack:
+            dependency = stack.pop()
+            package = by_name.get(dependency["name"])
+            if package is None:
+                continue
+            for extra in dependency.get("extra", ()):
+                stack.extend(package.get("optional-dependencies", {}).get(extra, ()))
+            if dependency["name"] not in seen:
+                seen.add(dependency["name"])
+                stack.extend(package.get("dependencies", ()))
+        return seen
+
+    required = reachable(project.get("dependencies", ()))
+    extras = {extra: sorted({dependency["name"] for dependency in dependencies})
+              for extra, dependencies in project.get("optional-dependencies", {}).items()}
+    return required, extras
+
+
+def _installed(name) -> bool:
+    try:
+        version(name)
+    except PackageNotFoundError:
+        return False
+    return True
+
+
 def main(argv=None):
     import argparse
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
@@ -41,14 +76,38 @@ def main(argv=None):
     sys.path.insert(0, str(ROOT))
 
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    required, extras = locked_requirements(lock)
     packages = [p for p in lock["package"] if "registry" in p["source"]]
+    checked = 0
     for package in packages:
-        if version(package["name"]) != package["version"]:
-            raise RuntimeError(f"Installed version differs from lock: {package['name']}")
+        name = package["name"]
+        try:
+            installed = version(name)
+        except PackageNotFoundError:
+            if name in required:
+                raise RuntimeError(f"Locked dependency not installed: {name}") from None
+            continue  # Needed only by an optional extra (or another platform); see below.
+        if installed != package["version"]:
+            raise RuntimeError(f"Installed version differs from lock: {name}")
+        checked += 1
+    installed_extras = []
+    for extra, names in sorted(extras.items()):
+        present = [name for name in names if _installed(name)]
+        if present and len(present) != len(names):
+            raise RuntimeError(f"Optional extra {extra!r} is partially installed; "
+                               f"run uv sync --locked --extra {extra}")
+        if present:
+            installed_extras.append(extra)
     for module in ("requests", "dotenv", "Crypto.Cipher.AES", "certifi",
                    "charset_normalizer", "idna", "urllib3"):
         importlib.import_module(module)
-    print(f"PASS: Python {sys.version.split()[0]}, {len(packages)} locked dependencies and imports")
+    if "discord" in installed_extras:
+        importlib.import_module("discord")  # Fails if a transitive package is missing.
+    print(f"PASS: Python {sys.version.split()[0]}, {checked} locked dependencies and imports")
+    for extra in sorted(extras):
+        state = "installed" if extra in installed_extras else (
+            f"not installed (optional; uv sync --locked --extra {extra})")
+        print(f"INFO: optional extra {extra!r}: {state}")
 
     sources = (sorted(ROOT.glob("*.py")) + sorted((ROOT / "scripts").glob("*.py"))
                + sorted((ROOT / "src").rglob("*.py")) + sorted((ROOT / "tests").rglob("*.py")))

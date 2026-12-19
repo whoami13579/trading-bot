@@ -13,6 +13,8 @@ wheels/
 .env
 .env.*
 !.env.example
+# Placeholder-only Discord template (issue #38); the real .env.discord stays ignored.
+!.env.discord.example
 .demo-integration/
 .live-integration/
 
