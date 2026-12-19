@@ -29,8 +29,14 @@ unless stated.
   `order.not_sent` (the LIVE gate withdrew it). Requested, submitted, confirmed and
   uncertain outcomes can therefore be told apart. Trading decisions and orders are
   unchanged.
+- Notification channels are verified to belong to the configured server before
+  anything is sent. Notifications being sent are reserved in the bounded queue,
+  backoff saturates at 60 s, persistent store read failures are reported, and
+  `/market` shows only the current run's market status as current.
 - `tb-check-environment` accepts uninstalled optional extras and reports their
   state. CI installs all extras. See [Discord monitoring](docs/discord.md).
+- The management store now creates a new database atomically, so a reader never
+  sees one without its tables (a `store_read_failed` race at writer start).
 
 ### Added: optional management status, events and `tb-manage` (issue #37)
 

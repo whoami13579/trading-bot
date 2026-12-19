@@ -354,6 +354,18 @@ class CommandTests(StoreCase):
         self.assertIn("REQUESTED close", text_of([orders]))
         self.assertIn("UNCERTAIN: an order outcome is uncertain", text_of(commands.run("positions").embeds))
 
+    def test_market_status_of_a_previous_run_is_not_shown_as_current(self):
+        self.record(event(1, "market.status", status="closed", source="trading_schedule"))
+        self.record(event(1, "lifecycle.starting", read_only=False), run_id="run-2")
+        shown = text_of(self.commands().run("market").embeds)
+        self.assertIn("Market: UNKNOWN: no market status recorded in this run", shown)
+        self.assertIn("Previous run (historical, not current): CLOSED as of", shown)
+        self.record(event(2, "market.status", status="open", source="trading_schedule"),
+                    run_id="run-2")
+        shown = text_of(self.commands().run("market").embeds)
+        self.assertIn("Market: OPEN as of", shown)
+        self.assertNotIn("Previous run", shown)
+
     def test_market_without_a_schedule_event_is_unknown(self):
         self.record()
         self.assertIn("UNKNOWN: no market status recorded", text_of(self.commands().run("market").embeds))
@@ -503,11 +515,80 @@ class NotificationTests(StoreCase):
         titles = [note.embed["title"] for note in feed.poll()]
         self.assertIn("[DEMO] hma-eurusd · starting", titles)
 
-    def test_store_unavailable_is_one_throttled_warning(self):
-        failing = MagicMock()
-        failing.handle.return_value = ControlResponse(False, "list_instances", error="store_read_failed")
-        notes = EventFeed(failing).poll()
-        self.assertEqual(notes[0].key, ("store", "store_read_failed"))
+    def test_store_unavailable_is_reported_once_and_its_recovery(self):
+        flaky = FlakyInterface(self.interface(), fail={"list_instances"})
+        feed = EventFeed(flaky, clock=lambda: self.now)
+        self.assertEqual([feed.poll(), feed.poll()], [[], []])  # Transient so far.
+        warning = feed.poll()
+        self.assertEqual([note.embed["title"] for note in warning], ["Management store unavailable"])
+        self.assertIn("store_read_failed", warning[0].embed["description"])
+        self.assertEqual(feed.poll(), [])  # Reported once.
+        flaky.fail.clear()
+        titles = [note.embed["title"] for note in feed.poll()]
+        self.assertEqual(titles, ["Discord monitor online (read-only)",
+                                  "Management store readable again"])
+
+    def test_persistent_instance_read_errors_are_reported_and_cursors_kept(self):
+        self.record(event(1, "lifecycle.running"))
+        flaky = FlakyInterface(self.interface())
+        feed = EventFeed(flaky, clock=lambda: self.now)
+        feed.poll()
+        for seq, failing in enumerate(({"get_status"}, {"get_events"}), start=2):
+            with self.subTest(failing=failing):
+                flaky.fail = set(failing)
+                self.record(event(seq, "signal.changed", signal=f"S{seq}", previous="x"))
+                self.assertEqual(feed.poll(), [])
+                self.assertEqual(feed.poll(), [])
+                titles = [note.embed["title"] for note in feed.poll()]
+                self.assertEqual(titles, ["[DEMO] hma-eurusd · monitoring unavailable"])
+                self.assertEqual(feed.poll(), [])
+                flaky.fail.clear()
+                titles = [note.embed["title"] for note in feed.poll()]
+                # The event recorded during the failures is delivered once, then the recovery.
+                self.assertEqual(titles, [f"[DEMO] hma-eurusd · signal S{seq}",
+                                          "[DEMO] hma-eurusd · monitoring restored"])
+                self.assertEqual(feed.poll(), [])
+
+    def test_events_during_a_failed_initial_read_are_delivered_not_skipped(self):
+        self.record(event(1, "signal.changed", signal="OLD", previous="x"))
+        flaky = FlakyInterface(self.interface(), fail={"get_status"})
+        feed = EventFeed(flaky, clock=lambda: self.now)
+        online = feed.poll()
+        self.assertIn("status unreadable now: UNKNOWN", online[0].embed["description"])
+        later = NOW + timedelta(minutes=1)
+        self.record(event(2, "order.requested", at=later, operation="open", direction="BUY",
+                          reversal=False))
+        flaky.fail.clear()
+        titles = [note.embed["title"] for note in feed.poll()]
+        self.assertEqual(titles, ["[DEMO] hma-eurusd · REQUESTED open BUY: outcome not yet known"])
+        self.assertEqual(feed.poll(), [])
+
+    def test_a_delayed_start_with_a_full_page_reports_a_possible_gap(self):
+        self.record(event(1, "lifecycle.running"))
+        flaky = FlakyInterface(self.interface(), fail={"get_status"})
+        feed = EventFeed(flaky, page=3, clock=lambda: self.now)
+        feed.poll()
+        later = NOW + timedelta(minutes=1)
+        self.record(*[event(i, "signal.changed", at=later, signal=f"S{i}", previous="x")
+                      for i in range(2, 7)])
+        flaky.fail.clear()
+        titles = [note.embed["title"] for note in feed.poll()]
+        self.assertEqual(titles, ["[DEMO] hma-eurusd · events may be missing",
+                                  "[DEMO] hma-eurusd · signal S4", "[DEMO] hma-eurusd · signal S5",
+                                  "[DEMO] hma-eurusd · signal S6"])
+
+
+class FlakyInterface:
+    """A management interface whose listed commands fail with store_read_failed."""
+
+    def __init__(self, interface, fail=()):
+        self.interface = interface
+        self.fail = set(fail)
+
+    def handle(self, request):
+        if request.command.value in self.fail:
+            return ControlResponse(False, request.command.value, error="store_read_failed")
+        return self.interface.handle(request)
 
 
 # --- service: routing, delivery and failure isolation ---------------------------
@@ -682,13 +763,101 @@ class ServiceTests(StoreCase, unittest.IsolatedAsyncioTestCase):
                     *[event(i, "signal.changed", signal=f"S{i}", previous="x") for i in range(2, 12)])
         await service.poll_once()
         self.assertEqual(len(service.outbox), 5)
-        self.assertTrue(any(item.critical for item in service.outbox.items))
+        self.assertTrue(any(item.critical for item in service.outbox.queue))
         self.transport.failures = []
         self.t += 100
         await self.drain(service, rounds=10)
         titles = self.transport.titles()
         self.assertIn("Notifications not delivered in time", titles)
         self.assertIn("[DEMO] hma-eurusd · REQUESTED open BUY: outcome not yet known", titles)
+
+    async def test_in_flight_messages_survive_concurrent_polls(self):
+        # A send blocks while the poll loop fills the outbox far past its capacity.
+        for outcome in ("accepted", "refused", "unavailable"):
+            with self.subTest(outcome=outcome):
+                self.setUp()
+                service = self.service(outbox_capacity=4)
+                await service.poll_once()
+                await self.drain(service)
+                self.transport.sent.clear()
+                self.record(event(1, "order.requested", operation="open", direction="BUY",
+                                  reversal=False))
+                await service.poll_once()
+                gate = asyncio.Event()
+                sent = self.transport.send
+
+                async def blocked(channel_id, embeds):
+                    await gate.wait()
+                    if outcome == "refused":
+                        raise DeliveryRejected("missing_access")
+                    if outcome == "unavailable":
+                        raise TransportUnavailable("network_error")
+                    await sent(channel_id, embeds)
+
+                self.transport.send = blocked
+                delivery = asyncio.create_task(service.deliver_once())
+                await asyncio.sleep(0)
+                self.assertEqual(len(service.outbox.in_flight), 1)
+                for index in range(2, 12):
+                    self.record(event(index, "order.submitted", operation="open",
+                                      direction="BUY", reversal=False,
+                                      awaiting="broker_confirmation"))
+                    await service.poll_once()
+                    self.assertLessEqual(len(service.outbox), 4)
+                self.assertEqual(len(service.outbox.in_flight), 1)  # Never evicted.
+                gate.set()
+                await delivery  # No ValueError from a concurrently evicted entry.
+                self.transport.send = sent
+                self.assertLessEqual(len(service.outbox), 4)
+                self.assertEqual(service.outbox.in_flight, [])
+                self.t += 100
+                await self.drain(service, rounds=20)
+                titles = self.transport.titles(ORDERS_CHANNEL)
+                requested = "[DEMO] hma-eurusd · REQUESTED open BUY: outcome not yet known"
+                self.assertEqual(titles.count(requested), 0 if outcome == "refused" else 1)
+                self.assertIn("[DEMO] hma-eurusd · SUBMITTED open BUY: awaiting broker "
+                              "confirmation", titles)  # Later notifications still deliver.
+                self.assertEqual(titles.count("Notifications not delivered in time"), 1)
+                self.assertEqual(len(service.outbox), 0)
+
+    async def test_backoff_saturates_after_any_number_of_failures(self):
+        service = self.service(max_backoff=60.0)
+        await service.poll_once()
+        self.transport.failures = [TransportUnavailable()] * 1100
+        while self.transport.failures:
+            await service.deliver_once()
+            self.assertLessEqual(service._backoff_until - self.t, 60.0)
+            self.t += 61.0
+        self.assertEqual(service._failures, 1100)
+        await service.deliver_once()  # Recovers; the late routine notice is summarized.
+        self.assertEqual(self.transport.titles(), ["Notifications not delivered in time"])
+        self.assertEqual(service._failures, 0)
+
+    def test_outbox_summaries_stay_within_capacity_and_priority(self):
+        from trading_bot.discord_monitor.notifications import Outbox, Pending
+        outbox = Outbox(capacity=3)
+        critical = [Pending(ORDERS_CHANNEL, {"title": f"c{i}"}, "info", True, 0.0)
+                    for i in range(3)]
+        for item in critical:
+            outbox.put(item)
+        routine = Pending(STATUS_CHANNEL, {"title": "r"}, "info", False, 0.0)
+        outbox.put(routine)  # Everything queued outranks it: the new entry is dropped.
+        self.assertEqual(list(outbox.queue), critical)
+        outbox.collapse(1000.0, 60.0, lambda count: {"title": f"summary {count}"})
+        self.assertEqual(len(outbox), 3)  # The summary cannot evict critical entries ...
+        self.assertEqual(outbox.dropped[STATUS_CHANNEL], 1)  # ... and stays counted.
+        outbox.reserve(lambda channel: True)
+        outbox.complete(outbox.in_flight)  # Three critical entries delivered in one message.
+        outbox.collapse(1000.0, 60.0, lambda count: {"title": f"summary {count}"})
+        self.assertEqual([entry.embed["title"] for entry in outbox.queue], ["summary 1"])
+        # Equal entries are distinct: completing one never removes its twin.
+        twins = [Pending(ORDERS_CHANNEL, {"title": "same"}, "info", True, 0.0) for _ in range(2)]
+        outbox = Outbox(capacity=5)
+        for item in twins:
+            outbox.put(item)
+        outbox.in_flight.append(outbox.queue.popleft())
+        outbox.complete([twins[0]])
+        self.assertEqual((list(outbox.queue), outbox.in_flight), ([twins[1]], []))
 
     async def test_commands_are_authorized_before_any_read(self):
         interface = MagicMock()
@@ -848,6 +1017,14 @@ class ToolTests(unittest.TestCase):
 
 # --- discord.py adapter ---------------------------------------------------------
 
+def guild_channel(kind="TextChannel", guild=GUILD):
+    """A fetched channel of ``kind`` (a discord.py class name) in ``guild``."""
+    import discord
+    channel = MagicMock(spec=getattr(discord, kind))
+    channel.guild = SimpleNamespace(id=guild) if guild is not None else None
+    return channel
+
+
 def fake_interaction(user=USER, guild=GUILD, channel=CONTROL, command="status", client=None):
     import discord
     response = SimpleNamespace(is_done=MagicMock(return_value=False), send_message=AsyncMock(),
@@ -925,8 +1102,9 @@ class GatewayTests(StoreCase, unittest.IsolatedAsyncioTestCase):
         import discord
         from trading_bot.discord_monitor.gateway import DiscordTransport
         channel = SimpleNamespace(send=AsyncMock())
-        client = SimpleNamespace(get_partial_messageable=MagicMock(return_value=channel))
-        transport = DiscordTransport(client)
+        client = SimpleNamespace(get_partial_messageable=MagicMock(return_value=channel),
+                                 fetch_channel=AsyncMock(return_value=guild_channel()))
+        transport = DiscordTransport(client, GUILD)
         await transport.send(ORDERS_CHANNEL, [render.embed("title", "body")])
         sent = channel.send.await_args.kwargs
         self.assertEqual(sent["embeds"][0].title, "title")
@@ -951,6 +1129,79 @@ class GatewayTests(StoreCase, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(caught.exception.reason, reason)
                 if expected is RateLimited:
                     self.assertEqual(caught.exception.retry_after, 12.5)
+
+    async def test_notifications_go_only_to_verified_channels_of_the_guild(self):
+        import aiohttp
+        import discord
+        from trading_bot.discord_monitor.gateway import DiscordTransport
+        channel = SimpleNamespace(send=AsyncMock())
+        client = SimpleNamespace(get_partial_messageable=MagicMock(return_value=channel),
+                                 fetch_channel=AsyncMock())
+        clock = [0.0]
+        transport = DiscordTransport(client, GUILD, revalidate_after=60.0,
+                                     monotonic=lambda: clock[0])
+
+        def http(status):
+            return SimpleNamespace(status=status, reason="synthetic")
+
+        refused = [
+            (guild_channel(guild=GUILD + 1), DeliveryRejected, "channel_not_in_guild"),
+            (guild_channel("DMChannel", guild=None), DeliveryRejected, "channel_not_in_guild"),
+            (guild_channel("GroupChannel", guild=None), DeliveryRejected, "channel_not_in_guild"),
+            (guild_channel("ForumChannel"), DeliveryRejected, "unsupported_channel"),
+            (guild_channel("CategoryChannel"), DeliveryRejected, "unsupported_channel"),
+            (discord.Forbidden(http(403), "no"), DeliveryRejected, "channel_not_verifiable"),
+            (discord.NotFound(http(404), "no"), DeliveryRejected, "unknown_channel"),
+            (discord.InvalidData("unknown type"), DeliveryRejected, "unsupported_channel"),
+            (discord.DiscordServerError(http(502), "no"), TransportUnavailable, None),
+            (aiohttp.ClientConnectionError(), TransportUnavailable, "network_error"),
+            (discord.RateLimited(40.0), RateLimited, None),
+        ]
+        for outcome, expected, reason in refused:
+            with self.subTest(outcome=outcome):
+                client.fetch_channel = AsyncMock(
+                    **({"side_effect": outcome} if isinstance(outcome, BaseException)
+                       else {"return_value": outcome}))
+                with self.assertRaises(expected) as caught:
+                    await transport.send(ORDERS_CHANNEL, [render.embed("private")])
+                if reason:
+                    self.assertEqual(caught.exception.reason, reason)
+                channel.send.assert_not_awaited()  # Nothing sent before verification.
+                client.get_partial_messageable.assert_not_called()
+
+        for kind in ("TextChannel", "Thread", "VoiceChannel"):
+            with self.subTest(kind=kind):
+                transport._verified.clear()
+                client.fetch_channel = AsyncMock(return_value=guild_channel(kind))
+                await transport.send(ORDERS_CHANNEL, [render.embed("ok")])
+                client.get_partial_messageable.assert_called_with(ORDERS_CHANNEL, guild_id=GUILD)
+        # Reused until revalidation; dropped when Discord refuses a send.
+        fetches = client.fetch_channel.await_count
+        await transport.send(ORDERS_CHANNEL, [render.embed("ok")])
+        self.assertEqual(client.fetch_channel.await_count, fetches)
+        clock[0] += 61
+        await transport.send(ORDERS_CHANNEL, [render.embed("ok")])
+        self.assertEqual(client.fetch_channel.await_count, fetches + 1)
+        channel.send = AsyncMock(side_effect=discord.Forbidden(http(403), "no"))
+        with self.assertRaises(DeliveryRejected):
+            await transport.send(ORDERS_CHANNEL, [render.embed("ok")])
+        channel.send = AsyncMock()
+        await transport.send(ORDERS_CHANNEL, [render.embed("ok")])
+        self.assertEqual(client.fetch_channel.await_count, fetches + 2)
+
+    async def test_startup_reports_misconfigured_notification_channels(self):
+        import discord
+        client, _ = self.build()
+
+        async def fetch(channel_id):
+            return guild_channel(guild=GUILD if channel_id != ERRORS_CHANNEL else GUILD + 1)
+
+        client.fetch_channel = fetch
+        with self.assertLogs("trading_bot.discord_monitor.gateway", level="WARNING") as logs:
+            await client._check_channels()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("channel errors refused reason=channel_not_in_guild", logs.output[0])
+        self.assertNotIn(str(ERRORS_CHANNEL), logs.output[0])
 
 
 if __name__ == "__main__":

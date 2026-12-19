@@ -105,6 +105,12 @@ Defaults for the store live in `src/trading_bot/management/`:
 - **Retention.** Every write, including status-only and heartbeat-only writes (at
   least once per heartbeat interval while a writer runs), removes events older than
   30 days and all but the newest 2000. The status row is replaced by each run.
+- **Atomic creation.** A new database is created complete, under the instance lock:
+  the schema and identity are committed in a temporary `<instance>.sqlite3.init`
+  (owner-only, never listed or read), which then replaces the final path in one
+  rename. A reader therefore finds either no database or an initialized one, never a
+  file without its tables (formerly a `store_read_failed` race). Leftovers of an
+  interrupted creation are removed by the next writer.
 - **Crash safety.** A writer that exits normally returns the database to a
   self-contained rollback journal. After a crash the WAL remains readable, and the
   free lock shows that the process is gone.

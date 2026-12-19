@@ -8,19 +8,24 @@ marked guild-only. ``GuardedTree.interaction_check`` authorizes every interactio
 (``access``) before any command runs; ``DiscordService.command`` checks again.
 
 Replies are ephemeral (visible only to the caller) and never mention anyone.
+Notifications go only to channels that ``DiscordTransport.verify`` confirmed to belong
+to the configured guild.
 """
 
 import asyncio
 import logging
+import time
 
 from trading_bot.discord_monitor import access, render
 from trading_bot.discord_monitor.commands import COMMANDS, LOG_DEFAULT, LOG_MAX
 from trading_bot.discord_monitor.service import (
-    DeliveryRejected, RateLimited, TransportUnavailable)
+    DeliveryRejected, RateLimited, TransportError, TransportUnavailable)
 
 _LOGGER = logging.getLogger(__name__)
 
 MAX_RATELIMIT_TIMEOUT = 30.0  # Longer rate limits raise instead of blocking delivery.
+REVALIDATE_AFTER = 3600.0  # Seconds a verified notification channel is trusted.
+MAX_VERIFIED_CHANNELS = 64
 SHUTDOWN_TIMEOUT = 5.0
 EXTRA_MISSING = "discord_extra_not_installed"
 
@@ -45,24 +50,76 @@ def caller_of(interaction) -> access.Caller:
 
 
 class DiscordTransport:
-    """Sends embeds to a channel ID over REST and maps failures to transport errors."""
+    """Sends embeds to a channel ID over REST and maps failures to transport errors.
 
-    def __init__(self, client):
+    Before any embed goes to a channel, the channel is fetched (REST, no intents) and
+    must be a messageable channel or thread of the configured guild. A DM, a group DM,
+    a channel of another guild, an unsupported type or a channel that cannot be fetched
+    is refused (``DeliveryRejected``) with nothing sent; a network failure while
+    verifying is retried later like any other. A verification is reused for
+    ``revalidate_after`` seconds and dropped when Discord refuses a send.
+    """
+
+    def __init__(self, client, guild_id, *, revalidate_after=REVALIDATE_AFTER,
+                 monotonic=time.monotonic):
         self.client = client
+        self.guild_id = guild_id
+        self.revalidate_after = revalidate_after
+        self._monotonic = monotonic
+        self._verified = {}  # channel ID -> monotonic time of its verification.
+
+    async def verify(self, channel_id):
+        """Raise unless ``channel_id`` is a messageable channel of the configured guild."""
+        discord = require_discord()
+        import aiohttp
+
+        verified_at = self._verified.get(channel_id)
+        if verified_at is not None and self._monotonic() - verified_at < self.revalidate_after:
+            return
+        self._verified.pop(channel_id, None)
+        try:
+            channel = await self.client.fetch_channel(channel_id)
+        except discord.RateLimited as error:
+            raise RateLimited(error.retry_after) from None
+        except discord.NotFound:
+            raise DeliveryRejected("unknown_channel") from None
+        except discord.InvalidData:
+            raise DeliveryRejected("unsupported_channel") from None
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status == 429:
+                raise RateLimited(5.0) from None
+            if isinstance(status, int) and 400 <= status < 500:
+                raise DeliveryRejected("channel_not_verifiable") from None
+            raise TransportUnavailable("discord_server_error") from None
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+            raise TransportUnavailable("network_error") from None
+        if not isinstance(channel, (discord.abc.GuildChannel, discord.Thread)):
+            raise DeliveryRejected("channel_not_in_guild")  # DM, group DM or unknown.
+        if getattr(getattr(channel, "guild", None), "id", None) != self.guild_id:
+            raise DeliveryRejected("channel_not_in_guild")
+        if not isinstance(channel, discord.abc.Messageable):
+            raise DeliveryRejected("unsupported_channel")
+        if len(self._verified) >= MAX_VERIFIED_CHANNELS:
+            self._verified.clear()
+        self._verified[channel_id] = self._monotonic()
 
     async def send(self, channel_id, embeds):
         discord = require_discord()
         import aiohttp
 
-        channel = self.client.get_partial_messageable(channel_id)
+        await self.verify(channel_id)  # Raises before any embed is sent.
+        channel = self.client.get_partial_messageable(channel_id, guild_id=self.guild_id)
         try:
             await channel.send(embeds=[discord.Embed.from_dict(body) for body in embeds],
                                allowed_mentions=discord.AllowedMentions.none())
         except discord.RateLimited as error:
             raise RateLimited(error.retry_after) from None
         except discord.Forbidden:
+            self._verified.pop(channel_id, None)
             raise DeliveryRejected("missing_access") from None
         except discord.NotFound:
+            self._verified.pop(channel_id, None)
             raise DeliveryRejected("unknown_channel") from None
         except discord.HTTPException as error:
             status = getattr(error, "status", None)
@@ -127,7 +184,8 @@ def build_client(config, service_factory):
                              max_ratelimit_timeout=MAX_RATELIMIT_TIMEOUT,
                              allowed_mentions=discord.AllowedMentions.none())
             self.tree = GuardedTree(self)
-            self.service = service_factory(DiscordTransport(self))
+            self.transport = DiscordTransport(self, config.guild_id)
+            self.service = service_factory(self.transport)
             self._stopping = asyncio.Event()
             self._monitor = None
             for command in _commands():
@@ -141,7 +199,21 @@ def build_client(config, service_factory):
                               "the bot to the configured guild with the applications.commands "
                               "scope")
                 raise
+            await self._check_channels()
             self._monitor = asyncio.create_task(self.service.run(self._stopping))
+
+        async def _check_channels(self):
+            """Report misconfigured notification channels at start (category names
+            only); delivery verifies each channel again before sending."""
+            for category, channel_id in sorted(config.channels.items()):
+                try:
+                    await self.transport.verify(channel_id)
+                except DeliveryRejected as error:
+                    _LOGGER.warning("Discord notification channel %s refused reason=%s; "
+                                    "nothing is sent there", category, error.reason)
+                except TransportError as error:
+                    _LOGGER.warning("Discord notification channel %s not verified yet "
+                                    "reason=%s", category, error.reason)
 
         async def on_ready(self):
             _LOGGER.info("Discord connected; read-only monitoring active")

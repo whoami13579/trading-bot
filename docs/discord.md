@@ -59,7 +59,10 @@ starting the bot exits with `discord_extra_not_installed`.
    `#positions`, `#market-status`, `#errors`, `#system-logs` and `#bot-control`.
    None are required except one channel for commands. Restrict them to yourself with
    channel permissions. The bot needs View Channels, Send Messages and Embed Links
-   in each notification channel.
+   in each notification channel. Who can read a channel is decided only by Discord's
+   channel permissions: the bot checks that each notification channel belongs to the
+   configured server, but it cannot tell who else can see it, so keep these channels
+   private.
 4. Enable **Developer Mode** (User Settings → Advanced) and use **Copy ID** on the
    server, your user and each channel.
 
@@ -141,7 +144,7 @@ time zone) and its availability:
 | `/strategy` | `instance`, `environment` | Strategy key, label, symbol, candle timeframes, schedule interval, max signal delay, read-only flag, start time |
 | `/signal` | `instance`, `environment` | Last calculated signal with its boundary and time, last and next boundary |
 | `/positions` | `instance`, `environment` | Last broker-verified strategy-owned position (or `UNVERIFIED`, `CHANGING`, `UNCERTAIN`, `UNKNOWN`), verification time, owned and other positions on the instrument |
-| `/market` | `instance`, `environment` | Latest `market.status` (open/closed) from the trading-week schedule. Only five-day trading-week strategies report it. It is not a broker market status. Without one: `UNKNOWN` |
+| `/market` | `instance`, `environment` | Latest `market.status` (open/closed) of the current run, from the trading-week schedule. Only five-day trading-week strategies report it. It is not a broker market status. Without one from the current run: `UNKNOWN`, with an earlier run's status shown only as "Previous run (historical, not current)" |
 | `/orders` | `instance`, `environment` | Orders awaiting confirmation, whether an outcome is uncertain, reversal stage and the last five order outcomes |
 | `/logs` | `instance`, `environment`, `limit` (1-25, default 10) | The most recent events of one instance |
 
@@ -166,10 +169,12 @@ queries the broker.
 | `cycle.skipped` | system-logs | Throttled per reason |
 | `market.status` | market-status | Trading schedule only |
 | Status: stopped reporting, boundary overdue, unowned positions, inconsistent position | errors | From the assessment at each poll, once per occurrence |
-| Store unreadable | errors | Throttled |
+| Store or instance unreadable | errors | After three consecutive failed polls, once, and "restored" / "readable again" on recovery (bot-status) |
+| Delayed start with a full page of new events | errors | "events may be missing": see below |
 
 **Deduplication and throttling.** Each event is read once through an in-memory
-cursor. The first warning of a kind (per instance, type and reason) is posted at
+cursor. A cursor advances only after a successful read, so events recorded while
+reads fail are delivered once reading works again. The first warning of a kind (per instance, type and reason) is posted at
 once. Repeats in the next five minutes are counted and posted as one
 "(repeated)" summary. Order, halt and lifecycle notifications are never
 throttled.
@@ -179,9 +184,24 @@ second. Up to ten embeds for the same channel are batched into one message. A
 Discord rate limit delays only its channel until `retry_after`. discord.py waits
 out short limits itself; limits over 30 s are returned to the monitor.
 
+**Read failures and start.** A single failed read of the store is treated as
+transient. Three consecutive failed polls of an instance (or of the store listing)
+post "monitoring unavailable", and nothing about it is shown as current; the next
+successful poll posts "monitoring restored". An instance recorded when `tb-discord`
+starts is read from after its newest event. If that first read fails, the later
+start delivers the events recorded since `tb-discord` started (at most 100), with an
+"events may be missing" notice when there may be more, instead of silently skipping
+them or replaying the whole history.
+
 **Downtime and reconnection.** If Discord cannot be reached, notifications wait in a
-bounded queue (500) and delivery backs off exponentially, up to 60 s. A
-notification leaves the queue only after Discord accepted it. Notifications that
+bounded queue (500, including the message being sent and the summaries) and delivery
+backs off exponentially, up to 60 s, however long the outage lasts. A
+notification leaves the queue only after Discord accepted or refused it. While a
+message is being sent its notifications are reserved: new notifications can never
+evict them, and a failed or cancelled send returns them to the front of the queue.
+A full queue evicts the oldest routine notification first, then summaries; order,
+halt and abnormal-stop notifications are evicted last, and a new routine
+notification is dropped (and counted) rather than evicting them. Notifications that
 waited more than five minutes, or were dropped because the queue was full, are
 collapsed into one "Notifications not delivered in time" summary per channel.
 Order, halt and abnormal-stop notifications are kept and delivered individually,
@@ -193,6 +213,15 @@ Nothing the monitor does can submit or repeat an order.
 **Refused messages.** If Discord refuses a message (missing access, unknown channel),
 it is dropped, not retried, and one warning names the reason code.
 
+**Verified destinations.** Before anything is sent to a notification channel, the bot
+fetches the channel (REST, no intents) and sends only to a text-capable channel or
+thread of the configured server. A DM, a group DM, a channel of another server, a
+category or forum, or a channel the bot cannot fetch is refused with nothing sent
+(`channel_not_in_guild`, `unsupported_channel`, `channel_not_verifiable`,
+`unknown_channel`). A verification is reused for an hour and repeated after Discord
+refuses a send. At start, each configured notification channel is checked and a
+misconfigured one is logged by its category name, without IDs.
+
 ## Security model
 
 | Control | Implementation |
@@ -203,6 +232,7 @@ it is dropped, not retried, and one warning names the reason code.
 | Least privilege | `Intents.none()`, no privileged intents, no Message Content, no Administrator; View Channels, Send Messages, Embed Links only |
 | No mentions | Every message is sent with `allowed_mentions=none`, and store text is markdown-escaped |
 | Credentials | The token sits only in `.env.discord` (mode 600, Git-ignored). It is never logged, printed (`--check-config` shows counts, not IDs) or posted, and its repr is redacted. Broker variables in the file are refused |
+| Notification destinations | Each channel is verified to belong to the configured guild before any data is sent; others are refused. Channel visibility itself is controlled by Discord channel permissions |
 | No broker or orders | No broker, credential, risk, strategy or execution module is imported (tested in a subprocess), and the store is opened read-only |
 
 If you suspect a token leak, reset it in the Developer Portal at once and update
@@ -219,7 +249,11 @@ stopped, unknown, uncertain, DEMO and LIVE states, escaping and embed limits, th
 event classification for requested, submitted, confirmed and uncertain orders,
 throttling, cursors without replay (also after a restart or a recreated store),
 crash detection, routing and fallback, pacing, rate limits, downtime, backoff,
-refused messages, outage summaries and a full queue. It also checks that a
+refused messages, outage summaries and a full queue. It also covers a send that is
+blocked while polls overfill the queue (accepted, refused and failed outcomes), more
+than 1024 consecutive delivery failures, persistent status and event read failures,
+events recorded during a failed first read, a previous run's market status, and the
+verification of notification channels (other guild, DM, forum, unfetchable). It also checks that a
 publishing trading process is unaffected while Discord fails, that the monitor
 never writes the store, and import isolation.
 

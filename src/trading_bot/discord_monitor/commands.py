@@ -240,10 +240,18 @@ class Commands:
         if error:
             return self._unavailable(environment, instance_id, error)
         status = data.get("status") or {}
-        latest = next((entry for entry in reversed(events) if entry["type"] == "market.status"), None)
+        run_id = (status.get("instance") or {}).get("run_id")
+        markets = [entry for entry in events if entry["type"] == "market.status"]
+        # Only the snapshot's own run says anything about the market now; an earlier run's
+        # status (for example last weekend's CLOSED) is shown as history only.
+        latest = next((entry for entry in reversed(markets)
+                       if run_id is not None and entry["run_id"] == run_id), None)
+        earlier = next((entry for entry in reversed(markets) if entry is not latest
+                        and entry["run_id"] != run_id), None)
         current = data["assessment"]["availability"] == "current"
         if latest is None:
-            market = "UNKNOWN: no market status recorded"
+            market = ("UNKNOWN: no market status recorded in this run" if run_id
+                      else "UNKNOWN: no market status recorded")
         else:
             fields = latest["fields"]
             market = (f"{literal(fields.get('status')).upper()} as of {when(latest['at'])}"
@@ -251,11 +259,17 @@ class Commands:
         note = ("Source: the configured trading-week schedule (`trading_schedule`), reported "
                 "only by strategies with a five-day trading week. It is not a broker market "
                 "status and is never inferred from missing candles.")
-        return self._frame(environment, instance_id, "market", data, [
+        fields = [
             ("Market", market, False),
             ("Lifecycle", literal(status.get("lifecycle") or "unknown"), True),
             ("Source", literal(latest["fields"].get("source")) if latest else "-", True),
-        ], severity="info" if current and latest else None, description=note)
+        ]
+        if latest is None and earlier is not None:
+            fields.append(("Previous run (historical, not current)",
+                           f"{literal(earlier['fields'].get('status')).upper()} as of "
+                           f"{when(earlier['at'])}", False))
+        return self._frame(environment, instance_id, "market", data, fields,
+                           severity="info" if current and latest else None, description=note)
 
     def _orders(self, environment, instance_id, **_):
         data, error = self._status_of(environment, instance_id)

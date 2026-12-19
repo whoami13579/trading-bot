@@ -19,8 +19,8 @@ unknown), ``NOT SENT``, ``SUBMITTED`` (acknowledged, awaiting confirmation),
 its window into one summary. ``Outbox`` bounds what waits for delivery.
 """
 
-from collections import deque
-from dataclasses import dataclass, field
+from collections import Counter, deque
+from dataclasses import dataclass
 
 from trading_bot.discord_monitor import render
 from trading_bot.discord_monitor.commands import order_outcome
@@ -31,6 +31,8 @@ from trading_bot.management.interface import Command, ControlRequest
 DEFAULT_THROTTLE_WINDOW = 300.0  # Seconds a repeated warning is aggregated.
 DEFAULT_PAGE = 100  # Events read per instance and poll.
 DEFAULT_OUTBOX_CAPACITY = 500
+READ_FAILURE_THRESHOLD = 3  # Consecutive failed polls before "monitoring unavailable".
+STORE = ("store", None)  # Read-health key of the store listing itself.
 
 # Stops that need no attention; any other stop reason is also posted to errors.
 NORMAL_STOPS = frozenset(("cycles_complete", "shutdown_requested", "interrupted"))
@@ -185,7 +187,7 @@ class Throttle:
         return due
 
 
-@dataclass
+@dataclass(eq=False)  # Identity, not value: two equal notifications are two entries.
 class Pending:
     channel_id: int
     embed: dict
@@ -193,32 +195,114 @@ class Pending:
     critical: bool
     created: float  # Monotonic seconds.
     collapsed: int = 0  # For an outage summary: the notifications it stands for.
+    summary: bool = False
+
+    @property
+    def priority(self) -> int:
+        """Eviction order: routine first, then summaries, critical last."""
+        return 2 if self.critical else 1 if self.summary else 0
 
 
-@dataclass
 class Outbox:
-    """Bounded notifications awaiting delivery; the oldest non-critical is dropped first."""
+    """Notifications awaiting delivery, bounded with the ones being delivered.
 
-    capacity: int = DEFAULT_OUTBOX_CAPACITY
-    items: deque = field(default_factory=deque)
-    dropped: int = 0
+    ``capacity`` counts queued and in-flight entries. ``reserve`` moves the next message
+    of a ready channel out of the queue while it is sent, so that concurrent ``put``
+    calls (the poll loop) never evict it; ``complete`` forgets it after Discord accepted
+    or refused it, and ``release`` returns it to the front of the queue for a retry.
+    A full outbox evicts the oldest queued entry of the lowest priority, or drops the
+    new entry when everything queued outranks it. Dropped entries are counted per
+    channel and reported by ``collapse``.
+    """
 
-    def put(self, item: Pending) -> Pending | None:
-        """Queue ``item``; return the entry dropped to make room, if any."""
-        victim = None
-        if len(self.items) >= self.capacity:
-            victim = next((entry for entry in self.items if not entry.critical), self.items[0])
-            self.items.remove(victim)
-            self.dropped += 1
-        self.items.append(item)
-        return victim
+    def __init__(self, capacity=DEFAULT_OUTBOX_CAPACITY):
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("outbox_capacity_must_be_positive")
+        self.capacity = capacity
+        self.queue = deque()
+        self.in_flight = []
+        self.dropped = Counter()  # channel -> notifications dropped since the last collapse.
+        self.dropped_total = 0
 
     def __len__(self):
-        return len(self.items)
+        return len(self.queue) + len(self.in_flight)
+
+    def _drop(self, entry):
+        self.dropped[entry.channel_id] += entry.collapsed or 1
+        self.dropped_total += entry.collapsed or 1
+
+    def put(self, item: Pending, *, front=False):
+        if len(self) >= self.capacity:
+            victim = min(self.queue, key=lambda entry: entry.priority, default=None)
+            if victim is None or victim.priority > item.priority:
+                self._drop(item)
+                return
+            self.queue.remove(victim)
+            self._drop(victim)
+        if front:
+            self.queue.appendleft(item)
+        else:
+            self.queue.append(item)
+
+    def reserve(self, ready) -> list:
+        """The next message (up to ten embeds) of the first channel ``ready`` accepts."""
+        channel = next((entry.channel_id for entry in self.queue if ready(entry.channel_id)),
+                       None)
+        if channel is None:
+            return []
+        queued = [entry for entry in self.queue if entry.channel_id == channel]
+        items = queued[:len(render.messages([entry.embed for entry in queued])[0])]
+        for entry in items:
+            self.queue.remove(entry)
+        self.in_flight.extend(items)
+        return items
+
+    def complete(self, items):
+        self.in_flight = [entry for entry in self.in_flight
+                          if not any(entry is item for item in items)]
+
+    def release(self, items):
+        self.complete(items)
+        for entry in reversed(items):
+            self.queue.appendleft(entry)
+
+    def collapse(self, now, stale_after, summary_embed):
+        """Replace late routine entries and dropped counts with one summary per channel.
+
+        ``summary_embed(count)`` builds the summary. An existing queued summary of the
+        channel is updated instead of adding another; summaries count against capacity.
+        """
+        late = [entry for entry in self.queue if entry.priority == 0
+                and now - entry.created > stale_after]
+        counts = Counter(self.dropped)
+        self.dropped.clear()
+        for entry in late:
+            self.queue.remove(entry)
+            counts[entry.channel_id] += entry.collapsed or 1
+        for channel, count in counts.items():
+            summary = next((entry for entry in self.queue
+                            if entry.summary and entry.channel_id == channel), None)
+            if summary is not None:
+                summary.collapsed += count
+                summary.embed = summary_embed(summary.collapsed)
+            else:
+                self.put(Pending(channel, summary_embed(count), "warning", False, now, count,
+                                 summary=True), front=True)
 
 
 class EventFeed:
-    """Polls the store for new events and status changes of the monitored instances."""
+    """Polls the store for new events and status changes of the monitored instances.
+
+    Read failures: a cursor only advances after a successful read, so nothing is lost
+    or repeated across transient failures. ``READ_FAILURE_THRESHOLD`` consecutive
+    failed polls of an instance (or of the store listing) post one "monitoring
+    unavailable" warning, and the next successful poll posts "monitoring restored".
+
+    Start: an instance recorded when the service starts is read from after its newest
+    event. If that first read fails, the later initialization delivers the events
+    recorded since the service started (one page at most) and posts a gap notice when
+    more may exist, instead of silently skipping or replaying unlimited history.
+    """
 
     def __init__(self, interface, *, environments=schema.ENVIRONMENTS, page=DEFAULT_PAGE,
                  clock=schema.utc_now):
@@ -228,9 +312,11 @@ class EventFeed:
         self._clock = clock
         self.cursors = {}  # (environment, instance_id) -> last event id handled.
         self._alerts = {}  # (environment, instance_id) -> alert reasons last seen.
-        self._labels = {}
         self.started = False
+        self.started_at = None
         self._at_start = set()  # Instances recorded when the service started.
+        self._failures = {}  # target or STORE -> consecutive failed polls.
+        self._unreadable = {}  # target or STORE -> reported error code.
         self.read_errors = 0
 
     def _handle(self, command, **fields):
@@ -241,22 +327,25 @@ class EventFeed:
         return response.data, None
 
     def poll(self) -> list:
+        if self.started_at is None:
+            self.started_at = self._clock()
         listing, error = self._handle(Command.LIST_INSTANCES)
         if error is not None:
-            return [Notification(("errors",), render.embed(
-                "Management store unavailable", f"`{schema.code(error)}`: status and events "
-                "cannot be read now; nothing is assumed about the trading bots.",
-                severity="warning", timestamp=self._clock()), "warning", ("store", error))]
+            return self._read_failed(STORE, error)
+        notes = self._read_ok(STORE)
         targets = [(entry["environment"], entry["instance_id"]) for entry in listing["instances"]
                    if entry["environment"] in self.environments]
         if not self.started:
             self._at_start = set(targets)
-        notes, overview = [], []
+        overview = []
         for target in targets:
             notes.extend(self._poll_instance(target, overview))
-        for target in set(self.cursors) - set(targets):  # Removed from the store.
-            self.cursors.pop(target, None)
-            self._alerts.pop(target, None)
+        for target in set(self.cursors) | set(self._failures) - {STORE}:
+            if target not in targets:  # Removed from the store.
+                self.cursors.pop(target, None)
+                self._alerts.pop(target, None)
+                self._failures.pop(target, None)
+                self._unreadable.pop(target, None)
         if not self.started:
             self.started = True
             notes.insert(0, self._online(overview))
@@ -267,32 +356,34 @@ class EventFeed:
         status, error = self._handle(Command.GET_STATUS, environment=environment,
                                      instance_id=instance_id)
         if error is not None:
-            return []  # Transient (for example a writer creating its store); next poll.
+            if not self.started:
+                overview.append((target, None, None))
+            return self._read_failed(target, error)
         instance = (status.get("status") or {}).get("instance") or {}
         label = schema.text(f"{instance.get('label') or '-'} | {instance.get('symbol') or '-'}")
         notes = []
-        if target not in self.cursors:
-            if target not in self._at_start:
-                self.cursors[target] = 0  # New since the service started: all of it is new.
-            else:  # Recorded before the service started: start after its newest event.
-                latest, error = self._handle(Command.GET_EVENTS, environment=environment,
-                                             instance_id=instance_id, limit=1)
-                if error is not None:
-                    return []
-                self.cursors[target] = latest["events"][-1]["id"] if latest["events"] else 0
-                self._alerts[target] = self._alert_reasons(status["assessment"])
+        if target not in self.cursors and target in self._at_start:
+            initial, error = self._initialize(target, label)
+            if error is not None:
                 if not self.started:
-                    overview.append((target, status["assessment"], label))
-                return []
-        page, error = self._handle(Command.GET_EVENTS, environment=environment,
-                                   instance_id=instance_id, limit=self.page,
-                                   after_id=self.cursors[target])
-        if error is None:
+                    overview.append((target, None, None))
+                return self._read_failed(target, error)
+            if not self.started:
+                # Conditions already present at start are shown in the online notice.
+                self._alerts[target] = self._alert_reasons(status["assessment"])
+                overview.append((target, status["assessment"], label))
+            notes.extend(initial)
+        else:
+            self.cursors.setdefault(target, 0)  # New since the service started: all of it.
+            page, error = self._handle(Command.GET_EVENTS, environment=environment,
+                                       instance_id=instance_id, limit=self.page,
+                                       after_id=self.cursors[target])
+            if error is not None:
+                return [*self._status_changes(target, status["assessment"], label),
+                        *self._read_failed(target, error)]
             events = page["events"]
-            for event in events:
-                notification = classify(environment, instance_id, event, label=label)
-                if notification is not None:
-                    notes.append(notification)
+            notes.extend(classify(environment, instance_id, event, label=label)
+                         for event in events)
             if events:
                 self.cursors[target] = events[-1]["id"]
             elif self.cursors[target]:
@@ -302,7 +393,62 @@ class EventFeed:
                                       or newest["events"][-1]["id"] < self.cursors[target]):
                     self.cursors[target] = 0  # The store was recreated; read it from its start.
         notes.extend(self._status_changes(target, status["assessment"], label))
-        return notes
+        notes.extend(self._read_ok(target))
+        return [note for note in notes if note is not None]
+
+    def _initialize(self, target, label):
+        """Set the cursor of an instance recorded at start; (notifications, error)."""
+        environment, instance_id = target
+        delayed = self.started  # The first read at start failed.
+        latest, error = self._handle(Command.GET_EVENTS, environment=environment,
+                                     instance_id=instance_id, limit=self.page if delayed else 1)
+        if error is not None:
+            return [], error
+        events = latest["events"]
+        self.cursors[target] = events[-1]["id"] if events else 0
+        if not delayed:
+            return [], None
+        since = [event for event in events
+                 if (schema.parse_time(event["at"]) or self.started_at) >= self.started_at]
+        notes = [classify(environment, instance_id, event, label=label) for event in since]
+        if since and len(events) == self.page and since[0] is events[0]:
+            notes.insert(0, Notification(("errors",), _embed(
+                environment, instance_id, "events may be missing", severity="warning",
+                description=f"The first reads of this instance failed. Only the last "
+                            f"{self.page} events are shown; earlier events since the monitor "
+                            "started may be missing. Use /logs.", at=self._clock(),
+                footer=label), "warning"))
+        return notes, None
+
+    def _read_failed(self, target, error) -> list:
+        self._failures[target] = self._failures.get(target, 0) + 1
+        if self._failures[target] < READ_FAILURE_THRESHOLD or target in self._unreadable:
+            return []
+        self._unreadable[target] = schema.code(error)
+        description = (f"`{schema.code(error)}`: reads failed {READ_FAILURE_THRESHOLD} times "
+                       "in a row. Notifications for it are paused and nothing about it is "
+                       "current; reading resumes where it stopped.")
+        if target == STORE:
+            body = render.embed("Management store unavailable", description.replace(
+                "for it", "for all instances").replace("about it", "about the trading bots"),
+                severity="warning", timestamp=self._clock())
+        else:
+            body = _embed(*target, "monitoring unavailable", severity="warning",
+                          description=description, at=self._clock())
+        return [Notification(("errors",), body, "warning")]
+
+    def _read_ok(self, target) -> list:
+        self._failures.pop(target, None)
+        if self._unreadable.pop(target, None) is None:
+            return []
+        text = "Reading resumed after the last delivered event."
+        if target == STORE:
+            body = render.embed("Management store readable again", text, severity="success",
+                                timestamp=self._clock())
+        else:
+            body = _embed(*target, "monitoring restored", severity="success", description=text,
+                          at=self._clock())
+        return [Notification(("bot_status",), body, "success")]
 
     @staticmethod
     def _alert_reasons(assessment) -> frozenset:
@@ -330,8 +476,10 @@ class EventFeed:
         return notes
 
     def _online(self, overview):
-        lines = [f"{render.environment_tag(env)} {literal(iid)} · {literal(label)} · "
-                 f"{literal(assessment['availability'])}, {literal(assessment['health'])}"
+        lines = [f"{render.environment_tag(env)} {literal(iid)} · " + (
+                 f"{literal(label)} · {literal(assessment['availability'])}, "
+                 f"{literal(assessment['health'])}" if assessment is not None
+                 else "status unreadable now: UNKNOWN")
                  for (env, iid), assessment, label in overview]
         body = render.embed(
             "Discord monitor online (read-only)",

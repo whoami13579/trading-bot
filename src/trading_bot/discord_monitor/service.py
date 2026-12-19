@@ -7,10 +7,12 @@ discord.py; tests use a fake). Two loops run independently:
   repeated warnings and routes each notification to its configured channels.
 * ``deliver_once`` sends at most one message (up to ten embeds) at a time, at most one
   per channel per ``channel_interval`` seconds. A rate limit delays only its channel
-  until ``retry_after``. An unreachable Discord backs off exponentially (up to
-  ``max_backoff``) while notifications wait in the bounded ``Outbox``; a notification
-  is removed only after Discord accepted it. A message Discord refuses (missing access,
-  unknown channel) is dropped, never retried.
+  until ``retry_after``. An unreachable Discord backs off exponentially (saturating at
+  ``max_backoff``) while notifications wait in the bounded ``Outbox``; the entries of
+  the message being sent are reserved, so concurrent polls never evict them, and a
+  notification is removed only after Discord accepted or refused it. A message
+  Discord refuses (missing access, unknown or unverified channel) is dropped, never
+  retried.
 
 Failure isolation: the service is a separate process that only reads the store
 (read-only SQLite connections) and holds no broker credentials. Nothing here can block,
@@ -25,7 +27,6 @@ are delivered individually.
 """
 
 import asyncio
-from collections import Counter
 import logging
 import time
 
@@ -42,6 +43,7 @@ DEFAULT_CHANNEL_INTERVAL = 1.0  # Discord allows about five messages per five se
 DEFAULT_STALE_AFTER = 300.0
 DEFAULT_MAX_BACKOFF = 60.0
 DEFAULT_SEND_TIMEOUT = 60.0
+MAX_BACKOFF_EXPONENT = 32
 IDLE_DELIVERY_WAIT = 0.5
 
 
@@ -87,7 +89,6 @@ class DiscordService:
         self.feed = EventFeed(interface, environments=config.environments, clock=clock)
         self.throttle = Throttle(throttle_window)
         self.outbox = Outbox(outbox_capacity)
-        self._dropped = Counter()  # channel -> notifications dropped from a full outbox.
         self._next_send = {}  # channel -> monotonic time of its next allowed send.
         self._backoff_until = 0.0
         self._failures = 0
@@ -130,52 +131,43 @@ class DiscordService:
             if not channels:
                 self.unrouted += 1
             for channel in channels:
-                dropped = self.outbox.put(Pending(channel, note.embed, note.severity,
-                                                  note.critical, now))
-                if dropped is not None:
-                    self._dropped[dropped.channel_id] += dropped.collapsed or 1
+                self.outbox.put(Pending(channel, note.embed, note.severity, note.critical, now))
 
     # --- delivery ---------------------------------------------------------------
 
-    def _collapse(self, now):
-        """One summary per channel for late or dropped non-critical notifications."""
-        late = [item for item in self.outbox.items
-                if not item.critical and now - item.created > self.stale_after]
-        counts = Counter(self._dropped)
-        self._dropped.clear()
-        for item in late:
-            self.outbox.items.remove(item)
-            counts[item.channel_id] += item.collapsed or 1
-        for channel, count in counts.items():
-            body = render.embed(
-                "Notifications not delivered in time",
-                f"{count} notification{'s' if count != 1 else ''} could not be delivered while "
-                "Discord was unavailable or busy and were summarized here. Use /logs or "
-                "/status for the recorded history and the current state.",
-                severity="warning", timestamp=self._clock())
-            self.outbox.items.appendleft(Pending(channel, body, "warning", False, now, count))
+    def _summary_embed(self, count):
+        return render.embed(
+            "Notifications not delivered in time",
+            f"{count} notification{'s' if count != 1 else ''} could not be delivered while "
+            "Discord was unavailable or busy and were summarized here. Use /logs or "
+            "/status for the recorded history and the current state.",
+            severity="warning", timestamp=self._clock())
 
     async def deliver_once(self) -> bool:
-        """Send one message if one is due; True when the outbox changed."""
+        """Send one message if one is due; True when the outbox changed.
+
+        The message's entries are reserved while Discord is awaited, so a concurrent
+        poll can neither evict nor duplicate them. Every outcome either completes them
+        (accepted, refused) or releases them for a retry (rate limited, unavailable,
+        cancelled)."""
         now = self._monotonic()
         if now < self._backoff_until:
             return False
-        self._collapse(now)
-        channel = next((item.channel_id for item in self.outbox.items
-                        if self._next_send.get(item.channel_id, 0.0) <= now), None)
-        if channel is None:
+        self.outbox.collapse(now, self.stale_after, self._summary_embed)
+        items = self.outbox.reserve(lambda channel: self._next_send.get(channel, 0.0) <= now)
+        if not items:
             return False
-        queued = [item for item in self.outbox.items if item.channel_id == channel]
-        items = queued[:len(render.messages([item.embed for item in queued])[0])]
+        channel = items[0].channel_id
         try:
             await asyncio.wait_for(self.transport.send(channel, [item.embed for item in items]),
                                    self.send_timeout)
         except RateLimited as error:
-            self._next_send[channel] = now + max(error.retry_after, self.channel_interval)
+            self.outbox.release(items)
+            self._next_send[channel] = (self._monotonic()
+                                        + max(error.retry_after, self.channel_interval))
             return False
         except DeliveryRejected as error:
-            for item in items:
-                self.outbox.items.remove(item)
+            self.outbox.complete(items)
             self.rejected += len(items)
             if (channel, error.reason) not in self._rejected_logged:
                 self._rejected_logged.add((channel, error.reason))
@@ -183,25 +175,31 @@ class DiscordService:
                                 "configuration and the bot's channel permissions", error.reason)
             return True
         except (TransportError, asyncio.TimeoutError, OSError) as error:
-            self._unavailable(now, getattr(error, "reason", type(error).__name__))
+            self.outbox.release(items)
+            self._unavailable(getattr(error, "reason", type(error).__name__))
             return False
         except Exception as error:  # Unexpected: keep the notifications and back off.
-            self._unavailable(now, type(error).__name__)
+            self.outbox.release(items)
+            self._unavailable(type(error).__name__)
             return False
-        for item in items:
-            self.outbox.items.remove(item)
+        except BaseException:  # Cancelled (shutdown): keep them for a later attempt.
+            self.outbox.release(items)
+            raise
+        self.outbox.complete(items)
         if self._failures:
             _LOGGER.warning("Discord delivery restored after %d failed attempts; %d queued",
                             self._failures, len(self.outbox))
         self._failures = 0
         self.delivered += len(items)
-        self._next_send[channel] = now + self.channel_interval
+        self._next_send[channel] = self._monotonic() + self.channel_interval
         return True
 
-    def _unavailable(self, now, reason):
+    def _unavailable(self, reason):
         self._failures += 1
-        delay = min(self.max_backoff, 2.0 ** (self._failures - 1))
-        self._backoff_until = now + delay
+        # Saturating: the exponent is capped before it is evaluated, so any number of
+        # consecutive failures gives at most ``max_backoff`` and never overflows.
+        delay = min(self.max_backoff, 2.0 ** min(self._failures - 1, MAX_BACKOFF_EXPONENT))
+        self._backoff_until = self._monotonic() + delay
         if self._failures == 1:
             _LOGGER.warning("Discord delivery unavailable reason=%s; notifications are queued "
                             "(at most %d) and retried; trading is unaffected",
