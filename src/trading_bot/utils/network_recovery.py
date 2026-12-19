@@ -317,11 +317,14 @@ class PendingOrders:
     """
 
     def __init__(self, symbol, *, enabled=True, timeout=300.0, poll_interval=10.0,
-                 monotonic=None, sleep=None, on_reconciled=None):
+                 monotonic=None, sleep=None, on_reconciled=None, on_confirmed=None):
         self.symbol = symbol
-        # Called with each entry once confirmed and reflected; an open entry then carries
-        # the broker's ``opened_deal_id``. Used to record position ownership.
+        # Called with each entry once confirmed and reflected, while it is still pending;
+        # an open entry then carries the broker's ``opened_deal_id``. Records position
+        # ownership: the entry is dropped only after this returns.
         self.on_reconciled = on_reconciled
+        # Called after the entry was dropped, for reporting only (management snapshots).
+        self.on_confirmed = on_confirmed
         self.enabled = enabled
         self.timeout = bounded_seconds(timeout, "order_confirmation_timeout", minimum=1.0, maximum=86400.0)
         self.poll_interval = bounded_seconds(
@@ -454,10 +457,11 @@ class PendingOrders:
     def _check(self, api):
         """One read-only pass; drops every entry that is confirmed and reconciled.
 
-        Each such entry leaves ``entries`` before ``on_reconciled`` runs, so the
-        callback (ownership, then the management snapshot) sees it as no longer
-        pending. An entry is dropped only once confirmed and reflected; when a later
-        entry raises, the unchecked and failing entries stay pending.
+        Per entry: confirmed and reflected, then ``on_reconciled`` records ownership,
+        then the entry is dropped, then ``on_confirmed`` reports it. An entry whose
+        ownership callback fails or is interrupted stays pending (never lost from
+        tracking; at worst counted both pending and owned). Entries reconciled
+        earlier in the pass stay reconciled when a later entry raises.
         """
         positions = []  # Fetched at most once per pass, only after a confirmation.
         # Fixed for the whole pass: the earliest acknowledgement's deadline.
@@ -466,10 +470,12 @@ class PendingOrders:
             for entry in list(self.entries):
                 self._require_in_time(deadline, entry)  # No read starts after it.
                 if self._reconciled(api, entry, positions, deadline):
-                    self.entries = [other for other in self.entries if other is not entry]
                     log_order_confirmed(entry["operation"])
                     if self.on_reconciled is not None:
                         self.on_reconciled(entry)
+                    self.entries = [other for other in self.entries if other is not entry]
+                    if self.on_confirmed is not None:
+                        self.on_confirmed(entry)
 
     def resolve(self, api, *, attempts=1, delay=1.0) -> bool:
         """Return True once nothing is pending; False while confirmation is still pending.

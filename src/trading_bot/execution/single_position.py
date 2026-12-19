@@ -227,7 +227,8 @@ class SinglePositionExecution:
             strategy.symbol, enabled=not self.live,
             timeout=strategy_defaults.ORDER_CONFIRMATION_TIMEOUT,
             poll_interval=strategy_defaults.ORDER_CONFIRMATION_POLL_INTERVAL,
-            on_reconciled=self._reconciled,
+            on_reconciled=self.ownership.reconciled,
+            on_confirmed=self._confirmed,
         )
         self.supervisor = NetworkSupervisor(
             recovery_policy, environment="live" if self.live else "demo",
@@ -315,9 +316,9 @@ class SinglePositionExecution:
             # orders still awaiting confirmation must be reconciled before a restart.
             warn_unconfirmed(self.pending)
 
-    def _reconciled(self, entry):
-        """``PendingOrders`` callback: record ownership, then report the confirmation."""
-        self.ownership.reconciled(entry)
+    def _confirmed(self, entry):
+        """``PendingOrders`` callback once ownership is recorded and the entry is no
+        longer pending: report the confirmation (monitoring only)."""
         self.monitor.confirmed(entry["operation"], entry.get("direction"),
                                confirmed_by="broker_confirmation")
 

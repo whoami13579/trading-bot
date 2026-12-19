@@ -42,10 +42,11 @@ backtesting.
 Issue #37 adds an optional observer (`self.monitor`, off by default). The engine
 reports the transitions it already makes: lifecycle, signals, skipped cycles,
 acknowledged and confirmed orders, halts, recovery and schedule-based market
-status. `PendingOrders` confirms through `SinglePositionExecution._reconciled`,
-which records ownership as before and then reports the confirmation. `PendingOrders`
-drops each confirmed and reflected entry before that callback, so the callback sees
-it as no longer pending. Entries that are unchecked or failing stay pending.
+status. For each confirmed and reflected order, `PendingOrders` first calls
+`on_reconciled` (`Ownership.reconciled`, as before), then drops the entry, then calls
+the new `on_confirmed` (`SinglePositionExecution._confirmed`, which reports to the
+monitor). An entry whose ownership callback fails or is interrupted stays pending.
+It is never lost from tracking: at worst it is counted as both pending and owned.
 `NetworkSupervisor` accepts an `observer` for pause and resume. Monitoring only
 updates memory and never raises into the engine; see [management](management.md).
 

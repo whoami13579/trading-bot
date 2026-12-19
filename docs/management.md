@@ -175,10 +175,12 @@ interpreter has run it.
 - `position.state`: `unverified` until this run first reads the broker's position
   list, then `flat` or `open` from that list. DEMO ownership is never carried
   across a restart. A confirmed order updates it only after the broker confirmation
-  and the position list both reflect it. `PendingOrders` drops the confirmed order
-  from its pending entries before the confirmation is reported, so the snapshot
-  published with `order.confirmed` already shows the updated pending count and
-  ownership, also for confirmations found while waiting between boundaries.
+  and the position list both reflect it. `PendingOrders` records ownership,
+  then drops the confirmed order from its pending entries, and only then reports the
+  confirmation. The snapshot published with `order.confirmed` therefore already shows
+  the updated pending count and ownership, also for confirmations found while waiting
+  between boundaries. If ownership recording fails or is interrupted, the order stays
+  pending.
 - `orders`: acknowledged orders still awaiting confirmation, and whether an order
   outcome is uncertain.
 - Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `next_boundary` is the boundary the

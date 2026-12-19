@@ -21,7 +21,9 @@ import unittest
 from unittest.mock import patch
 
 from trading_bot.config.paths import ROOT
+from trading_bot.execution import single_position as engine
 from trading_bot.execution.single_position import BUY, FLAT, HOLD, ExecutionHalted
+from trading_bot.utils.network_recovery import ShutdownRequested
 from trading_bot.management import schema
 from trading_bot.management.interface import (
     Command, ContractError, ControlRequest, ManagementInterface,
@@ -499,6 +501,45 @@ class EngineIntegrationTests(RuntimeDir):
         status, _ = self.recorded()
         self.assertEqual((status["orders"]["pending_exits"], status["position"]["state"]),
                          (0, "flat"))
+
+    def test_an_interrupted_ownership_update_keeps_the_order_pending(self):
+        def interrupted(ownership, entry):
+            raise ShutdownRequested(signal.SIGTERM)  # Before ownership is recorded.
+
+        with patch.object(engine.Ownership, "reconciled", autospec=True, side_effect=interrupted):
+            run = self.run_managed([BUY, HOLD], expect=SystemExit)
+        self.assertEqual((run.raised.code, run.orders), (143, [("open", BUY)]))
+        self.assertIn("strategy_owned_positions=0 pending_orders=1", run.output)
+        self.assertIn("1 acknowledged order(s) are not yet confirmed", run.output)
+        status, events = self.recorded()
+        self.assertNotIn("order.confirmed", types(events))
+        self.assertEqual(of_type(events, "lifecycle.stopped")[0]["pending_orders"], 1)
+        self.assertEqual((status["orders"]["pending_entries"], status["position"]["state"]),
+                         (1, "flat"))
+        self.assertEqual(schema.assess(status)["position"], "changing")
+
+    def test_a_failed_ownership_update_is_reconciled_again_without_a_new_order(self):
+        calls = []
+
+        def fail_once(ownership, entry, _original=engine.Ownership.reconciled):
+            calls.append(entry["operation"])
+            if len(calls) == 1:
+                raise RuntimeError("callback failed")
+            return _original(ownership, entry)
+
+        with patch.object(engine.Ownership, "reconciled", autospec=True, side_effect=fail_once):
+            # A failed wait is not a completed cycle: three cycles use four boundaries.
+            run = self.run_managed([BUY, BUY, HOLD], "--cycles", "3",
+                                   boundaries=[run_boundary(i) for i in range(4)])
+        self.assertEqual(run.orders, [("open", BUY)])  # Never resubmitted.
+        self.assertEqual(calls, ["open", "open"])
+        self.assertIn("Scheduled cycle failed", run.output)
+        self.assertEqual([side for _, side in run.seen], [None, BUY, BUY])
+        status, events = self.recorded()
+        self.assertEqual(of_type(events, "order.confirmed"), [
+            {"operation": "open", "direction": "BUY", "confirmed_by": "broker_confirmation"}])
+        self.assertEqual((status["orders"]["pending_entries"], status["position"]["owned_positions"]),
+                         (0, 1))
 
     def test_pending_orders_are_shown_as_pending_not_as_positions(self):
         snapshots = []
