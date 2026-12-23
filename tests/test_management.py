@@ -71,13 +71,21 @@ def status_body(instance=INSTANCE, environment="demo", run_id="run-1", **changes
     now = schema.utc_now()
     body = {"schema_version": 1, "lifecycle": schema.RUNNING, "phase": "flat",
             "instance": {"id": instance, "environment": environment, "run_id": run_id,
-                         "max_signal_delay_seconds": 120},
+                         "strategy": "test", "label": "Test", "symbol": "EURUSD",
+                         "candle_timeframes": ["MINUTE_30"], "schedule_interval_seconds": 1800,
+                         "max_signal_delay_seconds": 120, "read_only": False,
+                         "started_at": schema.iso(now)},
+            "halt_reason": None, "stop_reason": None, "last_signal": None, "last_boundary": None,
             "position": {"state": "flat", "side": None, "unowned_positions": 0},
             "orders": {"pending_entries": 0, "pending_exits": 0, "outcome_uncertain": False},
             "next_boundary": schema.iso(now + timedelta(minutes=1)),
             "updated_at": schema.iso(now), "heartbeat_interval_seconds": 30,
             "heartbeat_at": schema.iso(now)}
     body.update(changes)
+    # As the writer does: every key is present, and null where nothing is known.
+    body["position"] = {"side": None, "verified_at": None, "owned_positions": None,
+                        "unowned_positions": None, **body["position"]}
+    body["orders"] = {"reversal": None, **body["orders"]}
     return body
 
 
@@ -166,9 +174,10 @@ class StoredRecordTests(RuntimeDir):
         for column, value in (
                 ("body", "{" + self.SECRET), ("body", "null"), ("body", "[]"),
                 ("body", '{"reason": ["raw-payload-text"]}'), ("body", '{"reason": "Not A Code"}'),
-                ("body", '{"extra": {"x": 1}}'), ("body", '{"extra": NaN}'), ("at", self.SECRET),
+                ("at", self.SECRET),
                 ("type", "Not a type"), ("type", b"\x01"), ("seq", self.SECRET), ("run_id", ""),
-                ("type", "order.confirmed")):  # No operation: open or closed is unknown.
+                ("type", "order.confirmed"),  # No operation: open or closed is unknown.
+                ("type", "trading.halted"), ("type", "lifecycle.stopped")):  # Uncertain or not?
             with self.subTest(column=column, value=value):
                 original = store._connection.execute(
                     f"SELECT {column} FROM events WHERE id = 2").fetchone()[0]
@@ -184,13 +193,67 @@ class StoredRecordTests(RuntimeDir):
         edge = schema.text("a" * 79 + " b")  # Clipped to a trailing space.
         self.assertTrue(edge.endswith(" "))
         store = self.store()
-        store.write(run_id="run-1", status=status_body(last_signal={"signal": edge}), events=[
+        store.write(run_id="run-1", status=status_body(last_signal={
+            "signal": edge, "boundary": None, "at": None}), events=[
             event(1, "signal.changed", signal=edge, previous=None),
-            event(2, "cycle.skipped", reason="Not a code"),  # Stored as unspecified.
-            {**event(3), "type": "newer.event", "fields": {"count": -5, "ratio": 0.5, "on": True}}])
+            event(2, "cycle.skipped", reason="Not a code")])  # Stored as unspecified.
         status, events = self.recorded()
         self.assertEqual(status["last_signal"]["signal"], edge)
-        self.assertEqual(len(events), 3)
+        self.assertEqual(len(events), 2)
+
+    @staticmethod
+    def written_snapshot(state):
+        """A snapshot built by the real writer around the execution ``state``."""
+        identity = status_body()["instance"]
+        monitor = ExecutionMonitor(ManagementPublisher(lambda: None, run_id="run-1"), identity)
+        monitor.bind(lambda: state)
+        monitor.lifecycle = schema.RUNNING
+        monitor.position = {"state": "flat", "side": None, "verified_at": identity["started_at"],
+                            "unowned_positions": 0}
+        monitor.last_signal = {"signal": "BUY", "boundary": None, "at": None}
+        return monitor.snapshot()
+
+    def test_every_key_the_writer_emits_is_required(self):
+        store = self.store()
+        snapshot = self.written_snapshot({
+            "phase": "flat", "owned_positions": 0, "pending_entries": 1, "pending_exits": 0,
+            "outcome_uncertain": False, "reversal": None})
+        paths = [(key,) for key in snapshot]
+        paths += [(outer, key) for outer, part in snapshot.items() if isinstance(part, dict)
+                  for key in part]
+        self.assertIn(("orders", "pending_entries"), paths)
+        for path in paths:
+            with self.subTest(missing=path):
+                damaged = json.loads(json.dumps(snapshot))
+                part = damaged
+                for key in path[:-1]:
+                    part = part[key]
+                del part[path[-1]]
+                store.write(run_id="run-1", status=snapshot)
+                self.assertEqual(self.reader().status("demo", INSTANCE)["orders"],
+                                 snapshot["orders"])
+                store._connection.execute("UPDATE status SET body = ?", (json.dumps(damaged),))
+                self.assert_invalid("get_status")
+
+    def test_an_unknown_pending_count_is_read_but_never_as_zero(self):
+        snapshot = self.written_snapshot({})  # The writer has no execution state.
+        self.assertIsNone(snapshot["orders"]["pending_entries"])
+        self.store().write(run_id="run-1", status=snapshot)
+        data = ManagementInterface(self.reader()).handle({"command": "get_status"}).data
+        self.assertEqual((data["assessment"]["health"], data["assessment"]["position"]),
+                         ("attention", "unknown"))
+        self.assertIn("pending_orders_unknown", data["assessment"]["reasons"])
+
+    def test_only_allowlisted_event_fields_reach_a_reader(self):
+        self.store().write(run_id="run-1", status=status_body(), events=[
+            {**event(1), "fields": {"reason": "stale_signal", "raw_payload": self.SECRET,
+                                    self.SECRET: {"nested": self.SECRET}}},
+            {**event(2), "type": "newer.event", "fields": {"count": -5, "note": self.SECRET}},
+            event(3)])
+        response = ManagementInterface(self.reader()).handle({"command": "get_events"})
+        self.assertEqual([entry["fields"] for entry in response.data["events"]],
+                         [{"reason": "stale_signal"}, {}, {"reason": "stale_signal"}])
+        self.assertNotIn(self.SECRET, json.dumps(response.to_dict()))
 
     def test_an_unreadable_directory_is_an_error_not_an_empty_store(self):
         self.store()

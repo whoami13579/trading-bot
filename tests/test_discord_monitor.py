@@ -690,6 +690,55 @@ class NotificationTests(StoreCase):
         titles = [note.embed["title"] for _ in range(4) for note in feed.poll()]
         self.assertEqual(titles, ["[DEMO] bad · monitoring unavailable"])
 
+    def test_unrecognized_event_content_is_never_sent(self):
+        secret = "example-sensitive-value"
+        for instance in ("odd", "good"):
+            self.record(event(1, "lifecycle.running"), instance=instance)
+        feed = EventFeed(self.interface(), clock=lambda: self.now)
+        feed.poll()
+        foreign = [
+            {**event(2, "cycle.skipped", reason="stale_signal")},
+            {**event(3, "lifecycle.running"), "type": secret.replace("-", "_"),
+             "fields": {"reason": secret, secret: 1}}]
+        foreign[0]["fields"].update({"raw_payload": secret, secret: 1})
+        self.record(*foreign, instance="odd")
+        self.record(event(2, "cycle.skipped", reason="stale_signal"), instance="good")
+        notes = feed.poll()
+        self.assertEqual([note.embed["title"] for note in notes], [
+            "[DEMO] good · cycle skipped (stale\\_signal)",
+            "[DEMO] odd · cycle skipped (stale\\_signal)", "[DEMO] odd · unrecognized event type"])
+        self.assertEqual(feed.poll(), [])
+        logs = self.commands().run("logs", instance="odd").embeds
+        # The renderer does not rely on the reader: the same events unfiltered.
+        interface = MagicMock()
+        interface.handle.side_effect = lambda request: ControlResponse(
+            True, request.command.value, {
+                "instances": [{"environment": "demo", "instance_id": "odd"}],
+                "events": [{"id": entry["seq"], "run_id": "run-1", **entry} for entry in foreign]})
+        logs += Commands(interface, clock=lambda: self.now).run("logs").embeds
+        notes += [classify("demo", "odd", {"id": 9, **entry}) for entry in foreign]
+        for embed in logs:
+            self.assertIn("reason=stale\\_signal", embed["description"])
+            self.assertIn("unrecognized event type", embed["description"])
+        shown = text_of([*logs, *(note.embed for note in notes)]).replace("\\", "")
+        for hidden in (secret, secret.replace("-", "_"), "raw_payload"):
+            self.assertNotIn(hidden, shown)
+        self.assertIn("reason=stale\\_signal", text_of(
+            self.commands().run("logs", instance="good").embeds))
+
+    def test_a_snapshot_without_its_pending_count_is_unknown_not_healthy(self):
+        self.record(event(1, "lifecycle.running"), phase="entry_pending",
+                    orders={"pending_entries": 1, "pending_exits": 0, "outcome_uncertain": False,
+                            "reversal": None}, instance="bad")
+        self.assertIn("CHANGING", text_of(self.commands().run("positions").embeds))
+        body = status_body(instance="bad", phase="flat")
+        del body["orders"]["pending_entries"]
+        self.damage("status", json.dumps(body))
+        for name in ("status", "positions", "orders"):
+            embed = self.commands().run(name).embeds[0]
+            self.assertIn("store_record_invalid", embed["description"])
+            self.assertIn("UNKNOWN", embed["description"])
+
     def test_an_unexpected_processing_error_is_isolated_and_loses_no_event(self):
         for instance in ("bad", "good"):
             self.record(event(1, "lifecycle.running"), instance=instance)

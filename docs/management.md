@@ -100,7 +100,12 @@ Defaults for the store live in `src/trading_bot/management/`:
 - **Validated when read.** Readers check the shape and types of the stored status and
   of every returned event. Invalid JSON, a missing essential field or a wrongly typed
   value fails that read with `store_record_invalid`, never with the content or an
-  exception, and is neither repaired nor skipped. A smaller `limit` can still read the
+  exception, and is neither repaired nor skipped. Every snapshot key the writer emits
+  is required. A missing key is damage, while an explicit null means "none" or "not
+  known"; an unknown pending count makes the position `unknown` (reason
+  `pending_orders_unknown`), never zero. Order events must name their operation, and
+  `trading.halted` and `lifecycle.stopped` must record `outcome_uncertain`. Readers
+  return only allowlisted event fields, and none for an unrecognized event type. A smaller `limit` can still read the
   events beside a malformed one. An unreadable runtime directory is
   `store_read_failed`, not an empty store.
 - **Sanitized content only.** Fields are allowlisted and typed (`schema.py`). Reason
@@ -287,7 +292,9 @@ broker, credential or execution module.
 - **Control commands.** Implement a reserved command in the remote-control issue
   through the engine's existing safe points (for example the `GracefulShutdown`
   path for a stop). Never send an order from a frontend.
-- **New events or fields.** Add them to `schema.EVENT_TYPES` with a fixed type. Bump
+- **New events or fields.** Add them to `schema.EVENT_TYPES` with a fixed type. An older
+  reader drops the ones it does not know. A new snapshot key must be optional in
+  `schema.valid_status` within one schema version. Bump
   `SCHEMA_VERSION` for incompatible snapshot changes and `CONTRACT_VERSION` for
   incompatible request or response changes.
 - **Authoritative market status.** A broker market-status read could later replace

@@ -143,7 +143,8 @@ def classify(environment, instance_id, event, *, label=None) -> Notification | N
         return note(("market_status",), f"market {literal(fields.get('status'))}", details=[
             ("Source", literal(fields.get("source")), True)],
             key=(*throttle, fields.get("status")))
-    return note(("system_logs",), f"event {literal(kind)}", key=throttle)
+    return note(("system_logs",), "unrecognized event type",
+                key=(environment, instance_id, "unrecognized"))
 
 
 @dataclass

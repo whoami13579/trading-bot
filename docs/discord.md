@@ -167,6 +167,7 @@ queries the broker.
 | `trading.halted` | errors (and orders if uncertain) | `HALTED`, with `UNCERTAIN` when an order outcome is uncertain: reconcile on Capital.com |
 | `cycle.failed`, `recovery.paused` | errors | Throttled |
 | `cycle.skipped` | system-logs | Throttled per reason |
+| Any other event type | system-logs | "unrecognized event type" only: neither its name nor its fields are shown. Throttled |
 | `market.status` | market-status | Trading schedule only |
 | Status: stopped reporting, boundary overdue, unowned positions, inconsistent position | errors | From the assessment at each poll, once per occurrence |
 | Store or instance unreadable | errors | After three consecutive failed polls, once, and "restored" / "readable again" on recovery (bot-status) |
@@ -202,7 +203,9 @@ monitor then stays in front of it instead of skipping it, so **later events of t
 instance, including orders, are not posted** while "monitoring unavailable" stands.
 Check that instance on Capital.com. Reading resumes when the record is gone: the
 trading process replaces the status with its next update, and old events leave through
-retention.
+retention. A snapshot with a missing key counts as malformed, so a missing pending
+count is never read as "no pending orders". Event fields outside the allowlist are
+dropped and never sent, in notifications or in `/logs`.
 
 **Downtime and reconnection.** If Discord cannot be reached, notifications wait in a
 bounded queue (500, including the message being sent and the summaries) and delivery

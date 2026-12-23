@@ -29,7 +29,6 @@ than the last recorded state whenever it cannot be trusted.
 """
 
 from datetime import datetime, timedelta, timezone
-import math
 import re
 
 SCHEMA_VERSION = 1
@@ -183,11 +182,25 @@ def _seconds(value) -> bool:
     return type(value) in (int, float) and 0 <= value <= _MAX_SECONDS
 
 
+def known_fields(event_type, fields) -> dict:
+    """The allowlisted fields of a stored event; none for an unrecognized type. Anything
+    else (a newer or foreign writer, damage) is never passed on to a reader."""
+    return {name: fields[name] for name in EVENT_TYPES.get(event_type, {}) if name in fields}
+
+
+def _required_field(event_type) -> str | None:
+    """The field without which an event would be misread: an order without its operation,
+    or a stop that does not say whether an order outcome is uncertain."""
+    if event_type in ("trading.halted", "lifecycle.stopped"):
+        return "outcome_uncertain"
+    return "operation" if event_type in EVENT_TYPES and event_type.startswith("order.") else None
+
+
 def valid_event(event) -> bool:
     """Whether a decoded stored event has the shape of the schema.
 
-    An event type of a newer writer is accepted when its fields are plain scalars. An
-    order event must name its operation: without it, its outcome would be misread.
+    Unrecognized types and fields do not make it invalid (``known_fields`` removes them),
+    so that an event of a newer writer does not stop an older reader.
     """
     if not isinstance(event, dict):
         return False
@@ -198,25 +211,31 @@ def valid_event(event) -> bool:
             or not isinstance(kind, str) or not _EVENT_TYPE.fullmatch(kind)
             or not isinstance(fields, dict)):
         return False
-    allowed = EVENT_TYPES.get(kind, {})
-    if kind in EVENT_TYPES and kind.startswith("order.") and fields.get("operation") is None:
+    required = _required_field(kind)
+    if required is not None and fields.get(required) is None:
         return False
-    return all(_fits(allowed[name], value) if name in allowed
-               else value is None or _shown(value) or type(value) in (bool, int)
-               or (type(value) is float and math.isfinite(value))
-               for name, value in fields.items())
+    return all(_fits(EVENT_TYPES[kind][name], value)
+               for name, value in known_fields(kind, fields).items())
 
 
 def valid_status(status) -> bool:
     """Whether a decoded stored snapshot (with ``heartbeat_at``) has the shape of the
-    schema. What ``assess`` relies on is required, so that a damaged snapshot is never
-    read as, for example, one without an uncertain order."""
+    schema.
+
+    Every key the writer emits is required: a missing one is damage, while an explicit
+    null is the writer's "none" or "not known". What ``assess`` cannot do without must
+    not be null either. A key added later within this schema version must stay optional
+    here, or the snapshots of earlier runs become unreadable."""
     if not isinstance(status, dict):
         return False
     instance, position, orders = (status.get(name) for name in ("instance", "position", "orders"))
-    signal = status.get("last_signal")
     if not all(isinstance(part, dict) for part in (instance, position, orders)):
         return False
+    if (not {"schema_version", "last_signal"} <= status.keys()
+            or not {"candle_timeframes", "schedule_interval_seconds",
+                    "max_signal_delay_seconds"} <= instance.keys()):
+        return False
+    signal = status["last_signal"]
     if signal is not None and not isinstance(signal, dict):
         return False
     frames = instance.get("candle_timeframes")
@@ -233,7 +252,7 @@ def valid_status(status) -> bool:
         (position, {"side": SIDE, "verified_at": TIME, "owned_positions": INT,
                     "unowned_positions": INT}),
         (orders, {"pending_entries": INT, "pending_exits": INT, "reversal": TEXT}),
-        (signal or {}, {"signal": TEXT, "boundary": TIME, "at": TIME}),
+        *([] if signal is None else [(signal, {"signal": TEXT, "boundary": TIME, "at": TIME})]),
     )
     return (status.get("lifecycle") in LIFECYCLES
             and position.get("state") in ("unverified", "flat", "open", "unknown")
@@ -241,7 +260,7 @@ def valid_status(status) -> bool:
             and _seconds(status.get("heartbeat_interval_seconds"))
             and parse_time(status.get("updated_at")) is not None
             and parse_time(status.get("heartbeat_at")) is not None
-            and all(_fits(kind, part.get(name))
+            and all(name in part and _fits(kind, part[name])
                     for part, kinds in typed for name, kind in kinds.items()))
 
 
@@ -277,9 +296,10 @@ def assess(status, *, now=None, process=None) -> dict:
     ``position``: ``unknown`` unless current (or stopped, as last verified);
     ``unverified`` before the first broker verification of this run;
     ``uncertain`` with an uncertain order outcome; ``changing`` while an order awaits
-    confirmation; ``unknown`` (reason ``position_state_inconsistent``) when the
-    recorded position contradicts its ownership count or phase; otherwise the
-    verified ``flat`` or ``open``.
+    confirmation; ``unknown`` (reason ``pending_orders_unknown``) when a pending count is
+    not recorded, which is never read as zero; ``unknown`` (reason
+    ``position_state_inconsistent``) when the recorded position contradicts its
+    ownership count or phase; otherwise the verified ``flat`` or ``open``.
 
     ``health``: ``healthy`` only for a current, running (or waiting for the market to
     open) instance without halts, uncertainty, pending orders, unowned positions on
@@ -298,6 +318,7 @@ def assess(status, *, now=None, process=None) -> dict:
     age = (now - heartbeat).total_seconds() if heartbeat else None
     orders = status.get("orders") or {}
     position = status.get("position") or {}
+    uncounted = orders.get("pending_entries") is None or orders.get("pending_exits") is None
     pending = (orders.get("pending_entries") or 0) + (orders.get("pending_exits") or 0)
     uncertain = orders.get("outcome_uncertain") is True
 
@@ -319,6 +340,8 @@ def assess(status, *, now=None, process=None) -> dict:
             position_state = "uncertain"
         elif pending:
             position_state = "changing"
+        elif uncounted:
+            position_state = "unknown"
         else:
             # The writer records ``unknown`` for a conflict it detected itself.
             inconsistent = position.get("state") == "unknown" or position_conflict(
@@ -332,6 +355,8 @@ def assess(status, *, now=None, process=None) -> dict:
         reasons.append("order_outcome_uncertain")
     if pending:
         reasons.append("orders_pending_confirmation")
+    if uncounted:
+        reasons.append("pending_orders_unknown")
     if inconsistent:
         reasons.append("position_state_inconsistent")
     if lifecycle == HALTED or status.get("phase") == "halted":

@@ -302,15 +302,21 @@ class Commands:
         events, error = self._events_of(environment, instance_id, limit)
         if error:
             return self._unavailable(environment, instance_id, error)
-        lines = [f"`{entry['id']}` {when(entry['at'])} **{literal(entry['type'])}** "
-                 + " ".join(f"{literal(key)}={literal(value)}"
-                            for key, value in sorted(entry["fields"].items()) if value is not None)
+        lines = [f"`{entry['id']}` {when(entry['at'])} **{event_name(entry['type'])}** "
+                 + " ".join(f"{literal(key)}={literal(value)}" for key, value in sorted(
+                     schema.known_fields(entry["type"], entry["fields"]).items())
+                     if value is not None)
                  for entry in events]
         return render.embed(
             render.title(environment, instance_id, f"last {len(events)} events"),
             "\n".join(lines) or "No events recorded.", severity="info",
             fields=[("Environment", render.environment_text(environment), True)],
             footer=READ_ONLY_NOTE, timestamp=self._clock())
+
+
+def event_name(kind) -> str:
+    """The name of a known event type; an unrecognized one is stored text, not shown."""
+    return literal(kind) if kind in schema.EVENT_TYPES else "unrecognized event type"
 
 
 def order_outcome(entry) -> str:

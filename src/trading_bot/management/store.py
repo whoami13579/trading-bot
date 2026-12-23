@@ -442,7 +442,8 @@ class ManagementReader:
     def events(self, environment, instance_id, *, limit=50, after_id=None) -> list:
         """Up to ``limit`` events, oldest first: the most recent ones, or those after
         ``after_id`` (an event ``id`` from an earlier read). A malformed event among them
-        fails the whole read; a smaller ``limit`` may still read the others."""
+        fails the whole read; a smaller ``limit`` may still read the others. Only
+        allowlisted fields are returned, and none for an unrecognized event type."""
         if type(limit) is not int or not 1 <= limit <= DEFAULT_MAX_EVENTS:
             raise StoreUnavailable("invalid_event_limit")
         if after_id is not None and (type(after_id) is not int or after_id < 0):
@@ -466,4 +467,5 @@ class ManagementReader:
                    "fields": _decode(row[5])} for row in rows]
         if not all(map(schema.valid_event, events)):
             raise StoreUnavailable("store_record_invalid")
-        return events
+        return [{**event, "fields": schema.known_fields(event["type"], event["fields"])}
+                for event in events]

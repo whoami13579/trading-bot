@@ -41,6 +41,10 @@ unless stated.
   malformed one as `store_record_invalid` instead of raising. In `tb-discord` it
   affects only its own instance. Events recorded while the first store listing fails
   are delivered afterwards, with a notice when some may be missing.
+- A status snapshot with a missing key is malformed, and an unknown pending order count
+  makes the position unknown (`pending_orders_unknown`) instead of counting as zero.
+  Readers return only allowlisted event fields, and `tb-discord` shows an unrecognized
+  event type without its name or content.
 
 ### Added: optional management status, events and `tb-manage` (issue #37)
 
