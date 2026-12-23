@@ -5,6 +5,47 @@ unless stated.
 
 ## Unreleased
 
+### Added: optional read-only Discord monitor `tb-discord` (issue #38)
+
+- `tb-discord` is an independent process for a private Discord server, installed
+  with the optional `discord` extra (`uv sync --locked --extra discord`). It reads
+  the management store of strategies run with `--management` and has no broker
+  access, broker credentials or command that changes anything.
+- Seven guild-scoped slash commands: `/status`, `/strategy`, `/signal`,
+  `/positions`, `/market`, `/orders` and `/logs`. Each reply is ephemeral and names
+  the environment, `[DEMO]` or `[LIVE]`. It shows when the data was recorded and
+  whether it is current, stale, stopped or unknown.
+- Notifications go to configurable channels (bot-status, trade-signals, orders,
+  positions, market-status, errors, system-logs, bot-control). Unset channels fall
+  back to bot-status. Repeated warnings are throttled into summaries. Sending is
+  paced per channel and respects rate limits. Discord downtime queues a bounded
+  number of notifications. A reconnection or restart replays no history.
+- Every interaction is authorized against the configured guild, the allowlisted
+  channels and the allowlisted user IDs, deny by default. DMs and other servers are
+  refused. The bot uses no gateway intents and no Administrator permission.
+- Configuration lives in the private, Git-ignored `.env.discord`, separate from the
+  Capital.com `.env`. `.env.discord.example` is the tracked placeholder template.
+- New management events `order.requested` (an order is about to be sent) and
+  `order.not_sent` (the LIVE gate withdrew it). Requested, submitted, confirmed and
+  uncertain outcomes can therefore be told apart. Trading decisions and orders are
+  unchanged.
+- Notification channels are verified to belong to the configured server before
+  anything is sent. Notifications being sent are reserved in the bounded queue,
+  backoff saturates at 60 s, persistent store read failures are reported, and
+  `/market` shows only the current run's market status as current.
+- `tb-check-environment` accepts uninstalled optional extras and reports their
+  state. CI installs all extras. See [Discord monitoring](docs/discord.md).
+- The management store now creates a new database atomically, so a reader never
+  sees one without its tables (a `store_read_failed` race at writer start).
+- Management readers, including `tb-manage`, validate stored records and report a
+  malformed one as `store_record_invalid` instead of raising. In `tb-discord` it
+  affects only its own instance. Events recorded while the first store listing fails
+  are delivered afterwards, with a notice when some may be missing.
+- A status snapshot with a missing key is malformed, and an unknown pending order count
+  makes the position unknown (`pending_orders_unknown`) instead of counting as zero.
+  Readers return only allowlisted event fields, and `tb-discord` shows an unrecognized
+  event type without its name or content.
+
 ### Added: optional management status, events and `tb-manage` (issue #37)
 
 - All five trading strategies accept `--management`, `--management-dir DIR` and

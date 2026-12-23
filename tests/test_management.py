@@ -9,6 +9,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import sqlite3
 import stat
@@ -70,13 +71,21 @@ def status_body(instance=INSTANCE, environment="demo", run_id="run-1", **changes
     now = schema.utc_now()
     body = {"schema_version": 1, "lifecycle": schema.RUNNING, "phase": "flat",
             "instance": {"id": instance, "environment": environment, "run_id": run_id,
-                         "max_signal_delay_seconds": 120},
+                         "strategy": "test", "label": "Test", "symbol": "EURUSD",
+                         "candle_timeframes": ["MINUTE_30"], "schedule_interval_seconds": 1800,
+                         "max_signal_delay_seconds": 120, "read_only": False,
+                         "started_at": schema.iso(now)},
+            "halt_reason": None, "stop_reason": None, "last_signal": None, "last_boundary": None,
             "position": {"state": "flat", "side": None, "unowned_positions": 0},
             "orders": {"pending_entries": 0, "pending_exits": 0, "outcome_uncertain": False},
             "next_boundary": schema.iso(now + timedelta(minutes=1)),
             "updated_at": schema.iso(now), "heartbeat_interval_seconds": 30,
             "heartbeat_at": schema.iso(now)}
     body.update(changes)
+    # As the writer does: every key is present, and null where nothing is known.
+    body["position"] = {"side": None, "verified_at": None, "owned_positions": None,
+                        "unowned_positions": None, **body["position"]}
+    body["orders"] = {"reversal": None, **body["orders"]}
     return body
 
 
@@ -115,6 +124,142 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(len(schema.text("x" * 500)), 80)
         self.assertEqual(schema.instance_id_for("moving-average", "US 500"), "moving-average-us-500")
         self.assertFalse(schema.valid_instance_id("../demo"))
+
+
+class StoredRecordTests(RuntimeDir):
+    """Malformed persisted data becomes one fixed error, never an exception or a value."""
+
+    SECRET = "raw-payload-text"
+
+    def assert_invalid(self, command, **fields):
+        response = ManagementInterface(self.reader()).handle(
+            {"command": command, "instance_id": INSTANCE, **fields})
+        self.assertEqual((response.ok, response.error), (False, "store_record_invalid"))
+        self.assertNotIn(self.SECRET, json.dumps(response.to_dict()))
+
+    def test_malformed_status_is_refused(self):
+        store = self.store()
+        store.write(run_id="run-1", status=status_body())
+        good = status_body()
+        position, orders, instance = good["position"], good["orders"], good["instance"]
+        bodies = ["{" + self.SECRET, "null", "[]", "1", '"x"', "[" * 100000, "", b"\x00\xff"]
+        bodies += [json.dumps({**good, **change}) for change in (
+            {"instance": self.SECRET}, {"instance": []}, {"position": [self.SECRET]},
+            {"orders": None}, {"orders": {**orders, "outcome_uncertain": self.SECRET}},
+            {"orders": {**orders, "pending_entries": "1"}},
+            {"position": {**position, "state": self.SECRET}},
+            {"position": {**position, "unowned_positions": "0"}},
+            {"position": {**position, "side": {}}}, {"lifecycle": [self.SECRET]},
+            {"lifecycle": None}, {"phase": 1}, {"last_signal": self.SECRET},
+            {"last_signal": {"signal": {"a": 1}}}, {"updated_at": "yesterday"},
+            {"next_boundary": 5}, {"heartbeat_interval_seconds": float("inf")},
+            {"heartbeat_interval_seconds": float("nan")}, {"heartbeat_interval_seconds": "30"},
+            {"heartbeat_interval_seconds": 10**400},
+            {"instance": {**instance, "label": {"x": self.SECRET}}},
+            {"instance": {**instance, "candle_timeframes": self.SECRET}},
+            {"instance": {**instance, "max_signal_delay_seconds": 1e300}})]
+        for body in bodies:
+            with self.subTest(body=body[:60]):
+                store._connection.execute("UPDATE status SET body = ?", (body,))
+                self.assert_invalid("get_status")
+        store.write(run_id="run-1", status=good)
+        store._connection.execute("UPDATE status SET heartbeat_at = 'x'")
+        self.assert_invalid("get_status")
+        store.write(run_id="run-1", status=good)
+        self.assertEqual(self.reader().status("demo", INSTANCE)["lifecycle"], "running")
+
+    def test_malformed_events_are_refused(self):
+        store = self.store()
+        store.write(run_id="run-1", status=status_body(), events=[event(1), event(2), event(3)])
+        for column, value in (
+                ("body", "{" + self.SECRET), ("body", "null"), ("body", "[]"),
+                ("body", '{"reason": ["raw-payload-text"]}'), ("body", '{"reason": "Not A Code"}'),
+                ("at", self.SECRET),
+                ("type", "Not a type"), ("type", b"\x01"), ("seq", self.SECRET), ("run_id", ""),
+                ("type", "order.confirmed"),  # No operation: open or closed is unknown.
+                ("type", "trading.halted"), ("type", "lifecycle.stopped")):  # Uncertain or not?
+            with self.subTest(column=column, value=value):
+                original = store._connection.execute(
+                    f"SELECT {column} FROM events WHERE id = 2").fetchone()[0]
+                store._connection.execute(f"UPDATE events SET {column} = ? WHERE id = 2", (value,))
+                self.assert_invalid("get_events")
+                self.assert_invalid("get_events", after_id=1)
+                self.assertEqual(len(self.reader().events("demo", INSTANCE, limit=1)), 1)
+                store._connection.execute(f"UPDATE events SET {column} = ? WHERE id = 2",
+                                          (original,))
+        self.assertEqual(len(self.reader().events("demo", INSTANCE)), 3)
+
+    def test_what_the_writer_produces_is_accepted(self):
+        edge = schema.text("a" * 79 + " b")  # Clipped to a trailing space.
+        self.assertTrue(edge.endswith(" "))
+        store = self.store()
+        store.write(run_id="run-1", status=status_body(last_signal={
+            "signal": edge, "boundary": None, "at": None}), events=[
+            event(1, "signal.changed", signal=edge, previous=None),
+            event(2, "cycle.skipped", reason="Not a code")])  # Stored as unspecified.
+        status, events = self.recorded()
+        self.assertEqual(status["last_signal"]["signal"], edge)
+        self.assertEqual(len(events), 2)
+
+    @staticmethod
+    def written_snapshot(state):
+        """A snapshot built by the real writer around the execution ``state``."""
+        identity = status_body()["instance"]
+        monitor = ExecutionMonitor(ManagementPublisher(lambda: None, run_id="run-1"), identity)
+        monitor.bind(lambda: state)
+        monitor.lifecycle = schema.RUNNING
+        monitor.position = {"state": "flat", "side": None, "verified_at": identity["started_at"],
+                            "unowned_positions": 0}
+        monitor.last_signal = {"signal": "BUY", "boundary": None, "at": None}
+        return monitor.snapshot()
+
+    def test_every_key_the_writer_emits_is_required(self):
+        store = self.store()
+        snapshot = self.written_snapshot({
+            "phase": "flat", "owned_positions": 0, "pending_entries": 1, "pending_exits": 0,
+            "outcome_uncertain": False, "reversal": None})
+        paths = [(key,) for key in snapshot]
+        paths += [(outer, key) for outer, part in snapshot.items() if isinstance(part, dict)
+                  for key in part]
+        self.assertIn(("orders", "pending_entries"), paths)
+        for path in paths:
+            with self.subTest(missing=path):
+                damaged = json.loads(json.dumps(snapshot))
+                part = damaged
+                for key in path[:-1]:
+                    part = part[key]
+                del part[path[-1]]
+                store.write(run_id="run-1", status=snapshot)
+                self.assertEqual(self.reader().status("demo", INSTANCE)["orders"],
+                                 snapshot["orders"])
+                store._connection.execute("UPDATE status SET body = ?", (json.dumps(damaged),))
+                self.assert_invalid("get_status")
+
+    def test_an_unknown_pending_count_is_read_but_never_as_zero(self):
+        snapshot = self.written_snapshot({})  # The writer has no execution state.
+        self.assertIsNone(snapshot["orders"]["pending_entries"])
+        self.store().write(run_id="run-1", status=snapshot)
+        data = ManagementInterface(self.reader()).handle({"command": "get_status"}).data
+        self.assertEqual((data["assessment"]["health"], data["assessment"]["position"]),
+                         ("attention", "unknown"))
+        self.assertIn("pending_orders_unknown", data["assessment"]["reasons"])
+
+    def test_only_allowlisted_event_fields_reach_a_reader(self):
+        self.store().write(run_id="run-1", status=status_body(), events=[
+            {**event(1), "fields": {"reason": "stale_signal", "raw_payload": self.SECRET,
+                                    self.SECRET: {"nested": self.SECRET}}},
+            {**event(2), "type": "newer.event", "fields": {"count": -5, "note": self.SECRET}},
+            event(3)])
+        response = ManagementInterface(self.reader()).handle({"command": "get_events"})
+        self.assertEqual([entry["fields"] for entry in response.data["events"]],
+                         [{"reason": "stale_signal"}, {}, {"reason": "stale_signal"}])
+        self.assertNotIn(self.SECRET, json.dumps(response.to_dict()))
+
+    def test_an_unreadable_directory_is_an_error_not_an_empty_store(self):
+        self.store()
+        with patch("trading_bot.management.store.os.listdir", side_effect=PermissionError("x")):
+            response = ManagementInterface(self.reader()).handle({"command": "list_instances"})
+        self.assertEqual((response.ok, response.error), (False, "store_read_failed"))
 
 
 class AssessmentTests(unittest.TestCase):
@@ -223,6 +368,46 @@ class AssessmentTests(unittest.TestCase):
 
 
 class StoreTests(RuntimeDir):
+    def test_a_new_database_appears_only_once_initialized(self):
+        # Readers must never find a database without its tables (formerly a race in which
+        # a reader saw store_read_failed while the writer was creating the store).
+        from trading_bot.management import store as store_module
+        reader = self.reader()
+        moved = []
+        replace = os.replace
+
+        def checked(source, target):
+            moved.append(Path(target).name)
+            self.assertTrue(Path(source).name.endswith(".sqlite3.init"))
+            self.assertFalse(Path(target).exists())
+            self.assertEqual(reader.instances(), [])  # The temporary file is never listed.
+            self.assertIsNone(reader.status("demo", INSTANCE))
+            self.assertEqual(stat.S_IMODE(os.stat(source).st_mode), 0o600)
+            return replace(source, target)
+
+        with patch.object(store_module.os, "replace", side_effect=checked):
+            self.store()
+        self.assertEqual(moved, [f"{INSTANCE}.sqlite3"])
+        self.assertIsNone(reader.status("demo", INSTANCE))  # Initialized, nothing recorded.
+        self.assertEqual(reader.events("demo", INSTANCE), [])
+        self.assertEqual([entry["instance_id"] for entry in reader.instances()], [INSTANCE])
+        store_module.ManagementStore(self.runtime, "live", INSTANCE).open().close()
+        with patch.object(store_module.os, "replace", side_effect=AssertionError):
+            self.store("live")  # An existing database is opened in place.
+
+    def test_an_interrupted_creation_is_cleaned_up(self):
+        directory = self.runtime / "demo"
+        directory.mkdir(parents=True, mode=0o700)
+        os.chmod(self.runtime, 0o700)
+        leftovers = [directory / f"{INSTANCE}.sqlite3.init",
+                     directory / f"{INSTANCE}.sqlite3.init-journal"]
+        for path in leftovers:
+            path.write_bytes(b"partial")
+        self.assertEqual(self.reader().instances(), [])
+        self.store().write(run_id="run-1", status=status_body())
+        self.assertFalse(any(path.exists() for path in leftovers))
+        self.assertEqual(self.reader().status("demo", INSTANCE)["lifecycle"], "running")
+
     def test_runtime_files_are_private_including_sqlite_sidecars(self):
         store = self.store()
         store.write(run_id="run-1", events=[event(1)], status=status_body(),
@@ -495,9 +680,13 @@ class EngineIntegrationTests(RuntimeDir):
         status, events = self.recorded()
         # Each confirmation is found while waiting for the following boundary.
         self.assertEqual(types(events), [
-            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "signal.changed", "order.submitted",
-            "order.confirmed", "signal.changed", "lifecycle.stopped"])
+            "lifecycle.starting", "lifecycle.running", "signal.changed", "order.requested",
+            "order.submitted", "order.confirmed", "signal.changed", "signal.changed",
+            "order.requested", "order.submitted", "order.confirmed", "signal.changed",
+            "lifecycle.stopped"])
+        self.assertEqual(of_type(events, "order.requested"), [
+            {"operation": "open", "direction": "BUY", "reversal": False},
+            {"operation": "close", "direction": None, "reversal": False}])
         self.assertEqual(of_type(events, "order.submitted")[0], {
             "operation": "open", "direction": "BUY", "reversal": False,
             "awaiting": "broker_confirmation"})
@@ -512,6 +701,29 @@ class EngineIntegrationTests(RuntimeDir):
                          ("stopped", "flat", "flat"))
         self.assertEqual(status["instance"]["environment"], "demo")
         self.assertEqual(len({entry["run_id"] for entry in events}), 1)
+
+    def test_requested_orders_report_withdrawn_and_uncertain_outcomes(self):
+        # The LIVE gate answers (None, None) when the cycle expired during its checks.
+        run = Harness(self, [BUY])
+        run.broker.createPosition = lambda epic, direction, size: (None, None)
+        run.run("--management-dir", str(self.runtime))
+        _, events = self.recorded()
+        self.assertEqual(of_type(events, "order.requested"),
+                         [{"operation": "open", "direction": "BUY", "reversal": False}])
+        self.assertEqual(of_type(events, "order.not_sent"), [
+            {"operation": "open", "direction": "BUY", "reason": "cycle_expired"}])
+        self.assertNotIn("order.submitted", types(events))
+
+        # A request that fails unexpectedly: requested, never submitted, halted uncertain.
+        shutil.rmtree(self.runtime)
+        run = Harness(self, [BUY])
+        run.broker.mutation_error = RuntimeError("connection reset")
+        run.run("--management-dir", str(self.runtime), expect=ExecutionHalted)
+        _, events = self.recorded()
+        self.assertEqual(types(events)[-3:],
+                         ["order.requested", "trading.halted", "lifecycle.stopped"])
+        self.assertIs(of_type(events, "trading.halted")[0]["outcome_uncertain"], True)
+        self.assertNotIn("order.submitted", types(events))
 
     def test_confirmations_between_boundaries_publish_consistent_snapshots(self):
         published = []

@@ -34,6 +34,10 @@ The offline runner blocks socket connections, HTTP sends, and credential loading
 `uv --offline` alone controls package downloads; it does not block application
 network access. Keep `.env` and integration state private and ignored.
 
+The optional read-only Discord monitor needs `uv sync --locked --extra discord` and
+its own private `.env.discord`. Trading, backtesting and the offline checks need
+neither. See [Discord monitoring](docs/discord.md).
+
 ## Strategies
 
 | Strategy | DEMO | LIVE | Backtesting |
@@ -128,6 +132,8 @@ src/trading_bot/
                 indicators, legacy backtest helpers and the strategy registry
   risk/         LIVE execution controls, costs, journals, confirmations, reconciliation
   config/       Credential parsing, endpoint selection, strategy defaults, fixed paths
+  management/   Sanitized status, events, private local store and management interface
+  discord_monitor/  Optional read-only Discord monitor (tb-discord) on that interface
   utils/        Scheduler, terminal colors, network recovery, private report writes
   tools/        Packaged CLI implementations (tb-trade, tb-backtest, diagnostics)
 scripts/        Executable wrappers and legacy module aliases
@@ -159,6 +165,8 @@ template remains in the repository root.
 | LIVE read-only preflight | `uv run tb-live-preflight --REAL` | `uv run scripts/live_preflight.py --REAL`, `trading-bot-live-preflight --REAL` |
 | Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run trading-bot-hma --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
 | Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
+| Local status and events (`--management`), no broker access | `uv run tb-manage status` | — |
+| Read-only Discord monitor, optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` | — |
 
 The account-access commands above are documentation, not part of offline validation.
 
@@ -283,6 +291,7 @@ and [the unified framework, compatibility notes and strategy integration guide](
 - [Migration, compatibility and backtest corrections](docs/refactoring.md)
 - [Shared single-position execution and confirmed reversals](docs/shared-execution.md)
 - [Management status, events and local interface (`tb-manage`)](docs/management.md)
+- [Read-only Discord monitoring and setup guide (`tb-discord`)](docs/discord.md)
 - [Reversal DEMO validation report](docs/reversal-validation-report.md)
 - [Changelog: online behavior changes](CHANGELOG.md)
 

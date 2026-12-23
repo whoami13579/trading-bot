@@ -2,10 +2,10 @@
 
 Issue #37, phase 1. A running strategy can publish a sanitized status snapshot and
 structured events to a private local store. Separate local programs read them
-through one frontend-independent interface. `tb-manage` is the first such reader.
-A Discord service or a dashboard can build on the same interface later, without
-touching the execution engine. Remote control, Discord and the dashboard are
-separate issues.
+through one frontend-independent interface. `tb-manage` is the first such reader,
+and the read-only Discord monitor `tb-discord` ([Discord](discord.md), issue #38) is
+the second. A dashboard can build on the same interface later, without touching the
+execution engine. Remote control and the dashboard are separate issues.
 
 Publishing is **off by default**. Without the options below, a strategy writes no
 management files and starts no thread, and its trading is unchanged.
@@ -25,7 +25,8 @@ management/store.py            ManagementStore -> <runtime>/<env>/<instance>.sql
                                          ^ read-only (mode=ro)
 management/store.py            ManagementReader
 management/interface.py        ControlRequest -> ManagementInterface -> ControlResponse
-tools/manage.py                tb-manage (frontend); later Discord, dashboard
+tools/manage.py                tb-manage (frontend)
+discord_monitor/               tb-discord (read-only Discord frontend); later a dashboard
 ```
 
 The `trading_bot.management` package imports no broker, credential, risk or
@@ -96,6 +97,17 @@ Defaults for the store live in `src/trading_bot/management/`:
   its path (`store_identity_mismatch`), for example a copied file. The status row
   must name the same instance, environment and run. Every event and status carries
   the writing run's random `run_id`.
+- **Validated when read.** Readers check the shape and types of the stored status and
+  of every returned event. Invalid JSON, a missing essential field or a wrongly typed
+  value fails that read with `store_record_invalid`, never with the content or an
+  exception, and is neither repaired nor skipped. Every snapshot key the writer emits
+  is required. A missing key is damage, while an explicit null means "none" or "not
+  known"; an unknown pending count makes the position `unknown` (reason
+  `pending_orders_unknown`), never zero. Order events must name their operation, and
+  `trading.halted` and `lifecycle.stopped` must record `outcome_uncertain`. Readers
+  return only allowlisted event fields, and none for an unrecognized event type. A smaller `limit` can still read the
+  events beside a malformed one. An unreadable runtime directory is
+  `store_read_failed`, not an empty store.
 - **Sanitized content only.** Fields are allowlisted and typed (`schema.py`). Reason
   codes must match `[a-z0-9][a-z0-9_]{0,63}`, otherwise `unspecified`. Display text
   is single-line, printable and at most 80 characters. The schema has no field for
@@ -104,6 +116,12 @@ Defaults for the store live in `src/trading_bot/management/`:
 - **Retention.** Every write, including status-only and heartbeat-only writes (at
   least once per heartbeat interval while a writer runs), removes events older than
   30 days and all but the newest 2000. The status row is replaced by each run.
+- **Atomic creation.** A new database is created complete, under the instance lock:
+  the schema and identity are committed in a temporary `<instance>.sqlite3.init`
+  (owner-only, never listed or read), which then replaces the final path in one
+  rename. A reader therefore finds either no database or an initialized one, never a
+  file without its tables (formerly a `store_read_failed` race). Leftovers of an
+  interrupted creation are removed by the next writer.
 - **Crash safety.** A writer that exits normally returns the database to a
   self-contained rollback journal. After a crash the WAL remains readable, and the
   free lock shows that the process is gone.
@@ -200,7 +218,7 @@ A stored snapshot is never treated as current, healthy or flat by itself.
 | `availability` | `unknown` (no snapshot), `stale` (heartbeat older than 3 intervals, or the writer no longer holds its lock), `stopped` (the run ended) or `current` |
 | `position` | `unknown` unless current or stopped. Otherwise, in this order of precedence: `uncertain` (order outcome uncertain), `changing` (order awaiting confirmation), `unknown` when the recorded position contradicts its ownership count or phase, `unverified`, or the verified `flat` or `open` |
 | `health` | `healthy` only when current, running (or waiting for the market to open) and none of the `reasons` apply. Otherwise `attention`, `stopped` or `unknown` |
-| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
+| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `pending_orders_unknown` (a pending count is not recorded), `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
 
 ## Events
 
@@ -215,6 +233,8 @@ Each event has `id` (store order), `run_id`, `seq` (per run, gaps mean drops), `
 | `signal.changed` | `signal`, `previous`, `boundary` | A calculated signal differs from the previous one |
 | `cycle.skipped` | `reason`, `boundary` | `stale_boundary`, `stale_after_settle_delay`, `order_confirmation_pending`, `stale_signal`, `signal_unavailable` |
 | `cycle.failed` | `boundary` | A cycle failed during wait or evaluation, and the cycle was skipped |
+| `order.requested` | `operation` (`open`/`close`), `direction`, `reversal` | The order request is about to be sent: after the freshness and pending-order checks, inside the order's critical section (a pending shutdown was checked). Its outcome is not known yet. A request that fails unexpectedly ends in `trading.halted` (or `lifecycle.stopped`) with `outcome_uncertain=true` |
+| `order.not_sent` | `operation`, `direction`, `reason` | A requested order was withdrawn before it was sent: `cycle_expired` (the LIVE gate found the cycle expired during its checks) |
 | `order.submitted` | `operation` (`open`/`close`), `direction`, `reversal`, `awaiting` | The broker acknowledged the order (HTTP 200). DEMO: `awaiting=broker_confirmation` |
 | `order.confirmed` | `operation`, `direction`, `confirmed_by` | DEMO: `broker_confirmation` once the confirmation and the position list agree. LIVE: `live_gate`, emitted with the submission because the gate confirms and verifies before it returns |
 | `trading.halted` | `reason`, `phase`, `outcome_uncertain` | A fail-closed stop (`ExecutionHalted`) |
@@ -272,7 +292,9 @@ broker, credential or execution module.
 - **Control commands.** Implement a reserved command in the remote-control issue
   through the engine's existing safe points (for example the `GracefulShutdown`
   path for a stop). Never send an order from a frontend.
-- **New events or fields.** Add them to `schema.EVENT_TYPES` with a fixed type. Bump
+- **New events or fields.** Add them to `schema.EVENT_TYPES` with a fixed type. An older
+  reader drops the ones it does not know. A new snapshot key must be optional in
+  `schema.valid_status` within one schema version. Bump
   `SCHEMA_VERSION` for incompatible snapshot changes and `CONTRACT_VERSION` for
   incompatible request or response changes.
 - **Authoritative market status.** A broker market-status read could later replace
@@ -288,6 +310,6 @@ recovery, schedule-based market status, private content and permissions,
 retention (also without new events), isolation between instances and environments,
 misattribution, stale heartbeats and snapshots whose write failed, crashed writers,
 a full queue, failing, hanging and unavailable stores, consistent snapshots for
-confirmations between boundaries, malformed requests, simulated platforms without
-POSIX facilities, and a separate reader process with network and credential access
+confirmations between boundaries, malformed requests and stored records, simulated
+platforms without POSIX facilities, and a separate reader process with network and credential access
 blocked.

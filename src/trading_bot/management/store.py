@@ -46,6 +46,7 @@ SQLITE_TIMEOUT = 1.0  # Seconds a write or read waits for a database lock.
 DATABASE_SUFFIX = ".sqlite3"
 LOCK_SUFFIX = ".lock"
 SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+INIT_SUFFIX = ".init"  # Temporary name of a database being created; never read.
 # Evaluated without assuming POSIX: importing this module (and so the execution engine)
 # must work where these facilities are missing, such as native Windows.
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", None)
@@ -200,6 +201,14 @@ _TABLES = (
 )
 
 
+def _decode(text):
+    """Stored JSON, or ``store_record_invalid`` without the content or decoder message."""
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError, RecursionError):
+        raise StoreUnavailable("store_record_invalid") from None
+
+
 def _identity(environment, instance_id):
     return {"schema_version": str(schema.SCHEMA_VERSION), "instance_id": instance_id,
             "environment": environment}
@@ -236,6 +245,7 @@ class ManagementStore:
         _private_directory(self.path.parent)
         self._lock.acquire()
         try:
+            self._create_atomically()
             os.close(_private_file(self.path))
             connection = sqlite3.connect(self.path, timeout=self.timeout, isolation_level=None,
                                          check_same_thread=False)
@@ -262,6 +272,43 @@ class ManagementStore:
             raise
         self._connection = connection
         return self
+
+    def _create_atomically(self):
+        """Create a missing database complete, under the instance lock.
+
+        The schema and identity are committed in a private temporary file that readers
+        never list (``<instance>.sqlite3.init``), which then replaces the final path in
+        one rename. A reader therefore finds either no database or an initialized one,
+        never a file without its tables. Leftovers of an interrupted creation are
+        removed first; only the lock holder creates or removes them.
+        """
+        try:
+            os.lstat(self.path)
+            return  # Existing (or not a regular file: refused by _private_file next).
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise StoreUnavailable("runtime_file_unavailable") from None
+        temporary = self.path.with_name(self.path.name + INIT_SUFFIX)
+        for leftover in (temporary, temporary.with_name(temporary.name + "-journal")):
+            try:
+                os.unlink(leftover)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise StoreUnavailable("runtime_file_unavailable") from None
+        os.close(_private_file(temporary))
+        connection = sqlite3.connect(temporary, timeout=self.timeout, isolation_level=None)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            for statement in _TABLES:
+                connection.execute(statement)
+            connection.executemany("INSERT INTO meta (key, value) VALUES (?, ?)",
+                                   _identity(self.environment, self.instance_id).items())
+            connection.execute("COMMIT")
+        finally:
+            connection.close()  # Rollback journal: no sidecar remains after the commit.
+        os.replace(temporary, self.path)
 
     def write(self, *, run_id, events=(), status=None, heartbeat_at=None):
         """One transaction: append events, replace the status or refresh the heartbeat,
@@ -316,7 +363,11 @@ class ManagementStore:
 
 
 class ManagementReader:
-    """Read-only access for separate local processes. No credentials, no broker."""
+    """Read-only access for separate local processes. No credentials, no broker.
+
+    Stored records are validated against the schema when read. A malformed one raises
+    ``store_record_invalid``: it is neither returned, repaired nor skipped.
+    """
 
     def __init__(self, runtime_dir=None, *, timeout=SQLITE_TIMEOUT):
         self.runtime_dir = Path(runtime_dir) if runtime_dir is not None else default_runtime_dir()
@@ -327,10 +378,16 @@ class ManagementReader:
         found = []
         for environment in schema.ENVIRONMENTS:
             directory = self.runtime_dir / environment
-            if not directory.is_dir():
+            try:
+                names = sorted(os.listdir(directory))
+            except (FileNotFoundError, NotADirectoryError):
                 continue
-            for path in sorted(directory.glob(f"*{DATABASE_SUFFIX}")):
-                instance_id = path.name[:-len(DATABASE_SUFFIX)]
+            except OSError:  # Unreadable is not the same as empty.
+                raise StoreUnavailable("store_read_failed") from None
+            for name in names:
+                if not name.endswith(DATABASE_SUFFIX):
+                    continue
+                instance_id = name[:-len(DATABASE_SUFFIX)]
                 if schema.valid_instance_id(instance_id):
                     found.append({"environment": environment, "instance_id": instance_id,
                                   "process": self.process(environment, instance_id)})
@@ -341,12 +398,12 @@ class ManagementReader:
 
     def _connect(self, environment, instance_id):
         path = database_path(self.runtime_dir, environment, instance_id)
-        if not path.is_file():
-            return None
         try:
+            if not path.is_file():
+                return None
             connection = sqlite3.connect(f"file:{quote(str(path.resolve()))}?mode=ro", uri=True,
                                          timeout=self.timeout)
-        except sqlite3.Error:
+        except (OSError, sqlite3.Error):
             raise StoreUnavailable("store_read_failed") from None
         try:
             _check_meta(connection, environment, instance_id)
@@ -371,17 +428,22 @@ class ManagementReader:
                 raise StoreUnavailable("store_read_failed") from None
         if row is None:
             return None
-        body = json.loads(row[2])
-        instance = body.get("instance") or {}
+        body = _decode(row[2])
+        if isinstance(body, dict):
+            body["heartbeat_at"] = row[1]
+        if not schema.valid_status(body):
+            raise StoreUnavailable("store_record_invalid")
+        instance = body["instance"]
         if (instance.get("id") != instance_id or instance.get("environment") != environment
                 or instance.get("run_id") != row[0]):
             raise StoreUnavailable("store_identity_mismatch")
-        body["heartbeat_at"] = row[1]
         return body
 
     def events(self, environment, instance_id, *, limit=50, after_id=None) -> list:
         """Up to ``limit`` events, oldest first: the most recent ones, or those after
-        ``after_id`` (an event ``id`` from an earlier read)."""
+        ``after_id`` (an event ``id`` from an earlier read). A malformed event among them
+        fails the whole read; a smaller ``limit`` may still read the others. Only
+        allowlisted fields are returned, and none for an unrecognized event type."""
         if type(limit) is not int or not 1 <= limit <= DEFAULT_MAX_EVENTS:
             raise StoreUnavailable("invalid_event_limit")
         if after_id is not None and (type(after_id) is not int or after_id < 0):
@@ -401,5 +463,9 @@ class ManagementReader:
                         "ORDER BY id LIMIT ?", (after_id, limit)).fetchall()
             except sqlite3.Error:
                 raise StoreUnavailable("store_read_failed") from None
-        return [{"id": row[0], "run_id": row[1], "seq": row[2], "at": row[3], "type": row[4],
-                 "fields": json.loads(row[5])} for row in rows]
+        events = [{"id": row[0], "run_id": row[1], "seq": row[2], "at": row[3], "type": row[4],
+                   "fields": _decode(row[5])} for row in rows]
+        if not all(map(schema.valid_event, events)):
+            raise StoreUnavailable("store_record_invalid")
+        return [{**event, "fields": schema.known_fields(event["type"], event["fields"])}
+                for event in events]
