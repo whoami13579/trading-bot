@@ -97,6 +97,12 @@ Defaults for the store live in `src/trading_bot/management/`:
   its path (`store_identity_mismatch`), for example a copied file. The status row
   must name the same instance, environment and run. Every event and status carries
   the writing run's random `run_id`.
+- **Validated when read.** Readers check the shape and types of the stored status and
+  of every returned event. Invalid JSON, a missing essential field or a wrongly typed
+  value fails that read with `store_record_invalid`, never with the content or an
+  exception, and is neither repaired nor skipped. A smaller `limit` can still read the
+  events beside a malformed one. An unreadable runtime directory is
+  `store_read_failed`, not an empty store.
 - **Sanitized content only.** Fields are allowlisted and typed (`schema.py`). Reason
   codes must match `[a-z0-9][a-z0-9_]{0,63}`, otherwise `unspecified`. Display text
   is single-line, printable and at most 80 characters. The schema has no field for
@@ -297,6 +303,6 @@ recovery, schedule-based market status, private content and permissions,
 retention (also without new events), isolation between instances and environments,
 misattribution, stale heartbeats and snapshots whose write failed, crashed writers,
 a full queue, failing, hanging and unavailable stores, consistent snapshots for
-confirmations between boundaries, malformed requests, simulated platforms without
-POSIX facilities, and a separate reader process with network and credential access
+confirmations between boundaries, malformed requests and stored records, simulated
+platforms without POSIX facilities, and a separate reader process with network and credential access
 blocked.

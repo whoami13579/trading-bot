@@ -21,12 +21,15 @@ its window into one summary. ``Outbox`` bounds what waits for delivery.
 
 from collections import Counter, deque
 from dataclasses import dataclass
+import logging
 
 from trading_bot.discord_monitor import render
 from trading_bot.discord_monitor.commands import order_outcome
 from trading_bot.discord_monitor.render import literal, when
 from trading_bot.management import schema
 from trading_bot.management.interface import Command, ControlRequest
+
+_LOGGER = logging.getLogger(__name__)
 
 DEFAULT_THROTTLE_WINDOW = 300.0  # Seconds a repeated warning is aggregated.
 DEFAULT_PAGE = 100  # Events read per instance and poll.
@@ -297,11 +300,18 @@ class EventFeed:
     or repeated across transient failures. ``READ_FAILURE_THRESHOLD`` consecutive
     failed polls of an instance (or of the store listing) post one "monitoring
     unavailable" warning, and the next successful poll posts "monitoring restored".
+    Each instance is polled on its own: a failure of one, also an unexpected one, never
+    stops the others or discards their notifications.
+
+    Malformed records (``store_record_invalid``): the sound events before one are
+    delivered, then the cursor stays in front of it and the instance is reported as
+    unavailable. It is never skipped; reading resumes when the record is gone.
 
     Start: an instance recorded when the service starts is read from after its newest
-    event. If that first read fails, the later initialization delivers the events
-    recorded since the service started (one page at most) and posts a gap notice when
-    more may exist, instead of silently skipping or replaying unlimited history.
+    event. If the first store listing or the first read of the instance fails, the
+    later initialization delivers the events recorded since the service started (one
+    page at most) and posts a gap notice when more may exist, instead of silently
+    skipping or replaying unlimited history.
     """
 
     def __init__(self, interface, *, environments=schema.ENVIRONMENTS, page=DEFAULT_PAGE,
@@ -312,8 +322,9 @@ class EventFeed:
         self._clock = clock
         self.cursors = {}  # (environment, instance_id) -> last event id handled.
         self._alerts = {}  # (environment, instance_id) -> alert reasons last seen.
-        self.started = False
-        self.started_at = None
+        self.started = False  # A store listing succeeded and the online notice was posted.
+        self.started_at = None  # The first poll, successful or not.
+        self._delayed = False  # This poll is not the first one.
         self._at_start = set()  # Instances recorded when the service started.
         self._failures = {}  # target or STORE -> consecutive failed polls.
         self._unreadable = {}  # target or STORE -> reported error code.
@@ -326,7 +337,20 @@ class EventFeed:
             return None, response.error
         return response.data, None
 
+    def _read_events(self, target, limit, **fields):
+        """(events, limit used, error). A page with a malformed event is read again in
+        smaller pages, down to one event, to reach the sound ones next to it."""
+        while True:
+            page, error = self._handle(Command.GET_EVENTS, environment=target[0],
+                                       instance_id=target[1], limit=limit, **fields)
+            if error != "store_record_invalid" or limit == 1:
+                return (page["events"] if page else []), limit, error
+            limit //= 2
+
     def poll(self) -> list:
+        # Only the very first poll may start after the newest event: whatever made it
+        # fail, events may have been recorded since.
+        self._delayed = self.started_at is not None
         if self.started_at is None:
             self.started_at = self._clock()
         listing, error = self._handle(Command.LIST_INSTANCES)
@@ -339,7 +363,7 @@ class EventFeed:
             self._at_start = set(targets)
         overview = []
         for target in targets:
-            notes.extend(self._poll_instance(target, overview))
+            notes.extend(self._poll_isolated(target, overview))
         for target in set(self.cursors) | set(self._failures) - {STORE}:
             if target not in targets:  # Removed from the store.
                 self.cursors.pop(target, None)
@@ -350,6 +374,28 @@ class EventFeed:
             self.started = True
             notes.insert(0, self._online(overview))
         return notes
+
+    def _poll_isolated(self, target, overview):
+        """``_poll_instance``, with an unexpected error counted as a failed read of this
+        instance only. Its cursor and alerts are restored: nothing it read is lost."""
+        saved = [(state, target in state, state.get(target))
+                 for state in (self.cursors, self._alerts)]
+        shown = len(overview)
+        try:
+            return self._poll_instance(target, overview)
+        except Exception as error:
+            if target not in self._failures:  # Once per outage; the type only.
+                _LOGGER.warning("Discord monitor could not process an instance error=%s; "
+                                "retrying", type(error).__name__)
+            for state, present, value in saved:
+                if present:
+                    state[target] = value
+                else:
+                    state.pop(target, None)
+            del overview[shown:]
+            if not self.started:
+                overview.append((target, None, None))
+            return self._read_failed(target, "record_processing_failed")
 
     def _poll_instance(self, target, overview):
         environment, instance_id = target
@@ -375,23 +421,19 @@ class EventFeed:
             notes.extend(initial)
         else:
             self.cursors.setdefault(target, 0)  # New since the service started: all of it.
-            page, error = self._handle(Command.GET_EVENTS, environment=environment,
-                                       instance_id=instance_id, limit=self.page,
-                                       after_id=self.cursors[target])
+            events, _, error = self._read_events(target, self.page,
+                                                 after_id=self.cursors[target])
+            if error is None and not events and self.cursors[target]:
+                newest, _, error = self._read_events(target, 1)
+                if error is None and (not newest or newest[-1]["id"] < self.cursors[target]):
+                    self.cursors[target] = 0  # The store was recreated; read it from its start.
             if error is not None:
                 return [*self._status_changes(target, status["assessment"], label),
                         *self._read_failed(target, error)]
-            events = page["events"]
             notes.extend(classify(environment, instance_id, event, label=label)
                          for event in events)
             if events:
                 self.cursors[target] = events[-1]["id"]
-            elif self.cursors[target]:
-                newest, error = self._handle(Command.GET_EVENTS, environment=environment,
-                                             instance_id=instance_id, limit=1)
-                if error is None and (not newest["events"]
-                                      or newest["events"][-1]["id"] < self.cursors[target]):
-                    self.cursors[target] = 0  # The store was recreated; read it from its start.
         notes.extend(self._status_changes(target, status["assessment"], label))
         notes.extend(self._read_ok(target))
         return [note for note in notes if note is not None]
@@ -399,23 +441,20 @@ class EventFeed:
     def _initialize(self, target, label):
         """Set the cursor of an instance recorded at start; (notifications, error)."""
         environment, instance_id = target
-        delayed = self.started  # The first read at start failed.
-        latest, error = self._handle(Command.GET_EVENTS, environment=environment,
-                                     instance_id=instance_id, limit=self.page if delayed else 1)
+        events, limit, error = self._read_events(target, self.page if self._delayed else 1)
         if error is not None:
             return [], error
-        events = latest["events"]
         self.cursors[target] = events[-1]["id"] if events else 0
-        if not delayed:
+        if not self._delayed:
             return [], None
         since = [event for event in events
                  if (schema.parse_time(event["at"]) or self.started_at) >= self.started_at]
         notes = [classify(environment, instance_id, event, label=label) for event in since]
-        if since and len(events) == self.page and since[0] is events[0]:
+        if since and len(events) == limit and since[0] is events[0]:
             notes.insert(0, Notification(("errors",), _embed(
                 environment, instance_id, "events may be missing", severity="warning",
-                description=f"The first reads of this instance failed. Only the last "
-                            f"{self.page} events are shown; earlier events since the monitor "
+                description="The first reads failed. Only the last "
+                            f"{len(events)} events are shown; earlier events since the monitor "
                             "started may be missing. Use /logs.", at=self._clock(),
                 footer=label), "warning"))
         return notes, None

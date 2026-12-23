@@ -577,6 +577,142 @@ class NotificationTests(StoreCase):
                                   "[DEMO] hma-eurusd · signal S4", "[DEMO] hma-eurusd · signal S5",
                                   "[DEMO] hma-eurusd · signal S6"])
 
+    def test_events_during_a_failed_initial_listing_are_delivered_not_skipped(self):
+        self.record(event(1, "signal.changed", signal="OLD", previous="x"))
+        flaky = FlakyInterface(self.interface(), fail={"list_instances"})
+        feed = EventFeed(flaky, clock=lambda: self.now)
+        self.assertEqual(feed.poll(), [])
+        self.record(event(2, "order.confirmed", at=NOW + timedelta(minutes=1), operation="open",
+                          direction="BUY", confirmed_by="broker_confirmation"))
+        self.assertEqual(feed.poll(), [])
+        flaky.fail.clear()
+        titles = [note.embed["title"] for note in feed.poll()]
+        self.assertEqual(titles, ["Discord monitor online (read-only)",
+                                  "[DEMO] hma-eurusd · CONFIRMED open BUY (by broker\\_confirmation)"])
+        self.assertEqual(feed.poll(), [])  # Once; the old signal is never replayed.
+
+    def test_a_truncated_recovery_after_a_failed_listing_reports_a_gap(self):
+        self.record(event(1, "signal.changed", signal="OLD", previous="x"))
+        flaky = FlakyInterface(self.interface(), fail={"list_instances"})
+        feed = EventFeed(flaky, page=3, clock=lambda: self.now)
+        feed.poll()
+        self.record(*[event(i, "signal.changed", at=NOW + timedelta(minutes=1), signal=f"S{i}",
+                            previous="x") for i in range(2, 7)])
+        flaky.fail.clear()
+        titles = [note.embed["title"] for note in feed.poll()]
+        self.assertEqual(titles, ["Discord monitor online (read-only)",
+                                  "[DEMO] hma-eurusd · events may be missing",
+                                  "[DEMO] hma-eurusd · signal S4", "[DEMO] hma-eurusd · signal S5",
+                                  "[DEMO] hma-eurusd · signal S6"])
+        self.assertEqual(feed.poll(), [])
+
+    def damage(self, table, body, instance="bad", where=""):
+        """Overwrite a stored JSON body, as disk damage or a foreign writer would."""
+        self.writer(instance=instance)._connection.execute(
+            f"UPDATE {table} SET body = ? {where}", (body,))
+
+    def test_a_malformed_status_does_not_affect_other_instances(self):
+        secret = "raw-payload-text"
+        for body in ('{"' + secret, f'["{secret}"]', "null", '{"instance": "' + secret + '"}'):
+            with self.subTest(body=body):
+                self.record(event(1, "lifecycle.running"), instance="bad")
+                self.record(event(1, "lifecycle.running"), instance="good")
+                feed = EventFeed(self.interface(), clock=lambda: self.now)
+                feed.poll()
+                self.damage("status", body)
+                shown = []
+                for seq in range(2, 6):
+                    self.record(event(seq, "signal.changed", signal=f"S{seq}", previous="x"),
+                                instance="good")
+                    shown.append(feed.poll())
+                self.assertEqual([[note.embed["title"] for note in notes] for notes in shown], [
+                    ["[DEMO] good · signal S2"], ["[DEMO] good · signal S3"],
+                    ["[DEMO] bad · monitoring unavailable", "[DEMO] good · signal S4"],
+                    ["[DEMO] good · signal S5"]])
+                self.assertIn("store_record_invalid", shown[2][0].embed["description"])
+                for name in ("status", "strategy", "signal", "positions", "market", "orders"):
+                    bad, good = self.commands().run(name).embeds
+                    self.assertIn("status unavailable", bad["title"])
+                    self.assertIn("UNKNOWN", bad["description"])
+                    self.assertIn("good", good["title"])
+                    self.assertNotIn("unavailable", good["title"])
+                    self.assertNotIn(secret, text_of([bad]))
+                self.record(event(2, "signal.changed", signal="BACK", previous="x"), instance="bad")
+                self.assertEqual([note.embed["title"] for note in feed.poll()],
+                                 ["[DEMO] bad · signal BACK", "[DEMO] bad · monitoring restored"])
+                self.assertEqual(feed.poll(), [])
+
+    def test_a_malformed_event_is_never_skipped_and_only_pauses_its_instance(self):
+        for instance in ("bad", "good"):
+            self.record(event(1, "lifecycle.running"), instance=instance)
+        feed = EventFeed(self.interface(), clock=lambda: self.now)
+        feed.poll()
+        self.record(*[event(seq, "signal.changed", signal=f"S{seq}", previous="x")
+                      for seq in range(2, 6)], instance="bad")
+        self.record(event(2, "signal.changed", signal="G2", previous="x"), instance="good")
+        original = json.dumps({"signal": "S4", "previous": "x", "boundary": None})
+        self.damage("events", '{"signal": ["raw-payload-text"]}', where="WHERE seq = 4")
+        titles = []
+        for _ in range(8):
+            titles += [note.embed["title"] for note in feed.poll()]
+        # The sound events before the malformed one, then one warning; nothing after it.
+        self.assertEqual(titles, ["[DEMO] bad · signal S2", "[DEMO] good · signal G2",
+                                  "[DEMO] bad · signal S3", "[DEMO] bad · monitoring unavailable"])
+        for name in ("market", "orders", "logs"):
+            embed = self.commands().run(name, instance="bad").embeds[0]
+            self.assertIn("store_record_invalid", embed["description"])
+            self.assertNotIn("raw-payload-text", text_of([embed]))
+        self.damage("events", original, where="WHERE seq = 4")
+        self.assertEqual([note.embed["title"] for note in feed.poll()],
+                         ["[DEMO] bad · signal S4", "[DEMO] bad · signal S5",
+                          "[DEMO] bad · monitoring restored"])
+        self.assertEqual(feed.poll(), [])
+
+    def test_a_malformed_old_event_at_start_does_not_hide_later_ones(self):
+        self.record(event(1, "lifecycle.running"), instance="bad")
+        self.damage("events", "{")
+        feed = EventFeed(self.interface(), clock=lambda: self.now)
+        self.assertIn("status unreadable now: UNKNOWN", feed.poll()[0].embed["description"])
+        self.record(event(2, "signal.changed", at=NOW + timedelta(minutes=1), signal="NEW",
+                          previous="x"), instance="bad")
+        self.assertEqual([note.embed["title"] for note in feed.poll()],
+                         ["[DEMO] bad · events may be missing", "[DEMO] bad · signal NEW"])
+        self.assertEqual(feed.poll(), [])
+
+    def test_a_malformed_recreated_store_is_not_reported_as_readable(self):
+        self.record(*[event(i, "lifecycle.running") for i in range(1, 6)], instance="bad")
+        feed = EventFeed(self.interface(), clock=lambda: self.now)
+        feed.poll()
+        self.stop_writer(instance="bad")
+        shutil.rmtree(self.runtime)
+        self.record(event(1, "lifecycle.starting", read_only=False), instance="bad")
+        self.damage("events", "{")
+        titles = [note.embed["title"] for _ in range(4) for note in feed.poll()]
+        self.assertEqual(titles, ["[DEMO] bad · monitoring unavailable"])
+
+    def test_an_unexpected_processing_error_is_isolated_and_loses_no_event(self):
+        for instance in ("bad", "good"):
+            self.record(event(1, "lifecycle.running"), instance=instance)
+        feed = EventFeed(self.interface(), clock=lambda: self.now)
+        feed.poll()
+        for instance in ("bad", "good"):
+            self.record(event(2, "signal.changed", signal="S2", previous="x"), instance=instance)
+
+        def failing(environment, instance_id, entry, **options):
+            if instance_id == "bad":
+                raise RuntimeError("raw-payload-text")
+            return classify(environment, instance_id, entry, **options)
+
+        with patch("trading_bot.discord_monitor.notifications.classify", failing), \
+                self.assertLogs("trading_bot.discord_monitor.notifications", "WARNING") as logs:
+            notes = [note for _ in range(3) for note in feed.poll()]
+        self.assertEqual([note.embed["title"] for note in notes],
+                         ["[DEMO] good · signal S2", "[DEMO] bad · monitoring unavailable"])
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("raw-payload-text", logs.output[0] + text_of([n.embed for n in notes]))
+        self.assertEqual([note.embed["title"] for note in feed.poll()],
+                         ["[DEMO] bad · signal S2", "[DEMO] bad · monitoring restored"])
+
 
 class FlakyInterface:
     """A management interface whose listed commands fail with store_read_failed."""

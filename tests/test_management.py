@@ -118,6 +118,87 @@ class SchemaTests(unittest.TestCase):
         self.assertFalse(schema.valid_instance_id("../demo"))
 
 
+class StoredRecordTests(RuntimeDir):
+    """Malformed persisted data becomes one fixed error, never an exception or a value."""
+
+    SECRET = "raw-payload-text"
+
+    def assert_invalid(self, command, **fields):
+        response = ManagementInterface(self.reader()).handle(
+            {"command": command, "instance_id": INSTANCE, **fields})
+        self.assertEqual((response.ok, response.error), (False, "store_record_invalid"))
+        self.assertNotIn(self.SECRET, json.dumps(response.to_dict()))
+
+    def test_malformed_status_is_refused(self):
+        store = self.store()
+        store.write(run_id="run-1", status=status_body())
+        good = status_body()
+        position, orders, instance = good["position"], good["orders"], good["instance"]
+        bodies = ["{" + self.SECRET, "null", "[]", "1", '"x"', "[" * 100000, "", b"\x00\xff"]
+        bodies += [json.dumps({**good, **change}) for change in (
+            {"instance": self.SECRET}, {"instance": []}, {"position": [self.SECRET]},
+            {"orders": None}, {"orders": {**orders, "outcome_uncertain": self.SECRET}},
+            {"orders": {**orders, "pending_entries": "1"}},
+            {"position": {**position, "state": self.SECRET}},
+            {"position": {**position, "unowned_positions": "0"}},
+            {"position": {**position, "side": {}}}, {"lifecycle": [self.SECRET]},
+            {"lifecycle": None}, {"phase": 1}, {"last_signal": self.SECRET},
+            {"last_signal": {"signal": {"a": 1}}}, {"updated_at": "yesterday"},
+            {"next_boundary": 5}, {"heartbeat_interval_seconds": float("inf")},
+            {"heartbeat_interval_seconds": float("nan")}, {"heartbeat_interval_seconds": "30"},
+            {"heartbeat_interval_seconds": 10**400},
+            {"instance": {**instance, "label": {"x": self.SECRET}}},
+            {"instance": {**instance, "candle_timeframes": self.SECRET}},
+            {"instance": {**instance, "max_signal_delay_seconds": 1e300}})]
+        for body in bodies:
+            with self.subTest(body=body[:60]):
+                store._connection.execute("UPDATE status SET body = ?", (body,))
+                self.assert_invalid("get_status")
+        store.write(run_id="run-1", status=good)
+        store._connection.execute("UPDATE status SET heartbeat_at = 'x'")
+        self.assert_invalid("get_status")
+        store.write(run_id="run-1", status=good)
+        self.assertEqual(self.reader().status("demo", INSTANCE)["lifecycle"], "running")
+
+    def test_malformed_events_are_refused(self):
+        store = self.store()
+        store.write(run_id="run-1", status=status_body(), events=[event(1), event(2), event(3)])
+        for column, value in (
+                ("body", "{" + self.SECRET), ("body", "null"), ("body", "[]"),
+                ("body", '{"reason": ["raw-payload-text"]}'), ("body", '{"reason": "Not A Code"}'),
+                ("body", '{"extra": {"x": 1}}'), ("body", '{"extra": NaN}'), ("at", self.SECRET),
+                ("type", "Not a type"), ("type", b"\x01"), ("seq", self.SECRET), ("run_id", ""),
+                ("type", "order.confirmed")):  # No operation: open or closed is unknown.
+            with self.subTest(column=column, value=value):
+                original = store._connection.execute(
+                    f"SELECT {column} FROM events WHERE id = 2").fetchone()[0]
+                store._connection.execute(f"UPDATE events SET {column} = ? WHERE id = 2", (value,))
+                self.assert_invalid("get_events")
+                self.assert_invalid("get_events", after_id=1)
+                self.assertEqual(len(self.reader().events("demo", INSTANCE, limit=1)), 1)
+                store._connection.execute(f"UPDATE events SET {column} = ? WHERE id = 2",
+                                          (original,))
+        self.assertEqual(len(self.reader().events("demo", INSTANCE)), 3)
+
+    def test_what_the_writer_produces_is_accepted(self):
+        edge = schema.text("a" * 79 + " b")  # Clipped to a trailing space.
+        self.assertTrue(edge.endswith(" "))
+        store = self.store()
+        store.write(run_id="run-1", status=status_body(last_signal={"signal": edge}), events=[
+            event(1, "signal.changed", signal=edge, previous=None),
+            event(2, "cycle.skipped", reason="Not a code"),  # Stored as unspecified.
+            {**event(3), "type": "newer.event", "fields": {"count": -5, "ratio": 0.5, "on": True}}])
+        status, events = self.recorded()
+        self.assertEqual(status["last_signal"]["signal"], edge)
+        self.assertEqual(len(events), 3)
+
+    def test_an_unreadable_directory_is_an_error_not_an_empty_store(self):
+        self.store()
+        with patch("trading_bot.management.store.os.listdir", side_effect=PermissionError("x")):
+            response = ManagementInterface(self.reader()).handle({"command": "list_instances"})
+        self.assertEqual((response.ok, response.error), (False, "store_read_failed"))
+
+
 class AssessmentTests(unittest.TestCase):
     def assess(self, body, **options):
         return schema.assess(body, **options)

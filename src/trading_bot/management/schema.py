@@ -29,6 +29,7 @@ than the last recorded state whenever it cannot be trusted.
 """
 
 from datetime import datetime, timedelta, timezone
+import math
 import re
 
 SCHEMA_VERSION = 1
@@ -159,6 +160,91 @@ def event_fields(event_type, fields) -> dict:
             if name in fields}
 
 
+# --- stored records ---------------------------------------------------------
+
+_EVENT_TYPE = re.compile(r"[a-z0-9][a-z0-9_.]{0,63}")
+_MAX_SECONDS = 1e9  # Bound of stored intervals; also refuses NaN and infinity.
+
+
+def _shown(value, limit=_TEXT_LIMIT) -> bool:
+    return isinstance(value, str) and len(value) <= limit and value.isprintable()
+
+
+def _fits(kind, value) -> bool:
+    """Whether a stored value is one the writer can have produced for ``kind``."""
+    if value is None:
+        return True
+    if kind == TEXT:
+        return _shown(value)
+    return field(kind, value) == value
+
+
+def _seconds(value) -> bool:
+    return type(value) in (int, float) and 0 <= value <= _MAX_SECONDS
+
+
+def valid_event(event) -> bool:
+    """Whether a decoded stored event has the shape of the schema.
+
+    An event type of a newer writer is accepted when its fields are plain scalars. An
+    order event must name its operation: without it, its outcome would be misread.
+    """
+    if not isinstance(event, dict):
+        return False
+    kind, fields = event.get("type"), event.get("fields")
+    if (type(event.get("id")) is not int or type(event.get("seq")) is not int
+            or not event.get("run_id") or not _shown(event["run_id"])
+            or parse_time(event.get("at")) is None
+            or not isinstance(kind, str) or not _EVENT_TYPE.fullmatch(kind)
+            or not isinstance(fields, dict)):
+        return False
+    allowed = EVENT_TYPES.get(kind, {})
+    if kind in EVENT_TYPES and kind.startswith("order.") and fields.get("operation") is None:
+        return False
+    return all(_fits(allowed[name], value) if name in allowed
+               else value is None or _shown(value) or type(value) in (bool, int)
+               or (type(value) is float and math.isfinite(value))
+               for name, value in fields.items())
+
+
+def valid_status(status) -> bool:
+    """Whether a decoded stored snapshot (with ``heartbeat_at``) has the shape of the
+    schema. What ``assess`` relies on is required, so that a damaged snapshot is never
+    read as, for example, one without an uncertain order."""
+    if not isinstance(status, dict):
+        return False
+    instance, position, orders = (status.get(name) for name in ("instance", "position", "orders"))
+    signal = status.get("last_signal")
+    if not all(isinstance(part, dict) for part in (instance, position, orders)):
+        return False
+    if signal is not None and not isinstance(signal, dict):
+        return False
+    frames = instance.get("candle_timeframes")
+    if frames is not None and not (isinstance(frames, list) and all(map(_shown, frames))):
+        return False
+    if any(value is not None and not _seconds(value) for value in (
+            instance.get("schedule_interval_seconds"), instance.get("max_signal_delay_seconds"))):
+        return False
+    typed = (
+        (instance, {"id": TEXT, "environment": TEXT, "run_id": TEXT, "strategy": CODE,
+                    "label": TEXT, "symbol": TEXT, "read_only": BOOL, "started_at": TIME}),
+        (status, {"phase": PHASE, "halt_reason": CODE, "stop_reason": CODE,
+                  "last_boundary": TIME, "next_boundary": TIME}),
+        (position, {"side": SIDE, "verified_at": TIME, "owned_positions": INT,
+                    "unowned_positions": INT}),
+        (orders, {"pending_entries": INT, "pending_exits": INT, "reversal": TEXT}),
+        (signal or {}, {"signal": TEXT, "boundary": TIME, "at": TIME}),
+    )
+    return (status.get("lifecycle") in LIFECYCLES
+            and position.get("state") in ("unverified", "flat", "open", "unknown")
+            and type(orders.get("outcome_uncertain")) is bool
+            and _seconds(status.get("heartbeat_interval_seconds"))
+            and parse_time(status.get("updated_at")) is not None
+            and parse_time(status.get("heartbeat_at")) is not None
+            and all(_fits(kind, part.get(name))
+                    for part, kinds in typed for name, kind in kinds.items()))
+
+
 # --- assessment -------------------------------------------------------------
 
 HEARTBEAT_STALE_FACTOR = 3  # Missing heartbeats before a snapshot is stale.
@@ -260,7 +346,7 @@ def assess(status, *, now=None, process=None) -> dict:
     delay = instance.get("max_signal_delay_seconds")
     if (availability == "current" and lifecycle == RUNNING and next_boundary is not None
             and isinstance(delay, (int, float))
-            and now > next_boundary + timedelta(seconds=delay + BOUNDARY_GRACE_SECONDS)):
+            and now - next_boundary > timedelta(seconds=delay + BOUNDARY_GRACE_SECONDS)):
         reasons.append("boundary_overdue")
 
     if availability == "stopped":

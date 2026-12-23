@@ -188,10 +188,21 @@ out short limits itself; limits over 30 s are returned to the monitor.
 transient. Three consecutive failed polls of an instance (or of the store listing)
 post "monitoring unavailable", and nothing about it is shown as current; the next
 successful poll posts "monitoring restored". An instance recorded when `tb-discord`
-starts is read from after its newest event. If that first read fails, the later
-start delivers the events recorded since `tb-discord` started (at most 100), with an
-"events may be missing" notice when there may be more, instead of silently skipping
-them or replaying the whole history.
+starts is read from after its newest event. If the first store listing or the first
+read of the instance fails, the later start delivers the events recorded since
+`tb-discord` started (at most 100), with an "events may be missing" notice when
+there may be more, instead of silently skipping them or replaying the whole history.
+
+**Malformed records.** Stored status and events are validated when read. A damaged
+one is reported as `store_record_invalid`, without its content, and affects only its
+instance: other instances keep their notifications, and commands show the damaged one
+as UNKNOWN. After a malformed status, new events of that instance wait until the
+status is readable. The events before a malformed event are delivered, and the
+monitor then stays in front of it instead of skipping it, so **later events of that
+instance, including orders, are not posted** while "monitoring unavailable" stands.
+Check that instance on Capital.com. Reading resumes when the record is gone: the
+trading process replaces the status with its next update, and old events leave through
+retention.
 
 **Downtime and reconnection.** If Discord cannot be reached, notifications wait in a
 bounded queue (500, including the message being sent and the summaries) and delivery
@@ -252,7 +263,8 @@ crash detection, routing and fallback, pacing, rate limits, downtime, backoff,
 refused messages, outage summaries and a full queue. It also covers a send that is
 blocked while polls overfill the queue (accepted, refused and failed outcomes), more
 than 1024 consecutive delivery failures, persistent status and event read failures,
-events recorded during a failed first read, a previous run's market status, and the
+events recorded during a failed first listing or read, malformed status and events
+of one instance beside a healthy one, a previous run's market status, and the
 verification of notification channels (other guild, DM, forum, unfetchable). It also checks that a
 publishing trading process is unaffected while Discord fails, that the monitor
 never writes the store, and import isolation.

@@ -37,6 +37,10 @@ unless stated.
   state. CI installs all extras. See [Discord monitoring](docs/discord.md).
 - The management store now creates a new database atomically, so a reader never
   sees one without its tables (a `store_read_failed` race at writer start).
+- Management readers, including `tb-manage`, validate stored records and report a
+  malformed one as `store_record_invalid` instead of raising. In `tb-discord` it
+  affects only its own instance. Events recorded while the first store listing fails
+  are delivered afterwards, with a notice when some may be missing.
 
 ### Added: optional management status, events and `tb-manage` (issue #37)
 
