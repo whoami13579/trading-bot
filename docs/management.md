@@ -218,7 +218,7 @@ A stored snapshot is never treated as current, healthy or flat by itself.
 | `availability` | `unknown` (no snapshot), `stale` (heartbeat older than 3 intervals, or the writer no longer holds its lock), `stopped` (the run ended) or `current` |
 | `position` | `unknown` unless current or stopped. Otherwise, in this order of precedence: `uncertain` (order outcome uncertain), `changing` (order awaiting confirmation), `unknown` when the recorded position contradicts its ownership count or phase, `unverified`, or the verified `flat` or `open` |
 | `health` | `healthy` only when current, running (or waiting for the market to open) and none of the `reasons` apply. Otherwise `attention`, `stopped` or `unknown` |
-| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
+| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `pending_orders_unknown` (a pending count is not recorded), `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
 
 ## Events
 
