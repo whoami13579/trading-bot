@@ -14,6 +14,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_execution_assumptions import LiveGateCase
 from test_network_recovery import Broker, FakeClock, assert_redacted, broker_patches
 from trading_bot.strategies import ema_hma, hma, registry

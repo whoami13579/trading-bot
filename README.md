@@ -165,7 +165,7 @@ template remains in the repository root.
 | LIVE read-only preflight | `uv run tb-live-preflight --REAL` | `uv run scripts/live_preflight.py --REAL`, `trading-bot-live-preflight --REAL` |
 | Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run trading-bot-hma --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
 | Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
-| Local status and events (`--management`), no broker access | `uv run tb-manage status` | — |
+| Local status and events (published by default; `--no-management` disables), no broker access | `uv run tb-manage status` | — |
 | Read-only Discord monitor, optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` | — |
 
 The account-access commands above are documentation, not part of offline validation.

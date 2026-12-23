@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_strategy_backtests import (
     PIP, TUESDAY, FakeBroker, FakeProvider, StopLoop, broker_payload, candle, consecutive,
     forming_after, forming_aggregate, sequential_targets, session_series, thirty, walk,

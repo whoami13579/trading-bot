@@ -5,6 +5,21 @@ unless stated.
 
 ## Unreleased
 
+### Changed: management publishing is on by default (issue #43)
+
+- Every online strategy run (`tb-trade` and the `trading-bot-*` commands; DEMO, LIVE
+  and `--read-only`) now publishes its sanitized status and events to the private
+  local store, as `--management` did. `tb-manage` and a separately running
+  `tb-discord` see it without extra options. Discord stays optional.
+- New `--no-management` records nothing for that run. It is refused with
+  `--management`, `--management-dir` or `--instance-id`. Existing `--management`
+  commands are unchanged.
+- Concurrent runs of one strategy, symbol and environment share the default instance
+  ID: the second trades but is not monitored, with a warning. Give each its own
+  `--instance-id`.
+- Trading decisions, orders, LIVE gates and shutdown are unchanged. Backtests keep no
+  store. See [management](docs/management.md).
+
 ### Added: optional read-only Discord monitor `tb-discord` (issue #38)
 
 - `tb-discord` is an independent process for a private Discord server, installed
@@ -62,7 +77,7 @@ unless stated.
 - One writer per instance and environment, owner-only files and Git-ignored
   `/.runtime/`. Retention is bounded (2000 events, 30 days). Deal IDs, references,
   account data and exception text are never stored.
-- Off by default. Publishing is non-blocking and bounded. A storage failure only
+- Off by default (on since issue #43). Publishing is non-blocking and bounded. A storage failure only
   disables publishing; trading is unchanged. See [management](docs/management.md).
 
 ### Added: opt-in candle settle delay (issue #17)

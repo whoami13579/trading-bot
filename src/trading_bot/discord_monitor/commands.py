@@ -113,7 +113,8 @@ class Commands:
             return [], render.embed(
                 "No matching instance recorded", "Status is UNKNOWN: no trading bot of the "
                 f"monitored environments ({', '.join(self.environments)}) has recorded status "
-                "in this management store. Strategies publish only with `--management`.",
+                "in this management store. Strategies publish by default, except with "
+                "`--no-management`.",
                 severity="unknown", footer=READ_ONLY_NOTE, timestamp=self._clock())
         return targets, None
 

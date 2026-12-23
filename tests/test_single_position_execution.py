@@ -14,6 +14,8 @@ import signal
 import unittest
 from unittest.mock import patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from trading_bot.api.client import TradingApi
 from trading_bot.api.models import TradingPosition
 from trading_bot.api.network_errors import TradingUnavailable

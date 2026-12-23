@@ -15,6 +15,8 @@ import logging
 import unittest
 from unittest.mock import patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_network_recovery import Broker, FakeClock, assert_redacted, broker_patches
 from test_strategy_backtests import (
     TUESDAY, FakeBroker, StopLoop, consecutive, forming_after, forming_aggregate, thirty, walk,

@@ -285,13 +285,16 @@ class ExecutionMonitor(Monitor):
 
 
 def management_enabled(args) -> bool:
-    return (getattr(args, "management", False) is True
-            or getattr(args, "management_dir", None) is not None
-            or getattr(args, "instance_id", None) is not None)
+    """On unless ``--no-management``: None means that neither switch was given.
+
+    Arguments without the option (not from ``add_management_arguments``) publish nothing.
+    """
+    management = getattr(args, "management", False)
+    return management is None or management is True
 
 
 def monitor_for(strategy, args, *, live, schedule_interval) -> Monitor:
-    """The configured observer for one execution; ``Monitor()`` unless enabled.
+    """The configured observer for one execution; ``Monitor()`` when disabled.
 
     A failure to build it disables publishing (with a warning) instead of trading.
     """

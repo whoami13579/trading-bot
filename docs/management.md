@@ -7,8 +7,10 @@ and the read-only Discord monitor `tb-discord` ([Discord](discord.md), issue #38
 the second. A dashboard can build on the same interface later, without touching the
 execution engine. Remote control and the dashboard are separate issues.
 
-Publishing is **off by default**. Without the options below, a strategy writes no
-management files and starts no thread, and its trading is unchanged.
+Publishing is **on by default** for every online run of the order-capable strategies:
+DEMO, LIVE and `--read-only` (issue #43). It needs no Discord, extra dependency or
+configuration, and trading is the same with or without it. With `--no-management` a
+strategy writes no management files and starts no thread.
 
 ## Architecture
 
@@ -37,27 +39,41 @@ the `PendingOrders` confirmation callback, the `NetworkSupervisor` pause and res
 reconciliation, stale-signal checks, DEMO/LIVE boundaries and risk gates are
 unchanged.
 
-## Enabling publishing
+## Publishing options
 
 Every order-capable strategy (`tb-trade --strategy KEY` and the `trading-bot-*`
 commands) accepts:
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `--management` | off | Publish to the default runtime directory |
-| `--management-dir DIR` | `$XDG_STATE_HOME/trading-bot/management`, else `~/.local/state/trading-bot/management` | Implies `--management`. Relative paths are resolved against the current directory |
-| `--instance-id ID` | `STRATEGY-SYMBOL`, such as `hma-eurusd` | Implies `--management`. 1-64 characters: lower-case letters, digits, `-`, `_`. Must be unique per environment on the machine |
+| `--management` | on | Explicit form of the default, kept for existing commands |
+| `--no-management` | off | Record nothing for this run: no directory, lock or database is created or changed |
+| `--management-dir DIR` | `$XDG_STATE_HOME/trading-bot/management`, else `~/.local/state/trading-bot/management` | Store location. Relative paths are resolved against the current directory |
+| `--instance-id ID` | `STRATEGY-SYMBOL`, such as `hma-eurusd` | Name in the store. 1-64 characters: lower-case letters, digits, `-`, `_`. Must be unique per environment on the machine |
 
 ```bash
-uv run tb-trade --strategy hma --management
+uv run tb-trade --strategy hma                          # publishes as hma-eurusd
+uv run tb-trade --strategy hma --no-management          # records nothing
 uv run tb-trade --strategy hma --time-frame MINUTE_5 --instance-id hma-m5
 uv run tb-manage list
 uv run tb-manage status --instance hma-m5
 uv run tb-manage events --instance hma-m5 --limit 20
 ```
 
-`tb-backtest` and `trading-bot-hma --backtest` refuse these options. `--read-only`
-runs may publish their lifecycle and skipped or failed cycles.
+`--no-management` cannot be combined with `--management`, `--management-dir` or
+`--instance-id`, in any order. The command exits with status 2 before
+authentication and records nothing. `--management` combines freely with the other two.
+
+`tb-backtest` and `trading-bot-hma --backtest` refuse all four options and never
+create a store. `--read-only` runs publish their lifecycle and skipped or failed
+cycles.
+
+Two concurrent runs of one strategy, symbol and environment, for example hma on two
+timeframes, share the default instance ID. The second keeps trading but is **not
+monitored**: it logs `Management publishing disabled reason=instance_in_use`. Give
+each its own `--instance-id`. A `--read-only` diagnostic also counts as such a run, and
+its status replaces the previous run's in the store. Use `--no-management` or another
+`--instance-id` to keep diagnostics apart.
 
 Defaults for the store live in `src/trading_bot/management/`:
 
@@ -159,7 +175,8 @@ import and trading runs normally. Publishing is refused with one warning,
 runtime files are created. There is no fallback without symlink protection or the
 writer lock. `tb-manage` still reads an existing store there, and process state is
 `unknown`. This is tested by simulating the missing facilities. No native Windows
-interpreter has run it.
+interpreter has run it. The warning appears on every default run there;
+`--no-management` avoids it.
 
 ## Status snapshot (schema version 1)
 
@@ -311,5 +328,11 @@ retention (also without new events), isolation between instances and environment
 misattribution, stale heartbeats and snapshots whose write failed, crashed writers,
 a full queue, failing, hanging and unavailable stores, consistent snapshots for
 confirmations between boundaries, malformed requests and stored records, simulated
-platforms without POSIX facilities, and a separate reader process with network and credential access
+platforms without POSIX facilities, default, explicit and disabled publishing through
+every strategy entry point, conflicting options, and a separate reader process with network and credential access
 blocked.
+
+Because strategies publish by default, tests must not reach the user's own store.
+`tb-check-offline` points `XDG_STATE_HOME` to a temporary directory for the whole suite.
+Test modules that run strategies also import `tests/isolated_state.py`, which does the
+same when a module runs directly.

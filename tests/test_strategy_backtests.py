@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 import reference_indicators as ref
 from trading_bot.backtesting import cli, runner
 from trading_bot.backtesting.adapters import ADAPTERS

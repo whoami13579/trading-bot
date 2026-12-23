@@ -60,7 +60,7 @@ decisions still differ
 | `tb-demo-roundtrip` | DEMO BUY/close then SELL/close integration test | **Order-capable** unless `--read-only` |
 | `tb-live-preflight` | LIVE read-only preflight (`--REAL`) | LIVE reads; order test needs extra flags and typed confirmation |
 | `tb-ping` | Repeating session keep-alive/ping service | Authenticated reads, no orders |
-| `tb-manage` | Status and events of strategies run with `--management` ([management](management.md)) | None: reads the private local store only |
+| `tb-manage` | Status and events that strategies publish by default ([management](management.md)) | None: reads the private local store only |
 | `tb-discord` | Read-only Discord monitor: seven slash commands and notifications ([Discord](discord.md)). Needs the `discord` extra and `.env.discord` | None: reads the private local store; connects only to Discord |
 
 Run each with `uv run` from the checkout, for example `uv run tb-trade --help`.
@@ -100,6 +100,7 @@ uv run tb-trade --strategy hma --REAL                           # LIVE (real mon
 uv run tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_5
 uv run tb-trade --strategy hma --time-frame MINUTE --verbose
 uv run tb-trade --strategy hma --no-color                       # plain text on a terminal
+uv run tb-trade --strategy hma --no-management                  # no local status or events
 uv run tb-trade --strategy ema-hma --long_period 100 --time_frame MINUTE_15
 uv run tb-trade --strategy hma --read-only --cycles 1           # DEMO diagnostics, no orders
 uv run tb-trade --strategy sma --read-only --cycles 2           # the same for any strategy
@@ -138,7 +139,8 @@ Rules:
 | `--size` | `100` | Finite positive size |
 | `--verbose` | off | Show candle, indicator, position, decision and scheduling diagnostics |
 | `--no-color` | off | Plain terminal output; see [terminal colors](#terminal-colors) |
-| `--management`, `--management-dir DIR`, `--instance-id ID` | off | Publish sanitized status and events to a private local store for `tb-manage`; see [management](management.md) |
+| `--management`, `--no-management` | on | Publish sanitized status and events to a private local store for `tb-manage` and `tb-discord`; `--no-management` records nothing. See [management](management.md) |
+| `--management-dir DIR`, `--instance-id ID` | per user, `STRATEGY-SYMBOL` | Store location and instance name; refused with `--no-management` |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |

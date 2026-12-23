@@ -219,7 +219,7 @@ class SinglePositionExecution:
         self.shutdown = GracefulShutdown()
         self.ownership = Ownership()
         interval = schedule_interval_seconds(strategy.schedule)
-        # Optional status and event publishing (docs/management.md). Isolated: it never
+        # Status and event publishing (docs/management.md), on by default. Isolated: it never
         # changes a decision, an order, a confirmation, recovery or shutdown.
         self.monitor = monitor_for(strategy, args, live=self.live, schedule_interval=interval)
         # Held here, not by a client, so unconfirmed DEMO orders survive client replacement.
