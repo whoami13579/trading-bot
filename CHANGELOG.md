@@ -17,6 +17,9 @@ unless stated.
 - Concurrent runs of one strategy, symbol and environment share the default instance
   ID: the second trades but is not monitored, with a warning. Give each its own
   `--instance-id`.
+- `--read-only` runs publish under their own default instance ID, such as
+  `hma-eurusd-readonly`, so a diagnostic never replaces the status or events of a
+  trading run. An explicit `--instance-id` is used unchanged.
 - Trading decisions, orders, LIVE gates and shutdown are unchanged. Backtests keep no
   store. See [management](docs/management.md).
 

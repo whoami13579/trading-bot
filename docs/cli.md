@@ -140,7 +140,7 @@ Rules:
 | `--verbose` | off | Show candle, indicator, position, decision and scheduling diagnostics |
 | `--no-color` | off | Plain terminal output; see [terminal colors](#terminal-colors) |
 | `--management`, `--no-management` | on | Publish sanitized status and events to a private local store for `tb-manage` and `tb-discord`; `--no-management` records nothing. See [management](management.md) |
-| `--management-dir DIR`, `--instance-id ID` | per user, `STRATEGY-SYMBOL` | Store location and instance name; refused with `--no-management` |
+| `--management-dir DIR`, `--instance-id ID` | per user, `STRATEGY-SYMBOL` (`…-readonly` with `--read-only`) | Store location and instance name; refused with `--no-management` |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |

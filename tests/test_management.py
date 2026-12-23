@@ -131,6 +131,16 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(len(schema.text("x" * 500)), 80)
         self.assertEqual(schema.instance_id_for("moving-average", "US 500"), "moving-average-us-500")
         self.assertFalse(schema.valid_instance_id("../demo"))
+        self.assertEqual(schema.instance_id_for("hma", "EURUSD", read_only=True),
+                         "hma-eurusd-readonly")
+        for symbol in ("X" * 100, "X" * 50 + "--" + "Y" * 50, "€"):  # Long or without a usable name.
+            with self.subTest(symbol=symbol):
+                trading = schema.instance_id_for("moving-average", symbol)
+                diagnostic = schema.instance_id_for("moving-average", symbol, read_only=True)
+                self.assertTrue(schema.valid_instance_id(trading))
+                self.assertTrue(schema.valid_instance_id(diagnostic))
+                self.assertTrue(diagnostic.endswith("-readonly"))
+                self.assertNotEqual(diagnostic, trading)
 
 
 class StoredRecordTests(RuntimeDir):
@@ -720,6 +730,44 @@ class EngineIntegrationTests(RuntimeDir):
         Harness(self, [BUY, FLAT]).run("--no-management")
         self.assertEqual(contents(), before)
 
+    def test_a_read_only_diagnostic_never_replaces_a_halted_trading_record(self):
+        """PR #44 review: the unresolved-order warning of a halted run must survive."""
+        self.default_store()
+        trading = Harness(self, [BUY])
+        trading.broker.mutation_error = RuntimeError("connection reset")
+        trading.run(expect=ExecutionHalted)
+        halted, events = self.recorded()
+        self.assertEqual(halted["lifecycle"], "halted")
+        self.assertIs(halted["orders"]["outcome_uncertain"], True)
+        self.assertEqual(schema.assess(halted)["position"], "uncertain")
+
+        diagnostic = Harness(self, [None, None])
+        diagnostic.run("--read-only")
+        self.assertEqual(self.recorded(), (halted, events))
+        status, own_events = self.recorded(instance=f"{INSTANCE}-readonly")
+        self.assertEqual((status["lifecycle"], status["instance"]["read_only"]), ("stopped", True))
+        self.assertEqual(types(own_events)[0], "lifecycle.starting")
+        self.assertNotEqual(status["instance"]["run_id"], halted["instance"]["run_id"])
+
+    def test_concurrent_trading_and_read_only_runs_both_publish(self):
+        self.default_store()
+        holder = self.store(instance=f"{INSTANCE}-readonly")  # A diagnostic in progress.
+        run = Harness(self, [BUY])
+        run.run()
+        self.assertNotIn("Management publishing disabled", run.output)
+        self.assertEqual(self.recorded()[0]["lifecycle"], "stopped")
+        holder.close()
+        self.store()  # A trading run in progress.
+        diagnostic = Harness(self, [None])
+        diagnostic.run("--read-only")
+        self.assertNotIn("Management publishing disabled", diagnostic.output)
+        self.assertIs(self.recorded(instance=f"{INSTANCE}-readonly")[0]["instance"]["read_only"], True)
+
+    def test_an_explicit_instance_id_is_used_unchanged_for_read_only_runs(self):
+        self.default_store()
+        Harness(self, [None]).run("--read-only", "--instance-id", "diagnostic")
+        self.assertEqual([entry["instance_id"] for entry in self.reader().instances()], ["diagnostic"])
+
     def test_default_publishing_failures_never_change_trading(self):
         baseline = Harness(self, [BUY, HOLD, FLAT, BUY])
         baseline.run("--no-management")
@@ -1129,7 +1177,8 @@ class EntryPointTests(RuntimeDir):
                                                       (("--read-only",), "demo", True)):
                     with self.subTest(key=key, legacy=legacy, flags=flags):
                         self.start(key, *flags, legacy=legacy)
-                        status, events = self.recorded(environment, f"{key}-eurusd")
+                        instance = f"{key}-eurusd" + ("-readonly" if read_only else "")
+                        status, events = self.recorded(environment, instance)
                         self.assertEqual(types(events), ["lifecycle.starting", "lifecycle.stopped"])
                         self.assertEqual(status["instance"]["strategy"], key.replace("-", "_"))
                         self.assertIs(status["instance"]["read_only"], read_only)

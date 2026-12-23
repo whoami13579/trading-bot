@@ -49,7 +49,7 @@ commands) accepts:
 | `--management` | on | Explicit form of the default, kept for existing commands |
 | `--no-management` | off | Record nothing for this run: no directory, lock or database is created or changed |
 | `--management-dir DIR` | `$XDG_STATE_HOME/trading-bot/management`, else `~/.local/state/trading-bot/management` | Store location. Relative paths are resolved against the current directory |
-| `--instance-id ID` | `STRATEGY-SYMBOL`, such as `hma-eurusd` | Name in the store. 1-64 characters: lower-case letters, digits, `-`, `_`. Must be unique per environment on the machine |
+| `--instance-id ID` | `STRATEGY-SYMBOL`, such as `hma-eurusd`; `STRATEGY-SYMBOL-readonly` with `--read-only` | Name in the store. 1-64 characters: lower-case letters, digits, `-`, `_`. Must be unique per environment on the machine |
 
 ```bash
 uv run tb-trade --strategy hma                          # publishes as hma-eurusd
@@ -71,9 +71,14 @@ cycles.
 Two concurrent runs of one strategy, symbol and environment, for example hma on two
 timeframes, share the default instance ID. The second keeps trading but is **not
 monitored**: it logs `Management publishing disabled reason=instance_in_use`. Give
-each its own `--instance-id`. A `--read-only` diagnostic also counts as such a run, and
-its status replaces the previous run's in the store. Use `--no-management` or another
-`--instance-id` to keep diagnostics apart.
+each its own `--instance-id`.
+
+A `--read-only` diagnostic never verifies positions or orders. It therefore has its own
+default instance ID, such as `hma-eurusd-readonly`. It cannot replace the status or
+events of the trading instance, for example a halt with an uncertain order, and the two
+can run at the same time. An explicit `--instance-id` is used exactly as given: do not
+reuse a trading instance's ID for a diagnostic. Once both are recorded, `tb-manage status`
+and `events` need `--instance`.
 
 Defaults for the store live in `src/trading_bot/management/`:
 

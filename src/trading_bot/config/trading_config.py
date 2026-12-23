@@ -171,7 +171,8 @@ def add_management_arguments(parser):
                        help="Private runtime directory of the store")
     group.add_argument("--instance-id", type=_instance_id, metavar="ID",
                        help="Instance name in the store, unique per environment "
-                            "(default: STRATEGY-SYMBOL, such as hma-eurusd)")
+                            "(default: STRATEGY-SYMBOL, such as hma-eurusd, with "
+                            "-readonly appended for --read-only runs)")
 
 
 def _absolute_path(value):
