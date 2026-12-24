@@ -13,7 +13,7 @@ money by this change. See the [DEMO validation plan](demo-validation-plan.md).
 ## Architecture
 
 ```text
-tb-trade --strategy KEY            (tools/trade.py: selection only, no broker code)
+tb-trade [--strategy KEY]          (tools/trade.py: selection only, no broker code)
     |
 strategies/registry.py             (capabilities; resolves the strategy main())
     |

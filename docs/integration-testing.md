@@ -10,7 +10,7 @@
 | LIVE read-only | `uv run tb-live-preflight --REAL` | Authenticated LIVE preflight, no orders |
 | Historical simulation | `uv run tb-backtest --strategy NAME` (all seven strategies) | Public Dukascopy/Yahoo history or a local snapshot only; no broker access or orders |
 | Legacy history diagnostic | `uv run python -m trading_bot.tools.history_probe` | Authenticated read-only broker history, then legacy quote simulation |
-| DEMO order execution | `uv run test.py` (one BUY 100 EURUSD, left open); `uv run tb-demo-roundtrip`; `uv run tb-trade --strategy NAME` without `--REAL` | Orders; separate authorization required during maintenance |
+| DEMO order execution | `uv run test.py` (one BUY 100 EURUSD, left open); `uv run tb-demo-roundtrip`; `uv run tb-trade` (HMA) or `uv run tb-trade --strategy NAME`, without `--REAL` or `--read-only` | Orders; separate authorization required during maintenance |
 | LIVE order execution | `tb-trade --strategy NAME --REAL`; `tb-demo-roundtrip --REAL`; explicit legacy LIVE execution flags below | Real-money orders subject to existing gates; never run during refactoring |
 
 Each `tb-*` command has an original equivalent that still works: the

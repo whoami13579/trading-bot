@@ -3,11 +3,13 @@
 Two commands cover strategy use:
 
 - `tb-trade` runs order-capable strategies against Capital.com: **DEMO by
-  default**, LIVE only with `--REAL` or `--real`.
+  default**, LIVE only with an explicit `--strategy` and `--REAL` or `--real`.
+  **With no arguments it starts HMA on DEMO and can place orders.**
 - `tb-backtest` runs historical simulations: no broker access, no credentials,
   no orders.
 
-Both select a strategy with `--strategy`. Strategy code lives only in
+Both select a strategy with `--strategy`; only `tb-trade` has a default (`hma`, DEMO
+only). Strategy code lives only in
 `src/trading_bot/strategies/`. Both commands read one registry
 (`src/trading_bot/strategies/registry.py`) for which strategy supports which
 mode.
@@ -49,6 +51,7 @@ decisions still differ
 
 | Command | Purpose | Account access / orders |
 | --- | --- | --- |
+| `tb-trade` | HMA on DEMO, same as `tb-trade --strategy hma` | **Order-capable** (DEMO) |
 | `tb-trade --strategy NAME` | Unified DEMO/LIVE strategy runner | **Order-capable** (DEMO by default) |
 | `tb-trade --strategy NAME --REAL` | Same strategy on LIVE | **Real-money orders**, behind the LIVE gate |
 | `tb-trade --strategy NAME --read-only` | DEMO session/history diagnostics of any order-capable strategy | DEMO reads, no orders (the client refuses mutations) |
@@ -86,16 +89,20 @@ Discord. `tb-discord` options: `--config FILE` (default `.env.discord` in the ch
 SECONDS` (default 5, 1-3600) and `--check-config`. It exits with status 2 for a
 configuration error or a missing `discord` extra.
 
-Any rejected `tb-trade` command exits with status 2 before it imports a strategy
-or broker module. That covers a missing, unknown, repeated or backtest-only
-strategy, an unsupported mode, a backtesting option, or a foreign environment
-selector. `tb-backtest` refuses `--REAL`, `--real`, `--account`, LIVE risk
+`tb-trade` itself rejects an unknown, repeated or backtest-only strategy, LIVE without
+`--strategy`, an unsupported mode, a backtesting option, or a foreign environment
+selector. It exits with status 2 before it imports a strategy or broker module. The
+strategy's parser rejects other invalid arguments with status 2 before broker
+authentication. `tb-backtest` refuses `--REAL`, `--real`, `--account`, LIVE risk
 limits, scheduling and read-only options with status 2, before any data access.
 
 ### `tb-trade`
 
 ```bash
-uv run tb-trade --strategy hma                                  # DEMO
+uv run tb-trade                                                 # HMA on DEMO, places orders
+uv run tb-trade --time-frame MINUTE_5                           # HMA on DEMO, 5-minute candles
+uv run tb-trade --read-only --cycles 1                          # HMA DEMO diagnostics, no orders
+uv run tb-trade --strategy hma                                  # DEMO, same as uv run tb-trade
 uv run tb-trade --strategy hma --REAL                           # LIVE (real money)
 uv run tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_5
 uv run tb-trade --strategy hma --time-frame MINUTE --verbose
@@ -108,12 +115,16 @@ uv run tb-trade --strategy sma --read-only --cycles 2           # the same for a
 
 Rules:
 
-- `--strategy` is required and may appear only once (`--strategy=hma` also works).
-- **DEMO is the default.** LIVE requires exactly `--REAL` or `--real`; abbreviations,
+- Without `--strategy`, `tb-trade` runs `hma` on DEMO with HMA's existing defaults
+  (`MINUTE_30`, HMA 16). `--strategy` may appear only once (`--strategy=hma` also
+  works). `tb-trade --help` shows the general help; for HMA's options use
+  `tb-trade --strategy hma --help`.
+- **DEMO is the default.** LIVE requires an explicit `--strategy` and exactly `--REAL`
+  or `--real`; `tb-trade --REAL` alone is refused. Abbreviations,
   `--REAL=…`, `--live`, `--demo` and `--environment` are refused.
 - Every other argument goes, unchanged, to the strategy's own parser. That parser
   applies its defaults and validation, and rejects unknown options with status 2.
-  `tb-trade` never drops an argument or adds a default.
+  `tb-trade` never drops an argument, and the strategy is the only default it adds.
 - The strategy's existing `main()` runs exactly once. `tb-trade` runs the same
   authentication, account verification, LIVE preflight, risk limits, journals,
   confirmation, reconciliation, network recovery and shutdown code as the

@@ -5,6 +5,19 @@ unless stated.
 
 ## Unreleased
 
+### Changed: `tb-trade` runs HMA on DEMO by default (issue #36)
+
+- **`uv run tb-trade` with no arguments now starts an order-capable DEMO strategy.** It
+  previously exited with an error. It is the same as `tb-trade --strategy hma`, with
+  HMA's existing defaults (`MINUTE_30`, HMA 16). Options without `--strategy` go to HMA:
+  `tb-trade --time-frame MINUTE_5`, or `tb-trade --read-only --cycles 1` for
+  diagnostics without orders.
+- LIVE still requires an explicit strategy: `tb-trade --REAL` and `--real` without
+  `--strategy` are refused before any strategy or broker code loads. LIVE gates are
+  unchanged.
+- `tb-trade --help` and `--list-strategies` stay offline. Explicit strategies, the
+  `trading-bot-*` commands and `tb-backtest` are unchanged.
+
 ### Changed: management publishing is on by default (issue #43)
 
 - Every online strategy run (`tb-trade` and the `trading-bot-*` commands; DEMO, LIVE

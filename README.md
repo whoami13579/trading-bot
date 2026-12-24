@@ -9,11 +9,13 @@ Strategies run in three separate ways:
 | Mode | Command | Broker access | Orders |
 | --- | --- | --- | --- |
 | Historical backtesting | `uv run tb-backtest --strategy NAME` | None; public market data or a local snapshot | Simulated only |
-| DEMO trading (default) | `uv run tb-trade --strategy NAME` | Capital.com DEMO | **Real DEMO orders** |
+| DEMO trading (default) | `uv run tb-trade` (HMA) or `uv run tb-trade --strategy NAME` | Capital.com DEMO | **Real DEMO orders** |
 | LIVE trading | `uv run tb-trade --strategy NAME --REAL` | Capital.com LIVE | **Real-money orders**, behind the LIVE gate |
 | DEMO order test | `uv run test.py` | Capital.com DEMO only | **One real DEMO order** (BUY 100 EURUSD), left open |
 
-DEMO is the default; LIVE always requires explicit `--REAL` or `--real`.
+DEMO is the default; LIVE always requires an explicit `--strategy` and `--REAL` or
+`--real`. **`uv run tb-trade` with no arguments starts HMA on DEMO and can place
+orders**; add `--read-only` for diagnostics without orders.
 **`tb-trade`, `test.py` and the roundtrip tools can submit orders. They are not
 offline tests.** No account connection is needed for installation, automated
 tests, `--help` or `--list-strategies`.
@@ -110,13 +112,18 @@ is plain text. `--no-color` or the `NO_COLOR` environment variable turns colors
 off, with or without `--verbose`; see [terminal colors](docs/cli.md#terminal-colors).
 
 ```bash
-uv run tb-trade --strategy hma                       # DEMO
+uv run tb-trade                                      # HMA on DEMO, places orders
+uv run tb-trade --time-frame MINUTE_5                # HMA on DEMO, 5-minute candles
+uv run tb-trade --read-only --cycles 1               # HMA DEMO diagnostics, no orders
+uv run tb-trade --strategy ema-hma                   # another strategy on DEMO
 uv run tb-trade --strategy hma --REAL                # LIVE, real money
 uv run tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_5
 uv run tb-backtest --strategy grid --grid-lookback 100 --grid-intervals 20
 ```
 
-`tb-trade` passes every other argument, unchanged, to the selected strategy's
+Without `--strategy`, `tb-trade` runs HMA with its usual defaults (HMA 16,
+`MINUTE_30`), exactly as `--strategy hma` does. `--REAL` without `--strategy` is
+refused. `tb-trade` passes every other argument, unchanged, to the selected strategy's
 existing parser. It then runs that strategy's existing authentication, LIVE
 preflight, risk limits and network recovery, and refuses backtesting options.
 `tb-backtest` refuses `--REAL`, account, risk-limit and scheduling options.
@@ -158,7 +165,7 @@ template remains in the repository root.
 | Offline suite | `uv run tb-check-offline` | `uv run scripts/check_offline.py`, `trading-bot-check-offline`, `uv run scripts/test_offline.py` |
 | Environment check | `uv run tb-check-environment` | `uv run scripts/check_environment.py`, `trading-bot-check-environment` |
 | Strategy list / help | `uv run tb-trade --list-strategies`, `uv run tb-trade --strategy hma --help` | `uv run trading-bot-hma --help` |
-| DEMO strategy | `uv run tb-trade --strategy hma` | `uv run trading-bot-hma` |
+| DEMO strategy | `uv run tb-trade` (same as `uv run tb-trade --strategy hma`) | `uv run trading-bot-hma` |
 | LIVE strategy | `uv run tb-trade --strategy hma --REAL` | `uv run trading-bot-hma --REAL` |
 | DEMO read-only strategy diagnostics (any order-capable strategy) | `uv run tb-trade --strategy hma --read-only --cycles 1` | `uv run trading-bot-hma --read-only --cycles 1` |
 | DEMO read-only preflight | `uv run tb-demo-roundtrip --read-only` | `uv run scripts/demo_roundtrip.py --read-only`, `trading-bot-demo-roundtrip --read-only` |

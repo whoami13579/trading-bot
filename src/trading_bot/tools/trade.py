@@ -1,4 +1,7 @@
-"""Unified DEMO/LIVE trading command: ``tb-trade --strategy STRATEGY [options]``.
+"""Unified DEMO/LIVE trading command: ``tb-trade [--strategy STRATEGY] [options]``.
+
+Without ``--strategy`` it runs HMA on DEMO, which is order-capable. LIVE always
+requires an explicit strategy.
 
 The command validates only what it owns (strategy selection, the requested
 environment against the strategy's registered modes, and options that belong
@@ -6,8 +9,8 @@ to other commands), then calls the selected strategy's existing ``main()``
 exactly once. The strategy parses every remaining option with its own parser,
 defaults and validation, and runs its unchanged authentication, LIVE gate, risk
 limits and network-recovery code. Nothing here authenticates, reads
-credentials or contacts a broker; help, listing and every rejected command exit
-before any strategy module is imported.
+credentials or contacts a broker; general help, listing and every command rejected
+here exit before any strategy module is imported.
 """
 
 import argparse
@@ -17,6 +20,8 @@ import textwrap
 from trading_bot.strategies import registry
 
 PROG = "tb-trade"
+# Used only for DEMO when no --strategy is given; LIVE never falls back to it.
+DEFAULT_STRATEGY = "hma"
 _LIVE_FLAGS = frozenset(("--REAL", "--real"))
 # Plausible environment spellings that strategies do not define. They are refused
 # with a clear message instead of reaching a strategy parser as unknown options.
@@ -32,7 +37,10 @@ EXAMPLES = """\
 examples:
   tb-trade --list-strategies
   tb-trade --strategy hma --help                       # that strategy's own options
-  tb-trade --strategy hma                              # DEMO (default)
+  tb-trade                                             # HMA on DEMO, places orders
+  tb-trade --time-frame MINUTE_5                       # HMA on DEMO, 5-minute candles
+  tb-trade --read-only --cycles 1                      # HMA DEMO diagnostics, no orders
+  tb-trade --strategy ema-hma                          # another strategy on DEMO
   tb-trade --strategy hma --symbol EURUSD --size 100 --time-frame MINUTE_30
   tb-trade --strategy hma --time-frame MINUTE --verbose # detailed diagnostics
   tb-trade --strategy hma --no-color                   # plain text on a terminal
@@ -40,10 +48,11 @@ examples:
   tb-trade --strategy hma --read-only --cycles 1       # DEMO diagnostics, no orders
   tb-trade --strategy hma --REAL                       # LIVE, real money, guarded
 
-Every strategy run without --read-only is order-capable. DEMO is the default;
-LIVE requires --REAL or --real and passes the existing LIVE preflight. All
-order-capable strategies share one online execution (docs/shared-execution.md);
-their signal inputs and decisions differ: see docs/trading-safety.md.
+Every strategy run without --read-only is order-capable, including tb-trade with
+no arguments. DEMO is the default; LIVE requires an explicit --strategy with
+--REAL or --real and passes the existing LIVE preflight. All order-capable
+strategies share one online execution (docs/shared-execution.md); their signal
+inputs and decisions differ: see docs/trading-safety.md.
 """
 
 
@@ -51,7 +60,7 @@ def build_parser():
     tradable = ", ".join(s.key for s in registry.with_mode(registry.DEMO))
     parser = argparse.ArgumentParser(
         prog=PROG,
-        usage="%(prog)s --strategy STRATEGY [--REAL | --real] [strategy options]",
+        usage="%(prog)s [--strategy STRATEGY] [--REAL | --real] [strategy options]",
         description=__doc__.split("\n\n", 1)[0].replace("``", ""),
         epilog=(f"strategies:\n{registry.capability_table()}\n\n{EXAMPLES}" + textwrap.fill(
             "Historical simulations of "
@@ -62,16 +71,18 @@ def build_parser():
         allow_abbrev=False,
     )
     parser.add_argument("--strategy", action="append", metavar="STRATEGY",
-                        help=f"Required, exactly once. Order-capable strategies: {tradable}")
+                        help=f"At most once. Default on DEMO: {DEFAULT_STRATEGY}; required for "
+                             f"LIVE. Order-capable strategies: {tradable}")
     parser.add_argument("--list-strategies", action="store_true",
                         help="List every registered strategy and its supported modes, then exit")
     parser.add_argument("-h", "--help", action="store_true",
                         help="Show this help; with --strategy, show that strategy's options")
     parser.add_argument_group(
         "environment and strategy options",
-        "--REAL/--real selects LIVE (default DEMO). All other options, such as\n"
-        "--symbol, --size, --time-frame, --account and the LIVE risk limits, are\n"
-        "parsed by the selected strategy unchanged; see: tb-trade --strategy NAME --help",
+        "--REAL/--real selects LIVE (default DEMO) and requires --strategy.\n"
+        "All other options, such as --symbol, --size, --time-frame, --account\n"
+        "and the LIVE risk limits, are parsed by the selected strategy unchanged;\n"
+        "see: tb-trade --strategy NAME --help",
     )
     return parser
 
@@ -79,7 +90,10 @@ def build_parser():
 def listing():
     return (f"{registry.capability_table()}\n\n"
             "tb-trade runs strategies with DEMO/LIVE support: DEMO by default, LIVE only "
-            "with --REAL/--real.\ntb-backtest runs strategies with backtest support: "
+            "with --REAL/--real.\n"
+            f"Without --strategy, tb-trade runs {DEFAULT_STRATEGY} on DEMO; LIVE requires "
+            "--strategy.\n"
+            "tb-backtest runs strategies with backtest support: "
             "historical simulation, no broker access.")
 
 
@@ -150,14 +164,19 @@ def main(argv=None):
             parser.error("--list-strategies takes no other arguments")
         print(listing())
         return 0
-    if not args.strategy:
+    live = bool(_LIVE_FLAGS & set(forwarded))
+    selected = args.strategy or []
+    if not selected:
         if args.help:
             parser.print_help()
             parser.exit()  # SystemExit(0), as for every other command's --help.
-        parser.error("--strategy is required; see: tb-trade --list-strategies")
-    if len(args.strategy) > 1:
+        if live:
+            parser.error("LIVE trading (--REAL/--real) requires an explicit strategy: "
+                         "tb-trade --strategy NAME --REAL; see: tb-trade --list-strategies")
+        selected = [DEFAULT_STRATEGY]
+    if len(selected) > 1:
         parser.error("--strategy may be given only once")
-    strategy = _select(parser, args.strategy[0], live=bool(_LIVE_FLAGS & set(forwarded)))
+    strategy = _select(parser, selected[0], live=live)
     _reject_foreign_options(parser, strategy, forwarded)
     if args.help:
         forwarded = ["--help", *forwarded]
