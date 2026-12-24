@@ -15,8 +15,9 @@ first.
 ## Environment
 
 - Commit SHA the evidence applies to, and the checkout inspected if different.
-- Default-branch commit whose instructions applied.
-- Whether any code outside the default branch was run, and how it was isolated.
+- `TRUSTED_SHA`: the pinned default-branch commit whose instructions applied, and
+  whether it was fetched for this investigation or was the last fetched one.
+- Whether any code other than `TRUSTED_SHA` was run, its full SHA, and how it was isolated.
 - DEMO, LIVE, or offline. Strategy, command, and relevant options.
 - Process state, platform, and time range in UTC.
 

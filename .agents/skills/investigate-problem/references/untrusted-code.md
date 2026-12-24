@@ -19,15 +19,15 @@ The environment must provide all of the following:
 
 ## Example on Linux with bubblewrap
 
-`TRUSTED` is a checkout of the current default branch that no bot uses, with its
-`.venv` already synced. `EXPORT` is a new, empty, private temporary directory.
+`TRUSTED` is an unmodified checkout of `TRUSTED_SHA` that no bot uses, with its `.venv`
+already synced. `CODE_SHA` is the full SHA of the code to run, as resolved in the skill. `EXPORT` is a new, empty, private temporary directory.
 `git archive` leaves out the repository's Git data and configuration.
 
 ```bash
 TRUSTED=/path/to/trusted-checkout
 EXPORT=$(mktemp -d)
 PYTHONS=$(uv python dir)
-git archive COMMIT | tar -x -C "$EXPORT"
+git archive "$CODE_SHA" | tar -x -C "$EXPORT"
 
 isolated() {
   bwrap --unshare-all --die-with-parent --new-session --clearenv \
