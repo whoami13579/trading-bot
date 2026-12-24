@@ -38,8 +38,11 @@ class ManagementPublisher:
     def __init__(self, store_factory, *, run_id, capacity=DEFAULT_CAPACITY,
                  heartbeat_interval=DEFAULT_HEARTBEAT_INTERVAL,
                  close_timeout=DEFAULT_CLOSE_TIMEOUT, max_failures=DEFAULT_MAX_FAILURES,
-                 clock=schema.utc_now):
+                 clock=schema.utc_now, control_server=None):
         self._store_factory = store_factory  # () -> unopened ManagementStore.
+        # Optional ``control_socket.ControlServer``: listens only while this publisher
+        # holds the instance lock, so it can never answer for another process's run.
+        self._control_server = control_server
         self.run_id = run_id
         self.capacity = capacity
         self.heartbeat_interval = heartbeat_interval
@@ -167,23 +170,35 @@ class ManagementPublisher:
         self._written_status = self._written_status or status is not None
         return closing
 
+    def _unavailable(self, reason):
+        self._disable(reason)
+        if self._control_server is not None:
+            self._control_server.unavailable(reason)
+
     def _write_loop(self):
         try:
             store = self._store_factory()
             store.open()
         except StoreUnavailable as error:
-            self._disable(error.reason)
+            self._unavailable(error.reason)
             return
         except Exception:
-            self._disable("store_open_failed")
+            self._unavailable("store_open_failed")
             return
         try:
+            if self._control_server is not None:
+                self._control_server.open()
             while True:
                 self._wake.wait(self.heartbeat_interval)
                 self._wake.clear()
                 if self._flush(store):
                     return
         finally:
+            if self._control_server is not None:
+                try:
+                    self._control_server.close()
+                except Exception:
+                    pass
             try:
                 store.close()
             except Exception:

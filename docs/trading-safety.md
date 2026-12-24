@@ -60,6 +60,15 @@ LIVE run goes through the same LIVE gate. The strategies still differ in their
 signal inputs and in what their decisions ask for (below).
 See the [CLI guide](cli.md).
 
+### Remote process control (DEMO only)
+
+`--remote-control` lets local programs of the same user, such as a `tb-discord` with control
+users, pause, resume or stop one DEMO run. It is off by default and refused with
+`--REAL`. **Pause and stop never close positions, and no strategy exit runs while paused or
+stopped.** Pending orders stay tracked while paused. A resume needs verified broker state
+and never clears a safety halt or an uncertain order. No remote command can start a bot,
+send an order or close a position. See [process control](management.md#process-control).
+
 ### Safety capabilities by strategy
 
 Verified against `execution/single_position.py`, the strategy modules, the client

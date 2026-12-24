@@ -215,7 +215,7 @@ uv run python -m unittest discover -s tests -p test_api_verification_safety.py
 uv build
 ```
 
-The offline runner blocks socket connections, requests sends and credential loading.
+The offline runner blocks network connections, requests sends and credential loading.
 `test.py` places one real DEMO order (BUY 100 EURUSD) and must not be used as an
 offline test runner. It shows the confirmation flow above: it treats the
 `dealReference` as an acknowledgment only, polls the confirmation a bounded number of

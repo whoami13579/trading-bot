@@ -45,6 +45,7 @@ examples:
   tb-trade --strategy hma --time-frame MINUTE --verbose # detailed diagnostics
   tb-trade --strategy hma --no-color                   # plain text on a terminal
   tb-trade --strategy hma --no-management              # no local status or events
+  tb-trade --strategy hma --remote-control             # DEMO, can be paused or stopped locally
   tb-trade --strategy hma --read-only --cycles 1       # DEMO diagnostics, no orders
   tb-trade --strategy hma --REAL                       # LIVE, real money, guarded
 

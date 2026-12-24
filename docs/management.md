@@ -5,7 +5,7 @@ structured events to a private local store. Separate local programs read them
 through one frontend-independent interface. `tb-manage` is the first such reader,
 and the read-only Discord monitor `tb-discord` ([Discord](discord.md), issue #38) is
 the second. A dashboard can build on the same interface later, without touching the
-execution engine. Remote control and the dashboard are separate issues.
+execution engine. Issue #39 adds opt-in [process control](#process-control) of DEMO runs.
 
 Publishing is **on by default** for every online run of the order-capable strategies:
 DEMO, LIVE and `--read-only` (issue #43). It needs no Discord, extra dependency or
@@ -27,8 +27,12 @@ management/store.py            ManagementStore -> <runtime>/<env>/<instance>.sql
                                          ^ read-only (mode=ro)
 management/store.py            ManagementReader
 management/interface.py        ControlRequest -> ManagementInterface -> ControlResponse
-tools/manage.py                tb-manage (frontend)
-discord_monitor/               tb-discord (read-only Discord frontend); later a dashboard
+tools/manage.py                tb-manage (frontend, read-only)
+discord_monitor/               tb-discord (Discord frontend); later a dashboard
+
+Only with --remote-control (DEMO):
+management/control_socket.py   ControlClient -> <runtime>/demo/<instance>.sock -> ControlServer
+management/control.py          ProcessControl: requests in, taken by the trading thread
 ```
 
 The `trading_bot.management` package imports no broker, credential, risk or
@@ -49,6 +53,7 @@ commands) accepts:
 | `--management` | on | Explicit form of the default, kept for existing commands |
 | `--no-management` | off | Record nothing for this run: no directory, lock or database is created or changed |
 | `--management-dir DIR` | `$XDG_STATE_HOME/trading-bot/management`, else `~/.local/state/trading-bot/management` | Store location. Relative paths are resolved against the current directory |
+| `--remote-control` | off | DEMO trading runs only: accept pause, resume and stop from this user's local programs ([process control](#process-control)). Refused with `--REAL`, `--read-only` or `--no-management` |
 | `--instance-id ID` | `STRATEGY-SYMBOL`, such as `hma-eurusd`; `STRATEGY-SYMBOL-readonly` with `--read-only` | Name in the store. 1-64 characters: lower-case letters, digits, `-`, `_`. Must be unique per environment on the machine |
 
 ```bash
@@ -64,7 +69,7 @@ uv run tb-manage events --instance hma-m5 --limit 20
 `--instance-id`, in any order. The command exits with status 2 before
 authentication and records nothing. `--management` combines freely with the other two.
 
-`tb-backtest` and `trading-bot-hma --backtest` refuse all four options and never
+`tb-backtest` and `trading-bot-hma --backtest` refuse all these options and never
 create a store. `--read-only` runs publish their lifecycle and skipped or failed
 cycles.
 
@@ -100,6 +105,8 @@ Defaults for the store live in `src/trading_bot/management/`:
     <instance>.sqlite3             0600: meta, one status row, bounded events
     <instance>.sqlite3-wal, -shm   0600 while a writer runs (WAL)
     <instance>.lock                0600: flock held by the writing process
+    <instance>.sock                0600: control socket, only while a --remote-control run holds the lock
+    <instance>.paused              0600, empty: the user paused this instance; a restart starts paused
 ```
 
 - **Outside the checkout by default.** When a repository-local directory is
@@ -227,6 +234,10 @@ interpreter has run it. The warning appears on every default run there;
   `open`.
 - `orders`: acknowledged orders still awaiting confirmation, and whether an order
   outcome is uncertain.
+- `control`: only for `--remote-control` runs. `enabled` (requests are accepted), `paused`
+  (by the user) and `paused_since`, which is null when the pause comes from an earlier run.
+  The lifecycle stays `running` while paused by the user, because `lifecycle=paused` means
+  network recovery.
 - Times are UTC, `YYYY-MM-DDTHH:MM:SS.ffffffZ`. `next_boundary` is the boundary the
   scheduler waits for.
 
@@ -240,7 +251,7 @@ A stored snapshot is never treated as current, healthy or flat by itself.
 | `availability` | `unknown` (no snapshot), `stale` (heartbeat older than 3 intervals, or the writer no longer holds its lock), `stopped` (the run ended) or `current` |
 | `position` | `unknown` unless current or stopped. Otherwise, in this order of precedence: `uncertain` (order outcome uncertain), `changing` (order awaiting confirmation), `unknown` when the recorded position contradicts its ownership count or phase, `unverified`, or the verified `flat` or `open` |
 | `health` | `healthy` only when current, running (or waiting for the market to open) and none of the `reasons` apply. Otherwise `attention`, `stopped` or `unknown` |
-| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `pending_orders_unknown` (a pending count is not recorded), `trading_halted`, `network_recovery_paused`, `starting`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
+| `reasons` | `no_status_recorded`, `heartbeat_stale`, `process_not_running`, `order_outcome_uncertain`, `orders_pending_confirmation`, `pending_orders_unknown` (a pending count is not recorded), `trading_halted`, `network_recovery_paused`, `starting`, `paused_by_user`, `unowned_positions_on_instrument`, `position_state_inconsistent` (the recorded position contradicts its ownership count or phase), `boundary_overdue` (no update more than `--max-signal-delay` + 60 s after the expected boundary) |
 
 ## Events
 
@@ -253,7 +264,7 @@ Each event has `id` (store order), `run_id`, `seq` (per run, gaps mean drops), `
 | `lifecycle.running` | | The client is verified, before the first wait |
 | `lifecycle.stopped` | `reason`, `lifecycle`, `owned_positions`, `pending_orders`, `outcome_uncertain` | Every exit. Reasons include `cycles_complete`, `shutdown_requested`, `interrupted`, halt codes, `TradingUnavailable` codes, `configuration_error`, `live_safety_stop`, `read_only_cycle_failed` and `unexpected_failure` |
 | `signal.changed` | `signal`, `previous`, `boundary` | A calculated signal differs from the previous one |
-| `cycle.skipped` | `reason`, `boundary` | `stale_boundary`, `stale_after_settle_delay`, `order_confirmation_pending`, `stale_signal`, `signal_unavailable` |
+| `cycle.skipped` | `reason`, `boundary` | `stale_boundary`, `stale_after_settle_delay`, `order_confirmation_pending`, `stale_signal`, `signal_unavailable`, `paused_by_user` (only for the cycle a pause interrupts, not for every boundary of the pause) |
 | `cycle.failed` | `boundary` | A cycle failed during wait or evaluation, and the cycle was skipped |
 | `order.requested` | `operation` (`open`/`close`), `direction`, `reversal` | The order request is about to be sent: after the freshness and pending-order checks, inside the order's critical section (a pending shutdown was checked). Its outcome is not known yet. A request that fails unexpectedly ends in `trading.halted` (or `lifecycle.stopped`) with `outcome_uncertain=true` |
 | `order.not_sent` | `operation`, `direction`, `reason` | A requested order was withdrawn before it was sent: `cycle_expired` (the LIVE gate found the cycle expired during its checks) |
@@ -263,6 +274,8 @@ Each event has `id` (store order), `run_id`, `seq` (per run, gaps mean drops), `
 | `recovery.paused` | `reason`, `phase` (`startup`/`scheduled`) | `NetworkSupervisor` pauses for a transient outage |
 | `recovery.resumed` | `phase`, `pending_orders` | Connectivity and broker state were verified again |
 | `market.status` | `status` (`open`/`closed`), `source` | Only for strategies with a five-day trading week. `source=trading_schedule` is the configured FX trading week (`TradingApi.is_market_open`), not broker market status |
+| `control.accepted`, `control.completed`, `control.rejected` | `action`, `source`, `request` (the full random request ID), `reason` | Audit of [process control](#process-control): an accepted request and its outcome. A completed stop is recorded as `lifecycle.stopped` |
+| `control.refused` | The same | A submission that was not accepted, such as a duplicate. It says nothing about an earlier request with the same ID |
 
 Market closure is never inferred from missing candles. A missing candle is reported
 as `cycle.skipped reason=signal_unavailable`.
@@ -293,27 +306,112 @@ instance matches (otherwise `instance_ambiguous` or `instance_not_found`). Unkno
 fields, non-string keys or commands, and wrongly typed `environment`, `instance_id`,
 `limit`, `after_id` or `version` values are refused with `invalid_request`. Field
 types are checked before any lookup, so malformed JSON input never raises.
-`request_stop`, `pause_trading`,
-`resume_trading` and `close_position` are reserved and refused with
-`command_not_implemented`. Errors are fixed codes, and `tb-manage` prints them and
-exits with status 1.
+`close_position` is reserved and refused with `command_not_implemented`. Errors are
+fixed codes, and `tb-manage` prints them and exits with status 1.
 
-The interface reads only the local store. It needs no credentials and makes no
-broker request or connection to the trading process. `tb-manage` imports no
-broker, credential or execution module.
+These commands read only the local store. They need no credentials and make no
+broker request or connection to the trading process. `tb-manage` has no control
+commands and imports no broker, credential or execution module.
+
+## Process control
+
+Issue #39. A user can pause, resume or stop one running **DEMO** instance. Both sides must
+opt in: the run with `--remote-control`, and the frontend with a control client.
+`tb-discord` offers it to its configured control users
+([setup](discord.md#process-control-pause-resume-stop)). LIVE is never controllable.
+
+```bash
+uv run tb-trade --strategy hma --remote-control
+```
+
+> **Pause and stop do not close positions.** While a bot is paused or stopped its strategy
+> also sends no normal exits. DEMO positions have no broker stop from this bot. Manage them
+> on Capital.com.
+
+| Command | What the engine does |
+| --- | --- |
+| `pause_trading` | Drops the current boundary. No signal or order, entry or exit, until resumed. Pending confirmations and their deadline, session keepalive and network recovery continue. An overdue or inconsistent order still stops trading |
+| `resume_trading` | Only for a user pause. Checks that no order is pending, verifies the session and account, reads the broker's positions again, then waits for the next future boundary. If a check fails, it stays paused |
+| `request_stop` | The existing graceful shutdown, as for SIGTERM (exit status 143). The process is not restarted. A process supervisor must be told not to restart on 143 |
+
+There is no remote start, restart, order, close or parameter command.
+
+**Safe points.** The trading thread takes a request only where nothing is in flight: once a
+second in the scheduler, settle, market-closed and outage waits, at each boundary, before
+the signal, and immediately before each order. An order request is never interrupted: its
+acknowledgement is recorded first and the order stays tracked. During a stop-and-reverse, a
+pause after the close leaves the strategy flat, without the opposite entry.
+
+**Restart.** A pause survives a restart with `--remote-control`: the new run starts paused
+until it is resumed. The pause is recorded in `<instance>.paused`, which only the holder of
+the instance lock reads or changes. A new run reads it after the previous run released the
+lock, and before it accepts requests, authenticates or trades. If the file cannot be
+written, the pause still takes effect, but a restart would not stay paused. The reply and
+the `control.completed` event (`pause_not_recorded`) then say so, and writing is retried. A
+run without `--remote-control` does not look at the file. To start unpaused without a
+frontend, delete that file while the bot is stopped.
+
+**Start.** A `--remote-control` run that cannot be controlled does not start: it exits with
+`remote_control_unavailable` and a reason before authentication, for example
+`instance_in_use`, `control_socket_path_too_long` or `control_platform_unsupported`. If
+control fails later, trading keeps its current state. Stop the process locally if needed.
+
+### Request and outcome
+
+```python
+interface = ManagementInterface(reader, control=ControlClient(reader))
+interface.handle({"command": "pause_trading", "environment": "demo",
+                  "instance_id": "hma-eurusd", "run_id": "9f2c…",
+                  "request_id": secrets.token_hex(16), "source": "my_frontend"})
+```
+
+All six fields are required, and a target is never guessed. `run_id` comes from the status
+the user saw, so a request never reaches a later run. `data["state"]` is:
+
+| State | Meaning |
+| --- | --- |
+| `accepted` | Handed to the trading thread, but not confirmed within 15 s. A pause or stop still takes effect at the next safe point. A resume is rejected if it is not taken within 15 s |
+| `completed` | The engine performed it. A stop is complete once the run has recorded its end |
+| `rejected` | Not performed, as the trading process or its audit events say; `reason` says why |
+| `uncertain` | No definite answer, for example the process died or no longer remembers the request. Check the status and Capital.com |
+
+`ok` is true only for `completed`. `data["exposure"]` lists owned and unowned positions,
+pending orders and an uncertain outcome as last recorded; `unresolved` means that a manual
+reconciliation is needed. The client submits once and never resubmits. It resolves
+a lost answer by reading the request's state, or the one `control.completed` or
+`control.rejected` event with its full request ID. Without that evidence the result is
+`uncertain`. The process never forgets an outstanding request. It remembers the last 64
+outcomes and, separately, the last 64 refused submissions.
+
+Reasons: `control_demo_only`, `control_not_configured`, `control_not_enabled`,
+`control_unavailable`, `control_platform_unsupported`, `instance_not_found`,
+`instance_not_running`, `instance_mismatch`, `run_mismatch`, `instance_stopping`,
+`duplicate_request`, `request_expired` (older than 30 s), `out_of_order_request`,
+`another_request_in_progress`, `superseded_by_stop`, `already_paused`, `not_paused`,
+`orders_pending_confirmation`, `network_recovery_in_progress`, `revalidation_failed`,
+`safety_halt`, `not_confirmed_yet`, `control_response_missing`, `run_replaced`,
+`unknown_request`, `run_ended`, `process_exited_without_record`.
+
+### Transport and audit
+
+- An owner-only Unix socket (`0600`) in the owner-only runtime directory. There is no
+  network listener. Both ends check with `SO_PEERCRED` that the peer runs as the same user.
+  Any program of that user can therefore control the bot, as it could with a signal.
+- The socket exists only while the run holds its instance lock. A socket left by a crash is
+  replaced; anything else at that path is refused.
+- One JSON object of at most 4096 bytes per connection, with exactly the expected keys, and
+  2 s per connection. A bad client cannot block the trading thread.
+- Every well-formed request is logged and recorded as `control.*` events in the bounded
+  store (2000 events, 30 days). No Discord ID, broker ID or free text is recorded.
+- Needs Linux (including WSL). Elsewhere a `--remote-control` run does not start.
 
 ## Extension points
 
 - **Frontends** (Discord, dashboard) call `ManagementInterface.handle` with
   `ControlRequest`/dict and render `ControlResponse.to_dict()`. They must not import
   the execution engine, load broker credentials or submit orders.
-- **Local transport.** `ControlRequest.from_dict` and `ControlResponse.to_dict` are
-  JSON-safe. A later Unix domain socket server (owner-only, inside the runtime
-  directory) can carry them unchanged. Phase 1 needs none because every command is
-  answered from the store.
-- **Control commands.** Implement a reserved command in the remote-control issue
-  through the engine's existing safe points (for example the `GracefulShutdown`
-  path for a stop). Never send an order from a frontend.
+- **Control commands.** Add an action to `control.ACTIONS` only under its own issue, and
+  perform it in `SinglePositionExecution._control_tick`. Never send an order from a frontend.
 - **New events or fields.** Add them to `schema.EVENT_TYPES` with a fixed type. An older
   reader drops the ones it does not know. A new snapshot key must be optional in
   `schema.valid_status` within one schema version. Bump
@@ -337,7 +435,13 @@ platforms without POSIX facilities, default, explicit and disabled publishing th
 every strategy entry point, conflicting options, and a separate reader process with network and credential access
 blocked.
 
+`tests/test_remote_control.py` covers process control with the real engine, the fake DEMO
+broker and real sockets: pauses at each point of a cycle, in-flight, pending, overdue and
+uncertain orders, reversals, outages, stops, restarts, lost answers, dead processes,
+malformed and foreign clients, LIVE refusals, and a client controlling a running engine.
+
 Because strategies publish by default, tests must not reach the user's own store.
-`tb-check-offline` points `XDG_STATE_HOME` to a temporary directory for the whole suite.
+`tb-check-offline` creates one private directory per run, points `XDG_STATE_HOME` and the tests'
+temporary files to it, and lets tests connect only to control sockets inside it.
 Test modules that run strategies also import `tests/isolated_state.py`, which does the
 same when a module runs directly.

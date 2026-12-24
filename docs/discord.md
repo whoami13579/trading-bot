@@ -1,22 +1,25 @@
 # Discord monitoring (`tb-discord`)
 
-Issue #38. `tb-discord` is an optional, read-only Discord bot for a private server.
+Issue #38. `tb-discord` is an optional Discord bot for a private server.
 It shows the status of trading bots in slash-command replies and posts notifications
-to the channels you choose. It is a separate process and a frontend of the
+to the channels you choose. It is read-only by default; issue #39 adds opt-in
+[process control](#process-control-pause-resume-stop) of DEMO bots. It is a separate process and a frontend of the
 [management interface](management.md):
 
 ```text
 tb-trade --strategy …                 writes   <runtime>/<env>/<instance>.sqlite3
 tb-discord                            reads    the same store (read-only SQLite)
-                                      talks to Discord (gateway + REST), nothing else
+                                      talks to Discord (gateway + REST)
+                                      control enabled: also the DEMO bot's local socket
 ```
 
-- **Read-only.** There is no command that stops, pauses, trades or closes anything.
-  Secure control commands and WSL service deployment are separate issues.
+- **Read-only by default.** Without `DISCORD_CONTROL_USER_IDS` there is no command that
+  changes anything. With it, `/pause`, `/resume` and `/stop` exist for DEMO bots. No
+  command ever starts a bot, trades or closes a position. WSL service deployment is a
+  separate issue.
 - **No broker access.** `tb-discord` never loads the Capital.com `.env`, never
-  imports the broker client or the execution engine, and never contacts Capital.com
-  or the trading process. Everything it shows comes from the local management
-  store.
+  imports the broker client or the execution engine, and never contacts Capital.com.
+  Everything it shows comes from the local management store.
 - **Independent.** Trading does not need Discord. A trading process runs the same
   whether or not `tb-discord` runs, can reach Discord, or is rate limited, because
   the monitor only reads the store. Discord also needs no configuration for
@@ -96,6 +99,7 @@ uv run tb-discord --check-config        # validates; prints no token or IDs
 | `DISCORD_CHANNEL_ERRORS` | no | Halts, abnormal stops, failed cycles, network pauses, a process that stops reporting |
 | `DISCORD_CHANNEL_SYSTEM_LOGS` | no | Skipped cycles and unknown event types. Never falls back: unset means not posted |
 | `DISCORD_ENVIRONMENTS` | no | `demo`, `live` or `demo,live` (default) |
+| `DISCORD_CONTROL_USER_IDS` | no | Users who may pause, resume and stop DEMO bots. Each must also be in `DISCORD_ALLOWED_USER_IDS`. Needs `DISCORD_CHANNEL_BOT_CONTROL` and the `demo` environment. Unset: no control commands |
 
 Rules:
 
@@ -129,7 +133,7 @@ Ctrl+C. Earlier events are not replayed; use `/logs`.
 
 ## Commands
 
-All seven commands are guild-only slash commands (no Message Content intent). Replies
+All seven read-only commands are guild-only slash commands (no Message Content intent). Replies
 are **ephemeral**: only the caller sees them. Every reply names the environment in
 its title, `[DEMO]` or `[LIVE]`, and as text, `DEMO (simulated money)` or
 `LIVE (real money)`. It shows when the data was recorded (Discord timestamps in your
@@ -157,6 +161,46 @@ environments (up to ten). `/logs` asks you to choose when several are recorded.
 Data comes from the store as the trading process recorded it. Discord never
 queries the broker.
 
+## Process control: `/pause`, `/resume`, `/stop`
+
+> **Pausing or stopping does not close positions.** A paused or stopped strategy also sends
+> none of its normal exits. Manage open positions on Capital.com.
+
+Control is DEMO only and off by default. To enable it:
+
+1. Set `DISCORD_CONTROL_USER_IDS` and `DISCORD_CHANNEL_BOT_CONTROL` in `.env.discord`,
+   check with `uv run tb-discord --check-config`, and restart `tb-discord`.
+2. Start the DEMO bot with `uv run tb-trade --strategy hma --remote-control`.
+
+| Command | Effect after confirmation |
+| --- | --- |
+| `/pause` | No new signals or orders, entries or exits. Orders already sent are still tracked. A restart stays paused |
+| `/resume` | Only after `/pause`. The bot verifies its session, pending orders and positions, then uses the next scheduled boundary. Missed signals are not replayed |
+| `/stop` | Graceful shutdown. The bot is not restarted, and a later run never adopts its positions |
+
+Each takes an optional `instance`, required when several DEMO bots are running. The
+command changes nothing by itself. It shows the instance, its open exposure and the
+consequences, with **Confirm** and **Cancel** buttons that only you can see. A
+confirmation works once, for 30 seconds, for the same user in the same channel, and only
+for the action, instance and run shown. A new command replaces your earlier confirmation.
+
+The reply reports what the engine acknowledged, within about 15 seconds:
+
+| Reply | Meaning |
+| --- | --- |
+| REQUESTED | Sent, waiting for the trading process |
+| COMPLETED | The engine performed it. A stop also shows open positions and unresolved orders |
+| ACCEPTED | Received but not performed yet. A pause or stop still takes effect at the next safe point: check `/status` |
+| REJECTED | Not performed, with the reason |
+| UNCERTAIN | No definite answer. Check `/status` and Capital.com, and stop the bot locally if needed |
+
+LIVE bots are always refused. A bot that halted for safety or lost track of an order cannot
+be resumed: it has stopped, and needs manual reconciliation. If Discord disconnects, a
+confirmed request still takes effect once, and trading is otherwise unaffected. Outcomes are
+also posted to the bot-control channel and appear in `/logs`. `/status` shows
+`PAUSED BY USER`. If Discord is unavailable, stop the bot in its terminal with Ctrl+C.
+Details: [process control](management.md#process-control).
+
 ## Notifications
 
 | Source | Channel | Notes |
@@ -173,6 +217,7 @@ queries the broker.
 | `cycle.skipped` | system-logs | Throttled per reason |
 | Any other event type | system-logs | "unrecognized event type" only: neither its name nor its fields are shown. Throttled |
 | `market.status` | market-status | Trading schedule only |
+| `control.accepted`, `control.completed`, `control.rejected`, `control.refused` | bot-control | Audit of process control |
 | Status: stopped reporting, boundary overdue, unowned positions, inconsistent position | errors | From the assessment at each poll, once per occurrence |
 | Store or instance unreadable | errors | After three consecutive failed polls, once, and "restored" / "readable again" on recovery (bot-status) |
 | Delayed start with a full page of new events | errors | "events may be missing": see below |
@@ -245,13 +290,14 @@ misconfigured one is logged by its category name, without IDs.
 | Control | Implementation |
 | --- | --- |
 | Deny by default | Every interaction is checked in `CommandTree.interaction_check` and again before the store is read. Allowed only when it comes from the configured guild, from an allowlisted channel (a thread counts as its own channel), from an allowlisted user ID |
+| Control commands | A separate allowlist (`DISCORD_CONTROL_USER_IDS`) and only the bot-control channel, checked for the command, for the button and again before anything is sent. Single-use confirmation, 30 s. Denials and unusable confirmations are logged locally with reason codes |
 | DMs and other servers | Refused. Commands are registered for the configured guild only and marked guild-only (`contexts=[guild]`, guild install only) |
 | No leaks on denial | One generic ephemeral reply, "This command is not available here.", with no data. The reason code is logged locally without IDs |
 | Least privilege | `Intents.none()`, no privileged intents, no Message Content, no Administrator; View Channels, Send Messages, Embed Links only |
 | No mentions | Every message is sent with `allowed_mentions=none`, and store text is markdown-escaped |
 | Credentials | The token sits only in `.env.discord` (mode 600, Git-ignored). It is never logged, printed (`--check-config` shows counts, not IDs) or posted, and its repr is redacted. Broker variables in the file are refused |
 | Notification destinations | Each channel is verified to belong to the configured guild before any data is sent; others are refused. Channel visibility itself is controlled by Discord channel permissions |
-| No broker or orders | No broker, credential, risk, strategy or execution module is imported (tested in a subprocess), and the store is opened read-only |
+| No broker or orders | No broker, credential, risk, strategy or execution module is imported (tested in a subprocess), and the store is opened read-only. Control is a typed request to the bot's local socket and has no order command |
 
 If you suspect a token leak, reset it in the Developer Portal at once and update
 `.env.discord`.
@@ -275,6 +321,10 @@ of one instance beside a healthy one, a previous run's market status, and the
 verification of notification channels (other guild, DM, forum, unfetchable). It also checks that a
 publishing trading process is unaffected while Discord fails, that the monitor
 never writes the store, and import isolation.
+
+`tests/test_remote_control.py` covers the control commands: authorization of commands and
+buttons, expired, reused and foreign confirmations, ambiguous and LIVE targets, and the
+wording of each outcome.
 
 With the `discord` extra installed, the discord.py adapter tests also run. They
 build the client without logging in and check the intents, the guild-only command

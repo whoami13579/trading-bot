@@ -117,9 +117,8 @@ See [configuration](docs/configuration.md).
   a dashboard use only its typed interface. Do not add frontend dependencies to the
   execution engine. See [management](docs/management.md).
 - Monitoring and control integrations hold no broker credentials and never submit,
-  modify or cancel orders directly. Any future control acts through the engine's
-  existing safe paths, such as graceful shutdown, under its own issue. The DEMO and
-  LIVE rules above apply unchanged.
+  modify or cancel orders directly. Control acts only through the engine's existing
+  safe paths (see Process control below). The DEMO and LIVE rules above apply unchanged.
 - Management interfaces stay local-only, such as the private store or an
   owner-only Unix domain socket. Exposing one on a network requires a separate,
   explicitly authorized issue.
@@ -133,13 +132,42 @@ See [configuration](docs/configuration.md).
   change decisions, order confirmation, market reads, recovery or shutdown.
 - Test management offline with mocked brokers and temporary runtime directories.
   Test modules that run strategies import `isolated_state`, so that they never write
-  to the user's own store.
+  to the user's own store. The offline runner lets tests connect only to control sockets
+  in the private directory it creates for that run.
   CI needs no credentials, broker, Discord or other network connections.
+
+### Process control
+
+Version 1 (issue #39) lets a user pause, resume or stop one running DEMO instance. See
+[process control](docs/management.md#process-control).
+
+- DEMO only and off by default on both sides: the run needs `--remote-control` and the
+  Discord service its own control-user allowlist. LIVE monitoring stays read-only. Refuse
+  LIVE control in the frontend, the management contract and the trading process.
+- Never add remote start or restart, direct broker orders, position closing, parameter
+  changes, or commands that carry arguments, paths or process IDs. Pause and stop never
+  liquidate; say so wherever they are offered.
+- Accept requests only over the owner-only local Unix socket with the peer's user
+  checked. Each names the environment, instance, run and a new request ID. Reject
+  duplicate, expired, out-of-order, mismatched and ambiguous requests.
+- Perform a request only on the trading thread, at a point where nothing is in flight.
+  Never interrupt an order request or drop a pending confirmation. Keep confirmation
+  deadlines, ownership, reconciliation, stale-signal guards, recovery and the LIVE gate
+  unchanged.
+- Resume only a user pause, after the session, pending orders and broker positions were
+  verified again, and only from a later boundary. Never resume automatically, and never
+  after a safety halt, an uncertain order outcome or a restart.
+- Report success only after the engine acknowledged the transition. Keep accepted,
+  completed, rejected and uncertain apart, and surface unresolved exposure.
+- Record bounded, sanitized audit events in the local store, without Discord IDs.
+- This boundary is about users controlling a bot. It does not change the standing
+  authorization for isolated DEMO development and testing, and it does not authorize an
+  agent to control a trading process it did not start.
 
 ### Discord monitoring
 
-- `tb-discord` (`src/trading_bot/discord_monitor/`) is an optional, independent,
-  read-only frontend of the management interface. Keep discord.py in the optional
+- `tb-discord` (`src/trading_bot/discord_monitor/`) is an optional, independent
+  frontend of the management interface, read-only unless control users are configured. Keep discord.py in the optional
   `discord` extra and import it only in `gateway.py`. Trading, backtesting and
   offline checks must work without the extra, its configuration or Discord
   connectivity. See [Discord monitoring](docs/discord.md).
@@ -151,9 +179,12 @@ See [configuration](docs/configuration.md).
   configured guild, an allowlisted channel and an allowlisted numeric user ID; all
   three allowlists are mandatory. Reject DMs, other guilds, unlisted channels or
   threads and unknown users with one generic reply that reveals no data.
-- Monitoring only. No Discord command may change a bot, read the broker, or submit,
-  modify or cancel orders. Any later control command needs its own issue and acts
-  only through the management interface and the engine's safe paths.
+- No Discord command may read the broker, or submit, modify or cancel orders. Only
+  `/pause`, `/resume` and `/stop` may change a bot, within Process control above. They
+  need the configured guild, the bot-control channel and the separate control-user
+  allowlist, checked for the command and again for the button. Each needs a short-lived,
+  single-use confirmation bound to the caller, action, environment, instance and run.
+  Any other control command needs its own issue.
 - Keep Discord settings only in the private, Git-ignored `.env.discord` (mode 600),
   read by its own loader. Never add them to the Capital.com `.env` and never put
   broker credentials in `.env.discord`. Track only the placeholder-only

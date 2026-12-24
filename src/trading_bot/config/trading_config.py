@@ -173,6 +173,11 @@ def add_management_arguments(parser):
                        help="Instance name in the store, unique per environment "
                             "(default: STRATEGY-SYMBOL, such as hma-eurusd, with "
                             "-readonly appended for --read-only runs)")
+    group.add_argument("--remote-control", action="store_true",
+                       help="DEMO trading runs only: accept pause, resume and stop requests from "
+                            "this user's local programs, such as a tb-discord with control "
+                            "enabled, over a private Unix socket. Default off. Pause and stop "
+                            "never close positions")
 
 
 def _absolute_path(value):
@@ -229,6 +234,14 @@ def check_execution_arguments(parser, args):
                               ("--instance-id", args.instance_id)):
             if value is not None:
                 parser.error(f"{option} is not allowed with --no-management")
+    if args.remote_control:
+        if args.real:
+            parser.error("--remote-control is available for DEMO only; LIVE cannot be "
+                         "controlled remotely")
+        if args.read_only:
+            parser.error("--remote-control applies to trading runs, not to --read-only diagnostics")
+        if args.management is False:
+            parser.error("--remote-control is not allowed with --no-management")
     for option, delay in (("--candle-settle-delay", args.candle_settle_delay),
                           ("--hourly-candle-settle-delay", args.hourly_candle_settle_delay)):
         if delay is not None and delay >= args.max_signal_delay:

@@ -7,6 +7,10 @@ permission are needed. Commands are registered for the configured guild only and
 marked guild-only. ``GuardedTree.interaction_check`` authorizes every interaction
 (``access``) before any command runs; ``DiscordService.command`` checks again.
 
+Control commands (issue #39) are registered only with a control-user allowlist. They
+answer with two buttons in an ephemeral message; ``ConfirmView`` authorizes every press
+with the stricter control check, and ``DiscordService.control`` checks once more.
+
 Replies are ephemeral (visible only to the caller) and never mention anyone.
 Notifications go only to channels that ``DiscordTransport.verify`` confirmed to belong
 to the configured guild.
@@ -18,6 +22,7 @@ import time
 
 from trading_bot.discord_monitor import access, render
 from trading_bot.discord_monitor.commands import COMMANDS, LOG_DEFAULT, LOG_MAX
+from trading_bot.discord_monitor.control import CONFIRM_TTL, CONTROL_COMMANDS
 from trading_bot.discord_monitor.service import (
     DeliveryRejected, RateLimited, TransportError, TransportUnavailable)
 
@@ -132,13 +137,61 @@ class DiscordTransport:
             raise TransportUnavailable("network_error") from None
 
 
-async def _send_reply(interaction, reply):
+async def _send_reply(interaction, reply, **options):
     discord = require_discord()
     for batch in render.messages(reply.embeds) or [[]]:
         await interaction.followup.send(
             content=None if batch else "Nothing to show.",
             embeds=[discord.Embed.from_dict(body) for body in batch], ephemeral=True,
-            allowed_mentions=discord.AllowedMentions.none())
+            allowed_mentions=discord.AllowedMentions.none(), **options)
+
+
+def confirm_view(config, service, token, action):
+    """Confirm and Cancel buttons for one confirmation ``token`` (needs a running loop)."""
+    discord = require_discord()
+
+    class ConfirmView(discord.ui.View):
+        def __init__(self):
+            super().__init__(timeout=CONFIRM_TTL)
+            for step, label, style in (
+                    ("confirm", f"Confirm {action} (DEMO)", discord.ButtonStyle.danger),
+                    ("cancel", "Cancel", discord.ButtonStyle.secondary)):
+                button = discord.ui.Button(label=label, style=style)
+                button.callback = self._pressed(step)
+                self.add_item(button)
+
+        async def interaction_check(self, interaction) -> bool:
+            if access.authorized(config, caller_of(interaction), "confirmation", control=True):
+                return True
+            await interaction.response.send_message(access.DENIED_TEXT, ephemeral=True)
+            return False
+
+        def _pressed(self, step):
+            async def callback(interaction):
+                self.stop()  # One press only; the token is also single-use.
+                text = (f"{action.capitalize()} REQUESTED: waiting for the trading process…"
+                        if step == "confirm" else "Cancelling…")
+                await interaction.response.edit_message(content=text, embeds=[], view=None)
+                reply = await service.control(step, caller_of(interaction), token)
+                if reply is None:
+                    await interaction.followup.send(access.DENIED_TEXT, ephemeral=True)
+                    return
+                await _send_reply(interaction, reply)
+            return callback
+
+        async def on_error(self, interaction, error, item):
+            _LOGGER.warning("Discord control failed error=%s", type(error).__name__)
+            try:
+                text = ("The request failed and its effect is UNKNOWN: check /status before "
+                        "relying on any state.")
+                if interaction.response.is_done():
+                    await interaction.followup.send(text, ephemeral=True)
+                else:
+                    await interaction.response.send_message(text, ephemeral=True)
+            except discord.DiscordException:
+                pass
+
+    return ConfirmView()
 
 
 def build_client(config, service_factory):
@@ -154,7 +207,8 @@ def build_client(config, service_factory):
     class GuardedTree(app_commands.CommandTree):
         async def interaction_check(self, interaction) -> bool:
             name = getattr(getattr(interaction, "command", None), "name", "interaction")
-            if access.authorized(config, caller_of(interaction), name):
+            if access.authorized(config, caller_of(interaction), name,
+                                 control=name in CONTROL_COMMANDS):
                 return True
             try:
                 if (interaction.type == discord.InteractionType.application_command
@@ -170,6 +224,7 @@ def build_client(config, service_factory):
             _LOGGER.warning("Discord command failed error=%s",
                             type(getattr(error, "original", error)).__name__)
             try:
+                # A slash command alone never changes anything (control needs a button).
                 text = "The command failed; nothing was changed. Try again shortly."
                 if interaction.response.is_done():
                     await interaction.followup.send(text, ephemeral=True)
@@ -216,7 +271,8 @@ def build_client(config, service_factory):
                                     "reason=%s", category, error.reason)
 
         async def on_ready(self):
-            _LOGGER.info("Discord connected; read-only monitoring active")
+            _LOGGER.info("Discord connected; %s", "monitoring and DEMO process control active"
+                         if config.control_enabled else "read-only monitoring active")
 
         async def on_resumed(self):
             _LOGGER.info("Discord session resumed; events are not replayed")
@@ -264,8 +320,29 @@ def build_client(config, service_factory):
             await answer(interaction, "logs", instance=instance,
                          environment=environment.value if environment else None, limit=limit)
 
-        for name, description in COMMANDS.items():
-            callback = logs if name == "logs" else instance_command(name)
+        def control_command(action):
+            @app_commands.describe(instance="DEMO instance ID, as /status lists it (required "
+                                            "when several are running)")
+            async def callback(interaction: discord.Interaction, instance: str | None = None):
+                caller = caller_of(interaction)
+                if not access.authorized(config, caller, action, control=True):
+                    await interaction.response.send_message(access.DENIED_TEXT, ephemeral=True)
+                    return
+                await interaction.response.defer(ephemeral=True, thinking=True)
+                service = interaction.client.service
+                reply = await service.control("prompt", caller, action, instance=instance)
+                if reply is None:
+                    await interaction.followup.send(access.DENIED_TEXT, ephemeral=True)
+                    return
+                await _send_reply(interaction, reply, **(
+                    {"view": confirm_view(config, service, reply.token, action)}
+                    if reply.token else {}))
+            return callback
+
+        offered = {**COMMANDS, **(CONTROL_COMMANDS if config.control_enabled else {})}
+        for name, description in offered.items():
+            callback = (logs if name == "logs" else control_command(name)
+                        if name in CONTROL_COMMANDS else instance_command(name))
             command = app_commands.Command(name=name, description=description, callback=callback)
             command = app_commands.guild_only()(command)
             command = app_commands.allowed_contexts(guilds=True, dms=False,

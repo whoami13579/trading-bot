@@ -14,6 +14,8 @@ import logging
 import secrets
 
 from trading_bot.management import schema
+from trading_bot.management.control import CONTROL_ENVIRONMENT, ProcessControl
+from trading_bot.management.control_socket import ControlServer
 from trading_bot.management.publisher import DEFAULT_HEARTBEAT_INTERVAL, ManagementPublisher
 from trading_bot.management.store import ManagementStore, default_runtime_dir
 from trading_bot.utils.scheduler import next_boundary
@@ -39,6 +41,7 @@ class Monitor:
 
     enabled = False
     errors = 0
+    control = None  # ``ProcessControl`` of a DEMO run with --remote-control.
 
     def bind(self, state):
         pass
@@ -88,6 +91,9 @@ class Monitor:
     def market(self, status):
         pass
 
+    def control_changed(self):
+        pass
+
     def stopped(self, reason, *, outcome_uncertain=False):
         pass
 
@@ -96,8 +102,10 @@ class ExecutionMonitor(Monitor):
     enabled = True
 
     def __init__(self, publisher: ManagementPublisher, identity: dict, *,
-                 heartbeat_interval=DEFAULT_HEARTBEAT_INTERVAL, clock=schema.utc_now):
+                 heartbeat_interval=DEFAULT_HEARTBEAT_INTERVAL, clock=schema.utc_now,
+                 control=None):
         self.publisher = publisher
+        self.control = control
         self.identity = identity
         self.heartbeat_interval = heartbeat_interval
         self._clock = clock
@@ -133,6 +141,7 @@ class ExecutionMonitor(Monitor):
             # the last reported position is no longer known to hold.
             position.update(state="unknown", side=None, verified_at=None)
         return {
+            **({} if self.control is None else {"control": self.control.snapshot()}),
             "schema_version": schema.SCHEMA_VERSION,
             "instance": self.identity,
             "lifecycle": self.lifecycle,
@@ -270,6 +279,11 @@ class ExecutionMonitor(Monitor):
         self._publish("market.status", status=status, source="trading_schedule")
 
     @_isolated
+    def control_changed(self):
+        """The user paused or resumed trading; ``ProcessControl`` recorded the event."""
+        self._publish()
+
+    @_isolated
     def stopped(self, reason, *, outcome_uncertain=False):
         try:
             self.uncertain = self.uncertain or outcome_uncertain is True
@@ -293,16 +307,29 @@ def management_enabled(args) -> bool:
     return management is None or management is True
 
 
+def remote_control_enabled(args) -> bool:
+    """Opt-in process control (``--remote-control``); DEMO trading runs only."""
+    return getattr(args, "remote_control", False) is True
+
+
+def control_unavailable_text(reason) -> str:
+    return (f"remote_control_unavailable: {schema.code(reason)}: --remote-control was requested "
+            "but this run could not be controlled. Nothing was started.")
+
+
 def monitor_for(strategy, args, *, live, schedule_interval) -> Monitor:
     """The configured observer for one execution; ``Monitor()`` when disabled.
 
-    A failure to build it disables publishing (with a warning) instead of trading.
+    A failure to build it disables publishing (with a warning) instead of trading, except
+    with ``--remote-control``: a run that must be controllable does not start without it.
     """
     if not management_enabled(args):
         return Monitor()
     try:
         return _execution_monitor(strategy, args, live=live, schedule_interval=schedule_interval)
     except Exception:
+        if remote_control_enabled(args):
+            raise SystemExit(control_unavailable_text("monitor_setup_failed")) from None
         _LOGGER.warning("Management publishing disabled reason=monitor_setup_failed: trading "
                         "continues; status and events are not recorded")
         return Monitor()
@@ -329,6 +356,14 @@ def _execution_monitor(strategy, args, *, live, schedule_interval):
         "read_only": read_only,
         "started_at": schema.iso(schema.utc_now()),
     }
+    control = None
+    if remote_control_enabled(args):
+        if environment != CONTROL_ENVIRONMENT or read_only:
+            # Also refused by check_execution_arguments; LIVE never gets a control server.
+            raise ValueError("remote_control_requires_a_demo_trading_run")
+        control = ProcessControl(environment=environment, instance_id=instance_id, run_id=run_id,
+                                 record=lambda *event: publisher.event(*event))
     publisher = ManagementPublisher(
-        lambda: ManagementStore(runtime_dir, environment, instance_id), run_id=run_id)
-    return ExecutionMonitor(publisher, identity)
+        lambda: ManagementStore(runtime_dir, environment, instance_id), run_id=run_id,
+        control_server=None if control is None else ControlServer(runtime_dir, control))
+    return ExecutionMonitor(publisher, identity, control=control)

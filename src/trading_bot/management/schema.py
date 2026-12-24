@@ -20,6 +20,8 @@ Status snapshot (``SCHEMA_VERSION`` 1)
               ``open``, its ``side``, ``verified_at``, owned and unowned counts.
 ``orders``    pending (acknowledged, unconfirmed) entries and exits, whether an order
               outcome is uncertain, and an in-progress reversal stage.
+``control``   only for runs started with ``--remote-control`` (issue #39): whether requests
+              are accepted, and whether the user paused trading and since when.
 ``last_signal``, ``last_boundary``, ``next_boundary``, ``updated_at``; the store adds
 ``heartbeat_at`` and ``publisher`` (dropped events, write failures).
 
@@ -69,6 +71,12 @@ EVENT_TYPES = {
     "recovery.paused": {"reason": CODE, "phase": CODE},
     "recovery.resumed": {"phase": CODE, "pending_orders": INT},
     "market.status": {"status": MARKET, "source": CODE},
+    # Remote process control (audit). ``request`` is the full random request ID. A
+    # ``refused`` submission was never accepted; it is not the outcome of a request.
+    "control.accepted": {"action": CODE, "source": CODE, "request": CODE},
+    "control.completed": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
+    "control.rejected": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
+    "control.refused": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
 }
 
 _CODE = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")
@@ -223,6 +231,12 @@ def valid_event(event) -> bool:
                for name, value in known_fields(kind, fields).items())
 
 
+def _valid_control(control) -> bool:
+    return (isinstance(control, dict) and type(control.get("enabled")) is bool
+            and type(control.get("paused")) is bool and "paused_since" in control
+            and _fits(TIME, control["paused_since"]))
+
+
 def valid_status(status) -> bool:
     """Whether a decoded stored snapshot (with ``heartbeat_at``) has the shape of the
     schema.
@@ -243,6 +257,8 @@ def valid_status(status) -> bool:
     signal = status["last_signal"]
     if signal is not None and not isinstance(signal, dict):
         return False
+    if "control" in status and not _valid_control(status["control"]):
+        return False  # Optional: only runs with remote control record it.
     frames = instance.get("candle_timeframes")
     if frames is not None and not (isinstance(frames, list) and all(map(_shown, frames))):
         return False
@@ -289,6 +305,21 @@ def position_conflict(state, owned, phase) -> bool:
     if state == "flat":
         return (counted and owned > 0) or phase == "open"
     return False
+
+
+def exposure(status) -> dict:
+    """What a stopped or paused run leaves to its user, as last recorded.
+
+    ``unresolved``: an order is pending or its outcome uncertain (or not recorded): only a
+    manual reconciliation on Capital.com can tell the actual position.
+    """
+    orders, position = status["orders"], status["position"]
+    counts = orders["pending_entries"], orders["pending_exits"]
+    pending = None if None in counts else sum(counts)
+    return {"owned_positions": position["owned_positions"],
+            "unowned_positions": position["unowned_positions"], "pending_orders": pending,
+            "outcome_uncertain": orders["outcome_uncertain"],
+            "unresolved": orders["outcome_uncertain"] or pending is None or pending > 0}
 
 
 def assess(status, *, now=None, process=None) -> dict:
@@ -370,6 +401,8 @@ def assess(status, *, now=None, process=None) -> dict:
         reasons.append("network_recovery_paused")
     if lifecycle == STARTING:
         reasons.append("starting")
+    if (status.get("control") or {}).get("paused") is True and lifecycle not in FINISHED:
+        reasons.append("paused_by_user")
     if (position.get("unowned_positions") or 0) > 0:
         reasons.append("unowned_positions_on_instrument")
     next_boundary = parse_time(status.get("next_boundary"))

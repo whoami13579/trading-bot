@@ -295,6 +295,9 @@ confirmations and recovery by their meaning; redirected logs are plain text.
   remembered after a restart. This warning is given on **every** exit with such an
   order: a signal, any stop, and also a normal `--cycles` completion. An order sent in
   the final cycle has had no wait in which to be confirmed, so it is always reported.
+* **Paused by the user** (`--remote-control`): an outage and its recovery never end the
+  pause, and a restart with `--remote-control` starts paused. A resume during an outage is
+  refused. See [process control](management.md#process-control).
 * **Restart after a network stop** (for example `--max-outage` reached, or recovery
   disabled): the strategy reads broker positions every cycle and opens a position only
   when none exists for the symbol. A restarted DEMO process owns nothing (ownership is

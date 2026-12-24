@@ -27,6 +27,7 @@ from trading_bot.discord_monitor import render
 from trading_bot.discord_monitor.commands import order_outcome
 from trading_bot.discord_monitor.render import literal, when
 from trading_bot.management import schema
+from trading_bot.management.control import PAUSE_NOT_RECORDED
 from trading_bot.management.interface import Command, ControlRequest
 
 _LOGGER = logging.getLogger(__name__)
@@ -143,6 +144,29 @@ def classify(environment, instance_id, event, *, label=None) -> Notification | N
         return note(("market_status",), f"market {literal(fields.get('status'))}", details=[
             ("Source", literal(fields.get("source")), True)],
             key=(*throttle, fields.get("status")))
+    if kind.startswith("control.") and kind in schema.EVENT_TYPES:
+        outcome = kind.split(".")[1]
+        action = literal(fields.get("action"))
+        completed = outcome == "completed"
+        description = {
+            ("pause", True): "Trading is PAUSED by the user: no new signals or orders, including "
+                             "strategy exits. Open positions are not closed.",
+            ("resume", True): "Trading resumed; the next future boundary is used.",
+        }.get((fields.get("action"), completed),
+              "Accepted by the trading process; not performed yet." if outcome == "accepted"
+              else "Not performed." if outcome == "rejected"
+              else "This submission was refused and changed nothing. An earlier request is not "
+                   "affected." if outcome == "refused" else None)
+        if description and fields.get("reason") == PAUSE_NOT_RECORDED:
+            description += " This could not be recorded: a restart would NOT stay paused."
+        details = [("Requested by", literal(fields.get("source")), True),
+                   ("Request", literal((fields.get("request") or "")[:8]), True)]
+        if fields.get("reason"):
+            details.insert(0, ("Reason", literal(fields["reason"]), True))
+        return note(("bot_control",), f"{action} {outcome.upper()}",
+                    "info" if outcome == "accepted" else "success"
+                    if completed and fields.get("action") == "resume" else "warning",
+                    details=details, description=description, critical=True)
     return note(("system_logs",), "unrecognized event type",
                 key=(environment, instance_id, "unrecognized"))
 
@@ -316,9 +340,10 @@ class EventFeed:
     """
 
     def __init__(self, interface, *, environments=schema.ENVIRONMENTS, page=DEFAULT_PAGE,
-                 clock=schema.utc_now):
+                 clock=schema.utc_now, control=False):
         self.interface = interface
         self.environments = tuple(environments)
+        self.control = control  # Only named in the online notice.
         self.page = page
         self._clock = clock
         self.cursors = {}  # (environment, instance_id) -> last event id handled.
@@ -522,7 +547,8 @@ class EventFeed:
                  else "status unreadable now: UNKNOWN")
                  for (env, iid), assessment, label in overview]
         body = render.embed(
-            "Discord monitor online (read-only)",
+            "Discord monitor online " + ("(DEMO process control enabled)" if self.control
+                                         else "(read-only)"),
             (f"Monitoring {len(overview)} recorded instance{'s' if len(overview) != 1 else ''} "
              f"({', '.join(self.environments)}). Earlier events are not replayed; use /logs.\n"
              + "\n".join(lines)), severity="info", timestamp=self._clock())
