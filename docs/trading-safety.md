@@ -10,7 +10,7 @@ implementations as the original commands:
 | --- | --- | --- |
 | Moving average | `tb-trade --strategy moving-average` | `trading-bot-moving-average` |
 | SMA | `tb-trade --strategy sma` | `trading-bot-sma` |
-| HMA | `tb-trade --strategy hma` | `trading-bot-hma` |
+| HMA (default on DEMO) | `tb-trade` or `tb-trade --strategy hma` | `trading-bot-hma` |
 | EMA/HMA | `tb-trade --strategy ema-hma` | `trading-bot-ema-hma` |
 | Multiple HMA | `tb-trade --strategy multiple-hma` | `trading-bot-multiple-hma` |
 | DEMO order test (one BUY 100 EURUSD) | — (not a strategy) | `uv run test.py` |
@@ -26,10 +26,11 @@ and `tb-trade --strategy grid` are rejected in every mode before any strategy,
 credential or broker code is loaded. Use `tb-backtest` for them.
 
 ```bash
-# DEMO
-uv run tb-trade --strategy hma
+# DEMO: HMA is the default strategy; this can place orders
+uv run tb-trade
+uv run tb-trade --strategy hma   # the same
 
-# LIVE
+# LIVE: --strategy is required
 uv run tb-trade --strategy hma --REAL
 ```
 
@@ -47,8 +48,9 @@ These are online strategy commands and can place orders when preflight succeeds.
 `--help` exits before credentials or network access. Use the offline test runner
 for validation, not a running strategy.
 
-`tb-trade` changes nothing between the command line and the strategy. It requires
-exactly one `--strategy` and refuses unknown or simulation-only strategies,
+`tb-trade` changes nothing between the command line and the strategy. It accepts
+at most one `--strategy`, uses `hma` on DEMO when none is given, and refuses LIVE
+without an explicit strategy, unknown or simulation-only strategies,
 backtesting options, and environment spellings other than `--REAL`/`--real`.
 It then calls the strategy's existing entry point once with the remaining
 arguments. `tb-trade` has no broker, retry or order code. Every strategy entry

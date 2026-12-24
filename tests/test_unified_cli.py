@@ -252,9 +252,11 @@ class TradeCliTests(unittest.TestCase):
         for argv in (["--help"], ["-h"], ["--help", "--REAL"]):
             code, out, err = run_main(argv)
             self.assertEqual((code, err), (0, ""))
-            self.assertIn("usage: tb-trade --strategy STRATEGY [--REAL | --real]", out)
+            self.assertIn("usage: tb-trade [--strategy STRATEGY] [--REAL | --real]", out)
             self.assertIn(registry.capability_table(), out)
             self.assertIn("tb-backtest --strategy NAME", out)
+            self.assertIn("Default on DEMO: hma", out)
+            self.assertIn("including tb-trade with\nno arguments", out)
 
     def test_list_strategies_prints_the_complete_capability_matrix(self):
         code, out, err = run_main(["--list-strategies"])
@@ -270,11 +272,38 @@ class TradeCliTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertUsageError(argv, "--list-strategies takes no other arguments")
 
-    def test_strategy_selection_is_required_explicit_and_single(self):
-        self.assertUsageError([], "--strategy is required")
-        self.assertUsageError(["--REAL"], "--strategy is required")
-        self.assertUsageError(["--symbol", "EURUSD"], "--strategy is required")
-        self.assertUsageError(["hma"], "--strategy is required")
+    def test_live_requires_an_explicit_strategy(self):
+        for flag in ("--REAL", "--real"):
+            for argv in ([flag], [flag, "--size", "50"], ["--time-frame", "MINUTE_5", flag],
+                         ["--read-only", flag], ["hma", flag], ["--strat", "hma", flag],
+                         ["--", flag]):
+                with self.subTest(argv=argv):
+                    self.assertUsageError(argv, "requires an explicit strategy",
+                                          "tb-trade --strategy NAME --REAL")
+
+    def test_missing_strategy_dispatches_once_to_hma_with_all_arguments(self):
+        self.assertTrue(registry.get(trade.DEFAULT_STRATEGY).supports(DEMO))
+        for extra in ([], ["--time-frame", "MINUTE_5"], ["--read-only", "--cycles", "1"],
+                      SPECIFIC["hma"]):
+            seen = []
+            entry = Mock(side_effect=lambda: seen.append(list(sys.argv)) or 7)
+            loaded = []
+            with self.subTest(extra=extra), \
+                    patch.object(Strategy, "load_trading_entry",
+                                 new=lambda strategy: loaded.append(strategy.key) or entry):
+                self.assertEqual(run_main(extra)[0], 7)
+                entry.assert_called_once_with()
+                self.assertEqual(loaded, ["hma"])
+                self.assertEqual(seen, [["tb-trade --strategy hma", *extra]])
+
+    def test_default_strategy_keeps_option_and_environment_rejections(self):
+        self.assertUsageError(["--backtest"], "use: tb-backtest --strategy hma")
+        self.assertUsageError(["--long_period", "5"], "not accepted by tb-trade")
+        for option in ("--live", "--LIVE", "--demo", "--environment=live"):
+            with self.subTest(option=option):
+                self.assertUsageError([option], "LIVE is selected only with --REAL or --real")
+
+    def test_explicit_strategy_selection_is_single(self):
         self.assertUsageError(["--strategy"], "expected one argument")
         for argv in (["--strategy", "hma", "--strategy", "sma"],
                      ["--strategy", "hma", "--strategy", "hma"],
@@ -282,9 +311,6 @@ class TradeCliTests(unittest.TestCase):
                      ["--strategy", "hma", "--REAL", "--strategy=grid"]):
             with self.subTest(argv=argv):
                 self.assertUsageError(argv, "--strategy may be given only once")
-        for argv in (["--strat", "hma"], ["--strategies", "hma"]):  # No abbreviations.
-            with self.subTest(argv=argv):
-                self.assertUsageError(argv, "--strategy is required")
 
     def test_unknown_strategies_are_rejected(self):
         for key in ("nonexistent", "HMA", "ema_hma", "trading_bot.strategies.hma", "os:system", ""):
@@ -401,6 +427,39 @@ class ForwardingEquivalenceTests(unittest.TestCase):
                     actual = self.startup(key, lambda: trade.main(["--strategy", key, *extra]))
                     self.assertEqual(actual, expected)
                     self.assertIs(actual[0]["real"], "--REAL" in extra or "--real" in extra)
+
+    def test_default_invocation_equals_explicit_hma(self):
+        for extra in ([], ["--time-frame", "MINUTE_5"], ["--read-only", "--cycles", "1"],
+                      SPECIFIC["hma"]):
+            with self.subTest(extra=extra):
+                actual = self.startup("hma", lambda: trade.main(list(extra)))
+                self.assertEqual(actual, self.startup(
+                    "hma", lambda: trade.main(["--strategy", "hma", *extra])))
+                self.assertIs(actual[0]["real"], False)
+                self.assertIs(actual[0]["read_only"], "--read-only" in extra)
+
+    def test_default_invocation_runs_hma_16_on_30_minute_candles(self):
+        from trading_bot.execution import single_position
+
+        for argv in ([], ["--strategy", "hma"]):
+            with self.subTest(argv=argv), patch.object(single_position, "run") as run:
+                run_main(argv)
+                run.assert_called_once()
+                strategy = run.call_args.args[0]
+                self.assertEqual((strategy.key, strategy.label, strategy.candle_timeframes,
+                                  strategy.schedule, strategy.symbol, strategy.size),
+                                 ("hma", "HMA(16) | MINUTE_30", ("MINUTE_30",), [0, 30], "EURUSD", 100))
+
+    def test_mistyped_strategy_selection_never_starts_the_default(self):
+        module = importlib.import_module("trading_bot.strategies.hma")
+        for argv in (["sma"], ["hma"], ["--strat", "sma"], ["--strategies", "hma"],
+                     ["--strat=ema-hma"], ["--REA"], ["--REAL=1"]):
+            with self.subTest(argv=argv), \
+                    patch.object(module, "create_trading_api", side_effect=AssertionError) as api:
+                code, _, err = run_main(argv)
+                self.assertEqual(code, 2, err)
+                self.assertIn("unrecognized arguments" if argv != ["--REAL=1"] else "error:", err)
+                api.assert_not_called()
 
     def test_strategy_defaults_are_unchanged(self):
         for key in TRADABLE:
@@ -535,7 +594,8 @@ class TradeIsolationTests(GuardedChild, unittest.TestCase):
 
     def test_help_listing_and_rejections_load_no_strategy_or_broker_module(self):
         cases = {
-            ("--help",): 0, ("--list-strategies",): 0, (): 2,
+            ("--help",): 0, ("--list-strategies",): 0,
+            ("--REAL",): 2, ("--real", "--size", "50"): 2, ("--backtest",): 2,
             ("--strategy", "donchian"): 2, ("--strategy", "grid"): 2,
             ("--strategy", "grid", "--REAL"): 2, ("--strategy", "grid", "--real"): 2,
             ("--strategy", "nonexistent"): 2, ("--strategy", "hma", "--strategy", "sma"): 2,
@@ -557,6 +617,20 @@ class TradeIsolationTests(GuardedChild, unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"usage: tb-trade --strategy {key}", result.stdout)
                 self.assertIn("--REAL", result.stdout)
+
+    def test_installed_default_invocation_reaches_the_explicit_hma_startup(self):
+        for extra in ([], ["--read-only", "--cycles", "1"]):
+            with self.subTest(extra=extra):
+                default, explicit = (
+                    self.command("tb-trade", *argv, *extra, fake_startup=True,
+                                 forbid=("trading_bot.risk",))
+                    for argv in ([], ["--strategy", "hma"]))
+                self.assertEqual(default.returncode, 97, default.stderr)
+                record = json.loads(default.stdout.splitlines()[-1])
+                self.assertEqual(record, json.loads(explicit.stdout.splitlines()[-1]))
+                self.assertEqual(record["args"]["real"], "False")
+                # Read-only runs ask for a client that refuses every mutation.
+                self.assertIs(record["order_execution"], not extra)
 
     def test_installed_legacy_command_and_tb_trade_reach_identical_startup(self):
         cases = [(key, extra) for key in TRADABLE

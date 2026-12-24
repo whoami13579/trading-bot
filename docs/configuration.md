@@ -28,8 +28,9 @@ search, or shell-variable overrides. **Do not `source .env`**: the API key name
 contains hyphens. Missing, ambiguous, duplicate, placeholder, unexpected, or insecure
 configuration is rejected. No credential values are logged or changed.
 
-On the command line, `uv run tb-trade --strategy NAME` selects DEMO, and only an
-explicit `--REAL` or `--real` selects LIVE; `tb-trade` refuses `--live`, `--demo`
+On the command line, `uv run tb-trade` (HMA) and `uv run tb-trade --strategy NAME`
+select DEMO. Only an explicit `--REAL` or `--real` selects LIVE, and it requires
+`--strategy NAME`; `tb-trade` refuses `--live`, `--demo`
 and `--environment` rather than guessing. The legacy strategy commands use the same
 two flags. Historical backtesting (`tb-backtest`) never selects an environment and
 refuses `--REAL`, `--real` and `--account`. See the [CLI guide](cli.md).
