@@ -154,11 +154,13 @@ def classify(environment, instance_id, event, *, label=None) -> Notification | N
             ("resume", True): "Trading resumed; the next future boundary is used.",
         }.get((fields.get("action"), completed),
               "Accepted by the trading process; not performed yet." if outcome == "accepted"
-              else "Not performed." if outcome == "rejected" else None)
+              else "Not performed." if outcome == "rejected"
+              else "This submission was refused and changed nothing. An earlier request is not "
+                   "affected." if outcome == "refused" else None)
         if description and fields.get("reason") == PAUSE_NOT_RECORDED:
             description += " This could not be recorded: a restart would NOT stay paused."
         details = [("Requested by", literal(fields.get("source")), True),
-                   ("Request", literal(fields.get("request")), True)]
+                   ("Request", literal((fields.get("request") or "")[:8]), True)]
         if fields.get("reason"):
             details.insert(0, ("Reason", literal(fields["reason"]), True))
         return note(("bot_control",), f"{action} {outcome.upper()}",

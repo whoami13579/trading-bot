@@ -217,7 +217,7 @@ Details: [process control](management.md#process-control).
 | `cycle.skipped` | system-logs | Throttled per reason |
 | Any other event type | system-logs | "unrecognized event type" only: neither its name nor its fields are shown. Throttled |
 | `market.status` | market-status | Trading schedule only |
-| `control.accepted`, `control.completed`, `control.rejected` | bot-control | Audit of process control |
+| `control.accepted`, `control.completed`, `control.rejected`, `control.refused` | bot-control | Audit of process control |
 | Status: stopped reporting, boundary overdue, unowned positions, inconsistent position | errors | From the assessment at each poll, once per occurrence |
 | Store or instance unreadable | errors | After three consecutive failed polls, once, and "restored" / "readable again" on recovery (bot-status) |
 | Delayed start with a full page of new events | errors | "events may be missing": see below |

@@ -416,24 +416,24 @@ class ControlClient:
         return None
 
     def _recorded(self, request, otherwise) -> dict:
-        """The outcome in the run's own audit events, or ``uncertain`` with ``otherwise``."""
+        """The one outcome in the run's own audit events for exactly this request, or
+        ``uncertain`` with ``otherwise``. A refused submission is no outcome."""
         try:
             events = self.reader.events(CONTROL_ENVIRONMENT, request.instance_id,
                                         limit=DEFAULT_MAX_EVENTS)
         except StoreUnavailable:
             events = []
-        for event in events:
-            fields = event["fields"]
-            if (event["run_id"] != request.run_id
-                    or fields.get("request") != request.request_id[:8]
-                    or fields.get("action") != request.action):
-                continue
-            if event["type"] == "control.completed":
-                return self._outcome(COMPLETED, None, request,
-                                     persisted=fields.get("reason") != PAUSE_NOT_RECORDED)
-            if event["type"] == "control.rejected":
-                return self._outcome(REJECTED, fields.get("reason"), request)
-        return self._outcome(UNCERTAIN, otherwise, request)
+        outcomes = [event for event in events
+                    if event["type"] in ("control.completed", "control.rejected")
+                    and event["run_id"] == request.run_id
+                    and event["fields"].get("request") == request.request_id
+                    and event["fields"].get("action") == request.action]
+        if len(outcomes) != 1:
+            return self._outcome(UNCERTAIN, otherwise, request)
+        reason = outcomes[0]["fields"].get("reason")
+        if outcomes[0]["type"] == "control.rejected":
+            return self._outcome(REJECTED, reason, request)
+        return self._outcome(COMPLETED, None, request, persisted=reason != PAUSE_NOT_RECORDED)
 
     def _outcome(self, state, reason=None, request=None, *, persisted=None) -> dict:
         exposure = None

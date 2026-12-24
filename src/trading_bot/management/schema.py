@@ -71,10 +71,12 @@ EVENT_TYPES = {
     "recovery.paused": {"reason": CODE, "phase": CODE},
     "recovery.resumed": {"phase": CODE, "pending_orders": INT},
     "market.status": {"status": MARKET, "source": CODE},
-    # Remote process control (audit). ``request`` is a random correlation prefix.
+    # Remote process control (audit). ``request`` is the full random request ID. A
+    # ``refused`` submission was never accepted; it is not the outcome of a request.
     "control.accepted": {"action": CODE, "source": CODE, "request": CODE},
     "control.completed": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
     "control.rejected": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
+    "control.refused": {"action": CODE, "source": CODE, "request": CODE, "reason": CODE},
 }
 
 _CODE = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")

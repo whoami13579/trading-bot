@@ -22,6 +22,11 @@ ones, and a pause or resume while another one is in progress. A resume the tradi
 thread does not take within ``RESUME_MAX_WAIT`` is rejected, so that trading never
 resumes unexpectedly later. A stop supersedes an outstanding pause or resume.
 
+Audit events name the full request ID. ``control.accepted`` is followed by at most one
+``control.completed`` or ``control.rejected``, the outcome of that request. A submission
+that is not accepted is ``control.refused``: it says nothing about an earlier request with
+the same ID, so it is never evidence of an outcome.
+
 This module holds no broker access: control never submits, changes or closes an order.
 """
 
@@ -44,7 +49,8 @@ ACCEPTED, COMPLETED, REJECTED, UNCERTAIN = "accepted", "completed", "rejected", 
 CONTROL_ENVIRONMENT = "demo"  # The only environment that can be controlled.
 REQUEST_MAX_AGE = 30.0  # Seconds between issuing a request and its submission.
 RESUME_MAX_WAIT = 15.0  # Seconds the trading thread may take to pick up a resume.
-MAX_RESULTS = 64  # Remembered finished requests; outstanding ones (at most 3) are never evicted.
+MAX_RESULTS = 64  # Remembered outcomes, and as many refused submissions. Outstanding
+# requests (at most 3) are never evicted, and refusals never evict an outcome.
 
 PAUSE_NOT_RECORDED = "pause_not_recorded"  # Audit note: a restart would not stay paused.
 
@@ -115,7 +121,8 @@ class ProcessControl:
         self._stop = None
         self._last_issued = None
         self._closed = False
-        self._results = OrderedDict()  # request ID -> {"action", "state", "reason"}.
+        self._results = OrderedDict()  # request ID -> {"state", "reason", "refused"}.
+        self._forgot = False  # An outcome was evicted: an unknown ID may be an old request.
         self._ready = threading.Event()
         self._failure = "control_not_started"
 
@@ -169,10 +176,13 @@ class ProcessControl:
             reason = self._refusal(request)
             if reason is not None:
                 # A known ID keeps its recorded outcome; a refused new one can never
-                # succeed later under the same ID.
+                # succeed later under the same ID. Once outcomes were forgotten, a new ID
+                # cannot be told from a replayed one.
                 if request.request_id not in self._results:
-                    self._remember(request, REJECTED, reason)
-                self._event("control.rejected", request, reason)
+                    state, known = ((UNCERTAIN, "unknown_request") if self._forgot
+                                    else (REJECTED, reason))
+                    self._remember(request, state, known, refused=True)
+                self._event("control.refused", request, reason)
                 return {"state": REJECTED, "reason": reason}
             self._last_issued = request.issued_at
             self._remember(request, ACCEPTED, None)
@@ -253,12 +263,14 @@ class ProcessControl:
 
     # --- internals (lock held) ----------------------------------------------------
 
-    def _remember(self, request, state, reason):
-        self._results[request.request_id] = {"action": request.action, "state": state,
-                                             "reason": reason}
-        finished = [key for key, entry in self._results.items() if entry["state"] != ACCEPTED]
+    def _remember(self, request, state, reason, *, refused=False):
+        self._results[request.request_id] = {"state": state, "reason": reason,
+                                             "refused": refused}
+        finished = [key for key, entry in self._results.items()
+                    if entry["state"] != ACCEPTED and entry["refused"] is refused]
         for key in finished[:-MAX_RESULTS]:
             del self._results[key]
+            self._forgot = self._forgot or not refused
 
     def _finish(self, request, state, reason, *, note=None):
         """``note``: a reason for the audit event only."""
@@ -270,15 +282,15 @@ class ProcessControl:
         self._event(f"control.{state}", request, reason or note)
 
     def _event(self, event_type, request, reason=None):
-        """Audit: a sanitized event in the bounded store and one log line. The request is
-        named by a short random prefix; no Discord or broker identifier is recorded."""
+        """Audit: a sanitized event in the bounded store and one log line. The request ID is
+        random; no Discord or broker identifier is recorded. The log shows a prefix of it."""
         fields = {"action": request.action, "source": request.source,
-                  "request": request.request_id[:8]}
+                  "request": request.request_id}
         if reason is not None:
             fields["reason"] = reason
         _LOGGER.warning("Remote control %s action=%s source=%s request=%s%s",
                         event_type.split(".")[1], request.action, request.source,
-                        fields["request"], f" reason={reason}" if reason else "")
+                        request.request_id[:8], f" reason={reason}" if reason else "")
         if self._record is not None:
             try:
                 self._record(event_type, fields)

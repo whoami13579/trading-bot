@@ -161,7 +161,8 @@ class ProcessControlTests(unittest.TestCase):
         for kind, fields in self.events:
             self.assertEqual(schema.event_fields(kind, fields), fields)
             self.assertEqual(set(fields), {"action", "source", "request", "reason"})
-            self.assertEqual(len(fields["request"]), 8)
+            self.assertRegex(fields["request"], r"\A[0-9a-f]{32}\Z")
+            self.assertEqual(kind, "control.refused")
 
     def flood(self, control):
         for _ in range(control_module.MAX_RESULTS + 5):
@@ -178,7 +179,7 @@ class ProcessControlTests(unittest.TestCase):
         self.assertTrue(self.control.complete(item))
         self.assertEqual(self.control.result(item.request_id)["state"], COMPLETED)
         self.assertEqual([fields["request"] for kind, fields in self.events
-                          if kind == "control.completed"], [item.request_id[:8]])
+                          if kind == "control.completed"], [item.request_id])
         self.control.submit(request(RESUME))  # Its result is remembered from its end on.
         self.assertEqual(self.control.result(item.request_id)["state"], COMPLETED)
         stop = request(STOP)
@@ -186,6 +187,36 @@ class ProcessControlTests(unittest.TestCase):
         self.flood(self.control)
         self.assertEqual(self.control.result(stop.request_id)["state"], ACCEPTED)
         self.assertLessEqual(len(self.control._results), control_module.MAX_RESULTS + 3)
+
+    def test_a_refused_submission_never_replaces_an_outcome(self):
+        item = request()
+        self.control.submit(item)
+        self.assertEqual(self.reason(item), "duplicate_request")
+        self.control.complete(self.control.take())
+        for _ in range(3):
+            self.flood(self.control)  # Refusals do not evict an outcome.
+        self.assertEqual(self.reason(item), "duplicate_request")
+        self.assertEqual(self.control.result(item.request_id)["state"], COMPLETED)
+        self.assertEqual([kind for kind, fields in self.events
+                          if fields["request"] == item.request_id],
+                         ["control.accepted", "control.refused", "control.completed",
+                          "control.refused"])
+
+    def forget(self, control):
+        """Perform enough later requests to evict every earlier outcome."""
+        for _ in range(control_module.MAX_RESULTS + 1):
+            self.assertIsNone(control.submit(request(RESUME if control.paused else PAUSE))["reason"])
+            control.complete(control.take())
+
+    def test_a_replay_of_a_forgotten_request_is_uncertain_not_rejected(self):
+        item = request()
+        self.control.submit(item)
+        self.control.complete(self.control.take())
+        self.forget(self.control)
+        self.assertEqual(self.control.submit(item)["state"], REJECTED)  # Never performed again.
+        self.assertEqual(self.control.result(item.request_id),
+                         {"state": UNCERTAIN, "reason": "unknown_request"})
+        self.assertLessEqual(len(self.control._results), 2 * control_module.MAX_RESULTS + 3)
 
     def test_live_and_malformed_requests_cannot_be_built(self):
         with self.assertRaises(ControlRefused) as caught:
@@ -335,14 +366,23 @@ class SocketTests(RuntimeCase):
 
         self.assertEqual(execute("a" * 32), (UNCERTAIN, "unknown_request", None))
         fields = {"action": "pause", "source": "test"}
-        self.audit(("control.completed", {**fields, "request": "b" * 8}),
-                   ("control.completed", {**fields, "request": "c" * 8,
+        same_prefix = "a" * 8 + "0" * 24
+        self.audit(("control.completed", {**fields, "request": "b" * 32}),
+                   ("control.completed", {**fields, "request": "c" * 32,
                                           "reason": "pause_not_recorded"}),
-                   ("control.rejected", {**fields, "request": "d" * 8, "reason": "already_paused"}))
+                   ("control.rejected", {**fields, "request": "d" * 32,
+                                         "reason": "superseded_by_stop"}),
+                   ("control.completed", {**fields, "request": same_prefix}),
+                   ("control.refused", {**fields, "request": "e" * 32, "reason": "already_paused"}),
+                   ("control.completed", {**fields, "request": "f" * 32}),
+                   ("control.rejected", {**fields, "request": "f" * 32, "reason": "safety_halt"}))
         self.assertEqual(execute("a" * 32), (UNCERTAIN, "unknown_request", None))
         self.assertEqual(execute("b" * 32), (COMPLETED, None, True))
         self.assertEqual(execute("c" * 32), (COMPLETED, None, False))
-        self.assertEqual(execute("d" * 32), (REJECTED, "already_paused", None))
+        self.assertEqual(execute("d" * 32), (REJECTED, "superseded_by_stop", None))
+        # A refused submission or contradictory events do not establish an outcome.
+        self.assertEqual(execute("e" * 32), (UNCERTAIN, "unknown_request", None))
+        self.assertEqual(execute("f" * 32), (UNCERTAIN, "unknown_request", None))
         # Another run that answers cannot say what became of the request either.
         self.control.run_id = "run-2"
         self.assertEqual(execute("a" * 32), (UNCERTAIN, "run_replaced", None))
@@ -352,6 +392,33 @@ class SocketTests(RuntimeCase):
         with patch.object(ControlClient, "_unavailable", return_value=None):
             self.assertEqual(execute("a" * 32), (UNCERTAIN, "run_ended", None))
             self.assertEqual(execute("b" * 32), (COMPLETED, None, True))
+
+    def test_a_rejected_duplicate_never_hides_the_outcome_of_the_original(self):
+        """Accepted, duplicate refused while pending, completed, evicted, then polled."""
+        recorded = []
+        self.control._record = lambda kind, fields: recorded.append((kind, fields))
+        exchange, original = ControlClient._exchange, secrets.token_hex(16)
+
+        def meanwhile(client, instance_id, message):
+            reply = exchange(client, instance_id, message)
+            if message["op"] == "submit":
+                self.assertEqual(reply["state"], ACCEPTED)
+                again = exchange(client, instance_id, message)
+                self.assertEqual((again["state"], again["reason"]), (REJECTED, "duplicate_request"))
+                self.control.complete(self.control.take())
+                ProcessControlTests.forget(self, self.control)
+                again = exchange(client, instance_id, message)  # Also after the eviction.
+                self.assertEqual(again["state"], REJECTED)
+                self.audit(*recorded)
+            return reply
+
+        with patch.object(ControlClient, "_exchange", meanwhile):
+            outcome = self.execute(PAUSE, request_id=original)
+        self.assertEqual((outcome["state"], outcome["reason"], outcome["persisted"]),
+                         (COMPLETED, None, True))
+        self.assertEqual([kind for kind, fields in recorded if fields["request"] == original],
+                         ["control.accepted", "control.refused", "control.completed",
+                          "control.refused"])
 
     def test_a_pause_that_cannot_be_recorded_is_reported_and_retried(self):
         events = []
@@ -1073,12 +1140,13 @@ class DiscordControlTests(DiscordCase):
         self.assertEqual(self.interface.requests, [])
 
     def test_audit_events_are_notified_with_their_meaning(self):
-        fields = {"action": "pause", "source": "discord", "request": "abcd1234"}
+        fields = {"action": "pause", "source": "discord", "request": "abcd1234" + "0" * 24}
         for kind, extra, expected in (
                 ("control.accepted", {}, "not performed yet"),
                 ("control.completed", {}, "Open positions are not closed"),
                 ("control.completed", {"reason": "pause_not_recorded"}, "would NOT stay paused"),
-                ("control.rejected", {"reason": "already_paused"}, "Not performed")):
+                ("control.rejected", {"reason": "superseded_by_stop"}, "Not performed"),
+                ("control.refused", {"reason": "duplicate_request"}, "earlier request is not")):
             entry = {"id": 1, "type": kind, "at": schema.iso(schema.utc_now()),
                      "fields": {**fields, **extra}}
             note = classify("demo", INSTANCE, entry)

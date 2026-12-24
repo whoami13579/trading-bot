@@ -274,7 +274,8 @@ Each event has `id` (store order), `run_id`, `seq` (per run, gaps mean drops), `
 | `recovery.paused` | `reason`, `phase` (`startup`/`scheduled`) | `NetworkSupervisor` pauses for a transient outage |
 | `recovery.resumed` | `phase`, `pending_orders` | Connectivity and broker state were verified again |
 | `market.status` | `status` (`open`/`closed`), `source` | Only for strategies with a five-day trading week. `source=trading_schedule` is the configured FX trading week (`TradingApi.is_market_open`), not broker market status |
-| `control.accepted`, `control.completed`, `control.rejected` | `action`, `source`, `request` (random 8-character prefix), `reason` | Audit of [process control](#process-control). A completed stop is recorded as `lifecycle.stopped` |
+| `control.accepted`, `control.completed`, `control.rejected` | `action`, `source`, `request` (the full random request ID), `reason` | Audit of [process control](#process-control): an accepted request and its outcome. A completed stop is recorded as `lifecycle.stopped` |
+| `control.refused` | The same | A submission that was not accepted, such as a duplicate. It says nothing about an earlier request with the same ID |
 
 Market closure is never inferred from missing candles. A missing candle is reported
 as `cycle.skipped reason=signal_unavailable`.
@@ -377,8 +378,10 @@ the user saw, so a request never reaches a later run. `data["state"]` is:
 `ok` is true only for `completed`. `data["exposure"]` lists owned and unowned positions,
 pending orders and an uncertain outcome as last recorded; `unresolved` means that a manual
 reconciliation is needed. The client submits once and never resubmits. It resolves
-a lost answer by reading the request's state or its audit event. The process never forgets
-an outstanding request, and remembers the last 64 finished ones.
+a lost answer by reading the request's state, or the one `control.completed` or
+`control.rejected` event with its full request ID. Without that evidence the result is
+`uncertain`. The process never forgets an outstanding request. It remembers the last 64
+outcomes and, separately, the last 64 refused submissions.
 
 Reasons: `control_demo_only`, `control_not_configured`, `control_not_enabled`,
 `control_unavailable`, `control_platform_unsupported`, `instance_not_found`,
