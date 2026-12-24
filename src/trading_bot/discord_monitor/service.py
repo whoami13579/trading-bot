@@ -14,9 +14,10 @@ discord.py; tests use a fake). Two loops run independently:
   Discord refuses (missing access, unknown or unverified channel) is dropped, never
   retried.
 
-Failure isolation: the service is a separate process that only reads the store
-(read-only SQLite connections) and holds no broker credentials. Nothing here can block,
-slow or change the trading process, and nothing can submit an order. Discord downtime,
+Failure isolation: the service is a separate process that reads the store (read-only
+SQLite connections) and holds no broker credentials. Nothing here can block or slow the
+trading process, and nothing can submit an order. Only a confirmed control command
+(``control``, opt-in) asks a DEMO process to pause, resume or stop. Discord downtime,
 rate limits and reconnections only delay or summarize notifications.
 
 No replay floods: event cursors live in memory across Discord reconnections and start
@@ -32,6 +33,7 @@ import time
 
 from trading_bot.discord_monitor import access, render
 from trading_bot.discord_monitor.commands import Commands
+from trading_bot.discord_monitor.control import Controls
 from trading_bot.discord_monitor.notifications import (
     DEFAULT_OUTBOX_CAPACITY, DEFAULT_THROTTLE_WINDOW, EventFeed, Outbox, Pending, Throttle)
 from trading_bot.management import schema
@@ -86,7 +88,10 @@ class DiscordService:
         self._monotonic = monotonic
         self._sleep = sleep
         self.commands = Commands(interface, environments=config.environments, clock=clock)
-        self.feed = EventFeed(interface, environments=config.environments, clock=clock)
+        self.controls = Controls(interface, clock=clock, monotonic=monotonic) \
+            if config.control_enabled else None
+        self.feed = EventFeed(interface, environments=config.environments, clock=clock,
+                              control=config.control_enabled)
         self.throttle = Throttle(throttle_window)
         self.outbox = Outbox(outbox_capacity)
         self._next_send = {}  # channel -> monotonic time of its next allowed send.
@@ -105,6 +110,16 @@ class DiscordService:
         if not access.authorized(self.config, caller, name):
             return None
         return await asyncio.to_thread(self.commands.run, name, **options)
+
+    async def control(self, step, caller, *args, **options):
+        """One control step (``prompt``, ``confirm`` or ``cancel``) of an authorized
+        control user, or None when ``caller`` is denied. Every step is checked again."""
+        if self.controls is None or not access.authorized(self.config, caller, step, control=True):
+            return None
+        run = {"prompt": lambda: self.controls.prompt(args[0], caller, **options),
+               "confirm": lambda: self.controls.confirm(args[0], caller),
+               "cancel": lambda: self.controls.cancel(args[0], caller)}[step]
+        return await asyncio.to_thread(run)
 
     # --- polling and routing ----------------------------------------------------
 

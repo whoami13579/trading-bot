@@ -17,6 +17,8 @@ reuses the existing mechanisms instead of re-implementing them:
   and LIVE never resume automatically.
 * ``utils.network_recovery.GracefulShutdown``: SIGINT/SIGTERM are deferred while
   the single order request is in flight. Stopping never closes positions.
+* ``management.control.ProcessControl`` (DEMO, opt-in with ``--remote-control``): user
+  pause, resume and stop, taken only at the safe points of ``_control_tick``.
 * ``risk.live_execution.LiveExecution``: the LIVE gate (account, fees, limits,
   broker stop, lock, durable journal, synchronous confirmation), bound to the
   cycle deadline. Every LIVE order goes through it via the client.
@@ -102,7 +104,8 @@ from trading_bot.api.network_errors import TradingUnavailable
 from trading_bot.backtesting.timeframes import MINUTES, floor_time
 from trading_bot.config import strategy_defaults
 from trading_bot.config.trading_config import ConfigurationError, color_allowed, network_policies
-from trading_bot.management.monitor import monitor_for
+from trading_bot.management.control import PAUSE, STOP
+from trading_bot.management.monitor import control_unavailable_text, monitor_for
 from trading_bot.utils.colors import paint_signal
 from trading_bot.utils.network_recovery import (
     CycleGuard,
@@ -120,6 +123,9 @@ _LOGGER = logging.getLogger(__name__)
 BUY, SELL, FLAT, HOLD = "BUY", "SELL", "FLAT", "HOLD"
 SIDES = (BUY, SELL)
 TARGETS = (BUY, SELL, FLAT, HOLD)
+
+CONTROL_POLL_INTERVAL = 1.0  # Seconds between checks for a control request while waiting.
+CONTROL_START_TIMEOUT = 5.0  # Seconds --remote-control may take to become available.
 
 # Reversal policies (see the module documentation).
 REFUSE_REVERSAL, STOP_AND_REVERSE = "refuse", "stop_and_reverse"
@@ -222,6 +228,9 @@ class SinglePositionExecution:
         # Status and event publishing (docs/management.md), on by default. Isolated: it never
         # changes a decision, an order, a confirmation, recovery or shutdown.
         self.monitor = monitor_for(strategy, args, live=self.live, schedule_interval=interval)
+        # User pause/resume/stop (docs/management.md#process-control); None unless a DEMO
+        # run opted in, and every path below is then unchanged.
+        self.control = None if self.live or self.read_only else self.monitor.control
         # Held here, not by a client, so unconfirmed DEMO orders survive client replacement.
         self.pending = PendingOrders(
             strategy.symbol, enabled=not self.live,
@@ -234,6 +243,7 @@ class SinglePositionExecution:
             recovery_policy, environment="live" if self.live else "demo",
             symbol=strategy.symbol, shutdown=self.shutdown, pending=self.pending,
             observer=self.monitor.recovery,
+            tick=None if self.control is None else lambda: self._control_tick(recovering=True),
         )
         self.guard = CycleGuard(interval, args.max_signal_delay)
         self.settle_delay = getattr(args, "candle_settle_delay", 0.0) or 0.0
@@ -274,6 +284,7 @@ class SinglePositionExecution:
     def _execute(self):
         try:
             with self.shutdown:
+                self._start_control()
                 # A transient DEMO startup outage waits before any trade.
                 if self.read_only:
                     self.api = self.supervisor.start(lambda: self.connect(order_execution=False))
@@ -323,7 +334,109 @@ class SinglePositionExecution:
                                confirmed_by="broker_confirmation")
 
     def _pending_poll(self):
+        if self.control is not None:
+            return {"poll": self._controlled_poll()}
         return {"poll": lambda: self.pending.poll(self.api)} if self.pending.pollable() else {}
+
+    # --- user pause, resume and stop -----------------------------------------
+
+    def _start_control(self):
+        """With --remote-control: start only once requests can be received."""
+        if self.control is None:
+            return
+        failure = self.control.wait_ready(CONTROL_START_TIMEOUT)
+        if failure is not None:
+            self._stop_reason = "remote_control_unavailable"
+            raise SystemExit(control_unavailable_text(failure))
+        if self._paused():
+            _LOGGER.warning("Trading starts PAUSED: the user paused this instance in an earlier "
+                            "run, and a restart never resumes trading. No signal or order until "
+                            "a resume request")
+
+    def _paused(self) -> bool:
+        return self.control is not None and self.control.paused
+
+    def _controlled_poll(self):
+        """A wait's ``poll``: control requests every second, and the pending order
+        confirmations at their own interval as without remote control."""
+        due = None  # Monotonic time of the next confirmation check.
+
+        def poll():
+            nonlocal due
+            self._control_tick()
+            if not self.pending.pollable():
+                due = None
+                return CONTROL_POLL_INTERVAL
+            if due is None or self.pending.monotonic() >= due:
+                pause = self.pending.poll(self.api)
+                if pause is None:
+                    due = None
+                    return CONTROL_POLL_INTERVAL
+                due = self.pending.monotonic() + pause
+            return min(CONTROL_POLL_INTERVAL, max(0.0, due - self.pending.monotonic()))
+
+        return poll
+
+    def _control_tick(self, *, recovering=False):
+        """Perform a requested stop, pause or resume, on the trading thread.
+
+        Called only where nothing is in flight: in the waits, and before each freshness
+        check that precedes a signal or an order. An order request, its acknowledgement
+        and a running confirmation check are therefore never interrupted.
+        """
+        request = self.control.take() if self.control is not None else None
+        if request is None:
+            return
+        if request.action == STOP:
+            _LOGGER.warning("Stop requested by the user: graceful shutdown")
+            self.shutdown.stop()  # Raises ShutdownRequested, as SIGTERM does.
+        elif request.action == PAUSE:
+            # No order for the current boundary from here on; owned positions, pending
+            # confirmations, the session and recovery stay under the usual checks.
+            self.guard.expire()
+            self.control.complete(request)
+            _LOGGER.warning("Trading PAUSED by the user: no new signals or orders, including "
+                            "strategy exits, until resumed. Open positions are not closed (%s)",
+                            self._exposure_note(self.status()))
+            self.monitor.control_changed()
+        else:
+            self._resume(request, recovering)
+
+    def _resume(self, request, recovering):
+        """Resume only a healthy run, from broker-verified state and a future boundary."""
+        refusal = ("network_recovery_in_progress" if recovering else
+                   "safety_halt" if self.halted or self.status()["outcome_uncertain"] else None)
+        try:
+            if refusal is None and not self.pending.settle(self.api):
+                refusal = "orders_pending_confirmation"
+            if refusal is None:
+                self.api.prepare_trading_cycle()  # Session and account identity.
+                verified = self.verified = self._verify(self.api)
+                self.monitor.verified(verified.side, verified.unowned)
+        except BaseException:
+            # Still paused. The failure takes its usual path: recovery, halt or shutdown.
+            self.control.reject(request, "revalidation_failed")
+            raise
+        if refusal is not None:
+            self.control.reject(request, refusal)
+            return
+        self.guard.expire()  # Missed boundaries, and one just reached, are never replayed.
+        if self.control.complete(request):
+            _LOGGER.warning("Trading RESUMED by the user: broker positions were verified again; "
+                            "the next future boundary is used")
+        self.monitor.control_changed()
+
+    def _paused_cycle(self):
+        """A boundary while paused: the session and confirmation checks of a normal cycle
+        (reads only), without a signal, a decision or an order."""
+        _LOGGER.debug("Scheduled boundary passed while paused by the user; no signal or order")
+        self.api.prepare_trading_cycle()
+        self.pending.settle(self.api)
+
+    def _order_allowed(self) -> bool:
+        """The last check before an order: no user pause or stop, and a current boundary."""
+        self._control_tick()
+        return self.guard.fresh("order")
 
     def _loop(self):
         completed = 0
@@ -347,13 +460,18 @@ class SinglePositionExecution:
                 if not self.guard.start(boundary):
                     self.monitor.skipped("stale_boundary", boundary)
                     continue
+                self._control_tick()
+                if self._paused() or self.guard.current is None:
+                    self._paused_cycle()
+                    continue
                 if self.verbose:
                     _LOGGER.debug("Current execution time: %s", datetime.now().strftime("%H:%M:%S"))
                     _LOGGER.debug("Strategy: %s | Symbol: %s | Size: %s | Trading days: %d",
                                   self.strategy.label or self.strategy.key, self.strategy.symbol,
                                   self.strategy.size, self.strategy.days)
                 if not self.read_only and not self._settle():
-                    self.monitor.skipped("stale_after_settle_delay", boundary)
+                    self.monitor.skipped("paused_by_user" if self._paused() else
+                                         "stale_after_settle_delay", boundary)
                     continue
                 renewed = self.api.prepare_trading_cycle()
                 if self.read_only:
@@ -364,6 +482,8 @@ class SinglePositionExecution:
                 # A verified replacement client, or a re-raise to stop: uncertain orders,
                 # authentication/identity failures and LIVE never resume.
                 self.api = self.supervisor.recover(unavailable, self.api)
+                if self._paused():
+                    _LOGGER.warning("Connectivity recovered; trading stays PAUSED by the user")
             except Exception:
                 if self.read_only:
                     self._stop_reason = "read_only_cycle_failed"
@@ -444,8 +564,10 @@ class SinglePositionExecution:
         if not self.pending.resolve(api):
             self.monitor.skipped("order_confirmation_pending", self.guard.current)
             return
+        self._control_tick()
         if not self.guard.fresh("signal"):
-            self.monitor.skipped("stale_signal", self.guard.current)
+            self.monitor.skipped("paused_by_user" if self._paused() else "stale_signal",
+                                 self.guard.current)
             return
         value = self.strategy.signal(api, self.guard.current)
         if value is None:
@@ -576,6 +698,7 @@ class SinglePositionExecution:
         Rejected, partial, inconsistent or overdue confirmations raise and stop trading.
         """
         while not self.pending.settle(api):
+            self._control_tick()
             if not self.guard.fresh("reversal_confirmation"):
                 return False
             self.shutdown.check()
@@ -628,7 +751,7 @@ class SinglePositionExecution:
 
     def _open(self, api, side) -> bool:
         """Send one entry; True once acknowledged, False when nothing was sent."""
-        if not self.pending.resolve(api) or not self.guard.fresh("order"):
+        if not self.pending.resolve(api) or not self._order_allowed():
             return False
         symbol, size = self.strategy.symbol, self.strategy.size
 
@@ -654,7 +777,7 @@ class SinglePositionExecution:
     def _close(self, api, deal_id, *, require_full_close=False) -> bool:
         """Close one owned deal; True once acknowledged, False when nothing was sent."""
         # The close needs every earlier order confirmed and a still-current boundary.
-        if not self.pending.resolve(api, attempts=3) or not self.guard.fresh("order"):
+        if not self.pending.resolve(api, attempts=3) or not self._order_allowed():
             return False
 
         # A reversal close asks the LIVE gate for the same full-closure confirmation that

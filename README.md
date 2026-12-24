@@ -32,11 +32,11 @@ uv run tb-backtest --list-strategies
 uv run tb-trade --strategy hma --help
 ```
 
-The offline runner blocks socket connections, HTTP sends, and credential loading.
+The offline runner blocks network connections, HTTP sends, and credential loading.
 `uv --offline` alone controls package downloads; it does not block application
 network access. Keep `.env` and integration state private and ignored.
 
-The optional read-only Discord monitor needs `uv sync --locked --extra discord` and
+The optional Discord monitor needs `uv sync --locked --extra discord` and
 its own private `.env.discord`. Trading, backtesting and the offline checks need
 neither. See [Discord monitoring](docs/discord.md).
 
@@ -139,8 +139,8 @@ src/trading_bot/
                 indicators, legacy backtest helpers and the strategy registry
   risk/         LIVE execution controls, costs, journals, confirmations, reconciliation
   config/       Credential parsing, endpoint selection, strategy defaults, fixed paths
-  management/   Sanitized status, events, private local store and management interface
-  discord_monitor/  Optional read-only Discord monitor (tb-discord) on that interface
+  management/   Sanitized status, events, private local store, management interface, DEMO process control
+  discord_monitor/  Optional Discord monitor and opt-in DEMO control (tb-discord) on that interface
   utils/        Scheduler, terminal colors, network recovery, private report writes
   tools/        Packaged CLI implementations (tb-trade, tb-backtest, diagnostics)
 scripts/        Executable wrappers and legacy module aliases
@@ -173,7 +173,8 @@ template remains in the repository root.
 | Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run trading-bot-hma --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
 | Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
 | Local status and events (published by default; `--no-management` disables), no broker access | `uv run tb-manage status` | — |
-| Read-only Discord monitor, optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` | — |
+| Discord monitor (read-only by default), optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` | — |
+| DEMO strategy that a control user can pause, resume or stop ([process control](docs/management.md#process-control)) | `uv run tb-trade --strategy hma --remote-control` | `uv run trading-bot-hma --remote-control` |
 
 The account-access commands above are documentation, not part of offline validation.
 
@@ -297,8 +298,8 @@ and [the unified framework, compatibility notes and strategy integration guide](
 - [Offline tests, read-only checks and order-capable integration tools](docs/integration-testing.md)
 - [Migration, compatibility and backtest corrections](docs/refactoring.md)
 - [Shared single-position execution and confirmed reversals](docs/shared-execution.md)
-- [Management status, events and local interface (`tb-manage`)](docs/management.md)
-- [Read-only Discord monitoring and setup guide (`tb-discord`)](docs/discord.md)
+- [Management status, events, local interface (`tb-manage`) and DEMO process control](docs/management.md)
+- [Discord monitoring, DEMO control and setup guide (`tb-discord`)](docs/discord.md)
 - [Reversal DEMO validation report](docs/reversal-validation-report.md)
 - [Changelog: online behavior changes](CHANGELOG.md)
 

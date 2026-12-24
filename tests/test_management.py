@@ -1269,7 +1269,7 @@ class InterfaceTests(RuntimeDir):
         self.interface = ManagementInterface(self.reader())
 
     def test_requests_are_typed_and_control_commands_are_reserved(self):
-        for data, code in (({"command": "request_stop"}, "command_not_implemented"),
+        for data, code in (({"command": "request_stop"}, "invalid_request"),  # No target (issue #39).
                            ({"command": "close_position"}, "command_not_implemented"),
                            ({"command": "drop_tables"}, "unknown_command"),
                            ({"command": "get_status", "account": "x"}, "invalid_request"),

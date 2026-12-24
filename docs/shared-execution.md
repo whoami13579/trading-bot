@@ -50,6 +50,14 @@ It is never lost from tracking: at worst it is counted as both pending and owned
 `NetworkSupervisor` accepts an `observer` for pause and resume. Monitoring only
 updates memory and never raises into the engine; see [management](management.md).
 
+Issue #39 adds `self.control`, only for DEMO runs with `--remote-control`. `_control_tick`
+performs a requested pause, resume or stop on the trading thread, in the waits and before
+each freshness check that precedes a signal or an order. A pause or resume calls
+`CycleGuard.expire()`, so the existing freshness checks refuse every boundary up to that
+moment. A stop calls `GracefulShutdown.stop()`, which acts as SIGTERM. `NetworkSupervisor`
+accepts a `tick` that runs once a second during an outage. Without the option all these
+paths are unchanged. See [process control](management.md#process-control).
+
 ## Strategy decision interface
 
 ```python
@@ -463,7 +471,8 @@ order request they are deferred until that one request returns, and an HTTP-200
 acknowledgement is recorded first; a second signal forces an immediate interrupt,
 reported as an uncertain outcome. Stopping never sends an order and never closes
 positions. Every exit reports owned positions and pending orders; unconfirmed
-DEMO orders print a reconciliation warning.
+DEMO orders print a reconciliation warning. A remote stop (`--remote-control`) takes the
+same path at the next safe point and never forces an interrupt.
 
 ## Command-line options
 

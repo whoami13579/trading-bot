@@ -124,6 +124,13 @@ class GracefulShutdown:
         if self.requested is not None:
             raise ShutdownRequested(self.requested)
 
+    def stop(self, signum=signal.SIGTERM):
+        """Stop now, as for ``signum``: the trading thread took a stop request (issue #39)
+        at a safe point, never during an order request."""
+        if self.requested is None:
+            self.requested = signum
+        self.check()
+
     @contextmanager
     def order_request(self):
         self.check()
@@ -153,6 +160,7 @@ class CycleGuard:
         self.clock = clock
         self.last = None
         self.current = None
+        self.expired_at = None  # Boundaries up to this time are never executed.
 
     def _now(self):
         return (self.clock if self.clock is not None else _utc_now)()
@@ -162,8 +170,18 @@ class CycleGuard:
             return boundary if boundary.tzinfo is not None else boundary.astimezone(timezone.utc)
         return self._now()  # A scheduler without boundary information starts now.
 
+    def expire(self):
+        """Drop the current boundary and every one up to now (a user pause or resume): no
+        further signal or order for them; only a later boundary can run."""
+        self.current = None
+        self.expired_at = self._now()
+
     def start(self, boundary) -> bool:
         boundary = self._boundary(boundary)
+        if self.expired_at is not None and boundary <= self.expired_at:
+            self.current = None
+            _LOGGER.warning("Scheduled cycle skipped reason=boundary_before_pause_or_resume")
+            return False
         if self.last is not None and boundary <= self.last:
             self.current = None
             _LOGGER.warning("Scheduled cycle skipped reason=boundary_already_executed")
@@ -558,6 +576,8 @@ def _uncertain(exc, api) -> bool:
 class NetworkSupervisor:
     """Decide whether a stopped client may be replaced, and wait until it can be."""
 
+    TICK_INTERVAL = 1.0
+
     def __init__(
         self,
         policy: RecoveryPolicy,
@@ -570,6 +590,7 @@ class NetworkSupervisor:
         shutdown: GracefulShutdown | None = None,
         pending: PendingOrders | None = None,
         observer: Callable | None = None,
+        tick: Callable | None = None,
     ):
         self.policy = policy
         self.environment = environment
@@ -582,6 +603,9 @@ class NetworkSupervisor:
         # Optional management observer: observer(stage, **fields) with stage "paused" or
         # "resumed" and fixed codes only. Its failures never affect recovery.
         self.observer = observer
+        # Optional: called at least every TICK_INTERVAL seconds of an outage wait, so that a
+        # user stop or pause does not wait for the next probe. May raise to stop.
+        self.tick = tick
         self.outages = 0
 
     def sleep(self, seconds):
@@ -589,6 +613,16 @@ class NetworkSupervisor:
 
     def monotonic(self):
         return (self._monotonic if self._monotonic is not None else time.monotonic)()
+
+    def _pause(self, delay):
+        if self.tick is None:
+            self.sleep(delay)
+            return
+        until = self.monotonic() + delay
+        self.tick()
+        while (remaining := until - self.monotonic()) > 0:
+            self.sleep(min(self.TICK_INTERVAL, remaining))
+            self.tick()
 
     def _notify(self, stage, **fields):
         if self.observer is not None:
@@ -664,7 +698,7 @@ class NetworkSupervisor:
                 delay = min(delay, max(0.0, confirm_by - self.monotonic()))
             if self.shutdown is not None:
                 self.shutdown.check()
-            self.sleep(delay)
+            self._pause(delay)
             self._stop_at_deadline(exc, reason, started, deadline)
             attempt += 1
             try:

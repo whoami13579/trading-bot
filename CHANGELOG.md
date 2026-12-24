@@ -5,6 +5,27 @@ unless stated.
 
 ## Unreleased
 
+### Added: opt-in pause, resume and stop of DEMO bots (issue #39)
+
+- New `--remote-control` for DEMO trading runs, off by default. It accepts pause, resume and
+  stop requests from the same user's local programs over an owner-only Unix socket. It is
+  refused with `--REAL`, `--read-only` and `--no-management`. LIVE cannot be controlled.
+- **Pause and stop do not close positions, and no strategy exit runs meanwhile.** A pause
+  blocks new signals and orders while sent orders stay tracked. A resume first verifies the
+  session, pending orders and broker positions, then uses the next future boundary. A stop is
+  the existing graceful shutdown.
+- A paused instance stays paused after a network outage and after a restart with
+  `--remote-control`.
+- A `--remote-control` run that cannot be controlled exits before authentication.
+- `tb-discord` offers `/pause`, `/resume` and `/stop` once `DISCORD_CONTROL_USER_IDS` is set.
+  They work only in the bot-control channel, each with a single-use, 30-second confirmation.
+  Without that setting the monitor stays read-only.
+- The management contract implements `pause_trading`, `resume_trading` and `request_stop`.
+  Without a full target they now answer `invalid_request` instead of
+  `command_not_implemented`. `close_position` stays refused.
+- Runs without `--remote-control` trade, shut down and publish exactly as before. See
+  [process control](docs/management.md#process-control).
+
 ### Changed: `tb-trade` runs HMA on DEMO by default (issue #36)
 
 - **`uv run tb-trade` with no arguments now starts an order-capable DEMO strategy.** It

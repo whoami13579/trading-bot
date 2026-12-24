@@ -64,7 +64,7 @@ decisions still differ
 | `tb-live-preflight` | LIVE read-only preflight (`--REAL`) | LIVE reads; order test needs extra flags and typed confirmation |
 | `tb-ping` | Repeating session keep-alive/ping service | Authenticated reads, no orders |
 | `tb-manage` | Status and events that strategies publish by default ([management](management.md)) | None: reads the private local store only |
-| `tb-discord` | Read-only Discord monitor: seven slash commands and notifications ([Discord](discord.md)). Needs the `discord` extra and `.env.discord` | None: reads the private local store; connects only to Discord |
+| `tb-discord` | Discord monitor: seven read-only slash commands and notifications, and opt-in `/pause`, `/resume`, `/stop` of DEMO bots ([Discord](discord.md)). Needs the `discord` extra and `.env.discord` | None: reads the private local store; connects only to Discord and, with control enabled, the DEMO bot's local socket |
 
 Run each with `uv run` from the checkout, for example `uv run tb-trade --help`.
 
@@ -152,6 +152,7 @@ Rules:
 | `--no-color` | off | Plain terminal output; see [terminal colors](#terminal-colors) |
 | `--management`, `--no-management` | on | Publish sanitized status and events to a private local store for `tb-manage` and `tb-discord`; `--no-management` records nothing. See [management](management.md) |
 | `--management-dir DIR`, `--instance-id ID` | per user, `STRATEGY-SYMBOL` (`…-readonly` with `--read-only`) | Store location and instance name; refused with `--no-management` |
+| `--remote-control` | off | DEMO trading runs only: accept local pause, resume and stop requests ([process control](management.md#process-control)). Refused with `--REAL`, `--read-only` or `--no-management` |
 | `--max-margin`, `--max-exposure`, `--max-charges`, `--max-loss` | USD 5, 120, 1, 2 | LIVE limits |
 | `--max-orders` | `1` | LIVE opening orders per process. Closes are not counted. A moving-average/sma reversal uses one opening order; when none is left it only closes and stops flat (`reversal_entry_not_permitted`) |
 | `--stop-distance` | `0.001` | LIVE broker stop distance, price units |

@@ -1,4 +1,7 @@
-"""Run only tests/ with HTTP and socket connections blocked; never load .env.
+"""Run only tests/ with HTTP and network connections blocked; never load .env.
+
+The only sockets that may connect are the bot's own control sockets (Unix domain,
+``<temporary directory>/.../demo/<instance>.sock``): local files that tests create.
 
 XDG_STATE_HOME is a temporary directory for the run, so that strategies under test never
 write to the user's own management store, which they publish to by default.
@@ -6,6 +9,7 @@ write to the user's own management store, which they publish to by default.
 
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import unittest
@@ -18,7 +22,19 @@ def forbidden(*args, **kwargs):
     raise RuntimeError("Network and credential loading are forbidden in offline tests")
 
 
+def local_control_socket(args) -> bool:
+    connection, address = args
+    if getattr(connection, "family", None) != getattr(socket, "AF_UNIX", object()) \
+            or not isinstance(address, str):
+        return False
+    path = Path(address).resolve()
+    return (path.suffix == ".sock" and path.parent.name == "demo"
+            and path.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+
+
 def audit(event, args):
+    if event == "socket.connect" and local_control_socket(args):
+        return
     if event in {"socket.connect", "socket.getaddrinfo", "socket.gethostbyname"}:
         forbidden()
     if event == "open" and isinstance(args[0], (str, bytes)):

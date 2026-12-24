@@ -5,6 +5,7 @@ else ``~/.local/state/trading-bot/management``; outside any checkout)::
 
     <runtime>/<environment>/<instance_id>.sqlite3   status row + bounded events
     <runtime>/<environment>/<instance_id>.lock      held by the writing process
+    <runtime>/demo/<instance_id>.sock, .paused      process control (``control_socket``)
 
 Isolation: one database per environment and instance ID. A writer holds an exclusive
 ``flock`` on the instance lock for its whole run, so a second process with the same
@@ -86,14 +87,18 @@ def _check_identity(environment, instance_id):
         raise StoreUnavailable("invalid_instance_id")
 
 
-def database_path(runtime_dir, environment, instance_id) -> Path:
+def runtime_path(runtime_dir, environment, instance_id, suffix) -> Path:
+    """A runtime file of one instance; only validated names reach the file system."""
     _check_identity(environment, instance_id)
-    return Path(runtime_dir) / environment / f"{instance_id}{DATABASE_SUFFIX}"
+    return Path(runtime_dir) / environment / f"{instance_id}{suffix}"
+
+
+def database_path(runtime_dir, environment, instance_id) -> Path:
+    return runtime_path(runtime_dir, environment, instance_id, DATABASE_SUFFIX)
 
 
 def lock_path(runtime_dir, environment, instance_id) -> Path:
-    _check_identity(environment, instance_id)
-    return Path(runtime_dir) / environment / f"{instance_id}{LOCK_SUFFIX}"
+    return runtime_path(runtime_dir, environment, instance_id, LOCK_SUFFIX)
 
 
 def _private_directory(path: Path):

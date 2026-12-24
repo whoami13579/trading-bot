@@ -15,6 +15,9 @@ Variables (case-sensitive):
                                  bot-control channel. One of the two is required.
 ``DISCORD_CHANNEL_<NAME>``       optional notification channels, see ``CHANNELS``
 ``DISCORD_ENVIRONMENTS``         optional ``demo``, ``live`` or ``demo,live`` (default)
+``DISCORD_CONTROL_USER_IDS``     optional; users (of the allowed ones) who may pause, resume
+                                 and stop DEMO instances, only in the bot-control channel.
+                                 Unset: control commands do not exist
 
 Errors are fixed codes (``DiscordConfigError``) and never contain values.
 """
@@ -45,8 +48,9 @@ GUILD_KEY = "DISCORD_GUILD_ID"
 USERS_KEY = "DISCORD_ALLOWED_USER_IDS"
 COMMAND_CHANNELS_KEY = "DISCORD_COMMAND_CHANNEL_IDS"
 ENVIRONMENTS_KEY = "DISCORD_ENVIRONMENTS"
+CONTROL_USERS_KEY = "DISCORD_CONTROL_USER_IDS"
 ALLOWED_KEYS = frozenset((TOKEN_KEY, GUILD_KEY, USERS_KEY, COMMAND_CHANNELS_KEY,
-                          ENVIRONMENTS_KEY, *CHANNEL_KEYS.values()))
+                          ENVIRONMENTS_KEY, CONTROL_USERS_KEY, *CHANNEL_KEYS.values()))
 # Capital.com variables (trading_config.ALLOWED_KEYS), named here without importing
 # the credential module: they must never appear in the Discord configuration.
 BROKER_KEYS = frozenset(("X-CAP-API-KEY", "identifier", "password", "CST", "X_SECURITY_TOKEN"))
@@ -97,6 +101,16 @@ class DiscordConfig:
     command_channel_ids: frozenset
     channels: dict = field(default_factory=dict)  # category -> channel ID, configured only
     environments: tuple = ("demo", "live")
+    control_user_ids: frozenset = frozenset()  # Empty: no control commands.
+
+    @property
+    def control_enabled(self) -> bool:
+        return bool(self.control_user_ids)
+
+    @property
+    def control_channel_id(self) -> int | None:
+        """The only channel in which control commands and buttons are accepted."""
+        return self.channels.get("bot_control")
 
     def channel_for(self, category) -> int | None:
         """The channel of ``category``: its own, else bot-status unless it has no fallback."""
@@ -109,6 +123,7 @@ class DiscordConfig:
     def summary(self) -> dict:
         """What is configured, without the token or any ID."""
         return {"allowed_users": len(self.allowed_user_ids),
+                "control_users": len(self.control_user_ids),
                 "command_channels": len(self.command_channel_ids),
                 "notification_channels": {name: (name in self.channels) for name in CHANNELS},
                 "environments": list(self.environments)}
@@ -205,6 +220,15 @@ def parse_bindings(bindings) -> DiscordConfig:
         if not names or any(name not in ("demo", "live") for name in names):
             raise DiscordConfigError("invalid_discord_environments")
         environments = tuple(name for name in ("demo", "live") if name in names)
+    control_users = frozenset()
+    if CONTROL_USERS_KEY in values:
+        control_users = _snowflakes(values[CONTROL_USERS_KEY], "invalid_discord_control_user_id")
+        if not control_users <= users:
+            raise DiscordConfigError("discord_control_users_must_be_allowed_users")
+        if "bot_control" not in channels:
+            raise DiscordConfigError("discord_control_channel_required")
+        if "demo" not in environments:
+            raise DiscordConfigError("discord_control_requires_demo_environment")
     return DiscordConfig(token=Secret(token), guild_id=guild_id, allowed_user_ids=users,
                          command_channel_ids=command_channels, channels=channels,
-                         environments=environments)
+                         environments=environments, control_user_ids=control_users)

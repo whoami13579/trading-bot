@@ -1,10 +1,11 @@
-"""Run the optional, read-only Discord monitor for trading bot instances.
+"""Run the optional Discord monitor (and opt-in DEMO control) for trading bot instances.
 
 ``tb-discord`` is an independent process and a frontend of the management interface.
 It reads the private local management store that strategies write by default
 (unless run with ``--no-management``), answers guild-scoped slash commands from allowlisted users and posts
-notifications. It never loads Capital.com credentials, contacts a broker or the
-trading process, or changes anything. Requires the ``discord`` extra.
+notifications. It never loads Capital.com credentials or contacts a broker, and is
+read-only unless ``DISCORD_CONTROL_USER_IDS`` is set: those users can then pause, resume
+and stop DEMO instances started with ``--remote-control``. Requires the ``discord`` extra.
 """
 
 import argparse
@@ -16,6 +17,7 @@ import sys
 from trading_bot.discord_monitor import config as discord_config
 from trading_bot.discord_monitor.service import DEFAULT_POLL_INTERVAL, DiscordService
 from trading_bot.management import schema
+from trading_bot.management.control_socket import ControlClient
 from trading_bot.management.interface import Command, ControlRequest, ManagementInterface
 from trading_bot.management.store import ManagementReader, default_runtime_dir
 
@@ -66,7 +68,9 @@ def main(argv=None):
     except discord_config.DiscordConfigError as error:
         print(f"{PROG}: {error}", file=sys.stderr)
         return 2
-    interface = ManagementInterface(ManagementReader(args.runtime_dir))
+    reader = ManagementReader(args.runtime_dir)
+    interface = ManagementInterface(
+        reader, control=ControlClient(reader) if config.control_enabled else None)
     if args.check_config:
         listing = interface.handle(ControlRequest(command=Command.LIST_INSTANCES))
         summary = {**config.summary(), "store": "readable" if listing.ok else listing.error,

@@ -163,6 +163,12 @@ class Commands:
         for key in ("halt_reason", "stop_reason"):
             if status.get(key):
                 lifecycle += f" ({key.split('_')[0]}: {literal(status[key])})"
+        control = status.get("control")
+        user_control = [] if control is None else [(
+            "User control", (f"PAUSED BY USER since {when(control['paused_since'])}"
+                             if control["paused_since"] else "PAUSED BY USER (from an earlier run)")
+            if control["paused"] else "not paused" + (
+                "" if control["enabled"] else "; control not available"), True)]
         return self._frame(environment, instance_id, "status", data, [
             ("Strategy", f"{literal(instance.get('label'))} · {literal(instance.get('symbol'))}", False),
             ("Health", f"{literal(assessment['health'])} (reasons: {literal(reasons)})", False),
@@ -170,6 +176,7 @@ class Commands:
             ("Process", literal(data.get("process")), True),
             ("Position", self._position_text(status, assessment), True),
             ("Next boundary", when(status.get("next_boundary")), True),
+            *user_control,
         ])
 
     def _strategy(self, environment, instance_id, **_):

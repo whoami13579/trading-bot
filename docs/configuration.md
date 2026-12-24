@@ -82,11 +82,12 @@ See [network recovery](network-recovery.md) for the full behavior.
 
 ## Discord monitor configuration
 
-The optional read-only Discord monitor (`tb-discord`) never reads `.env`. Its bot
+The optional Discord monitor (`tb-discord`) never reads `.env`. Its bot
 token, guild, user and channel allowlists and notification channels live in a
 separate private file, `.env.discord` (mode 600, Git-ignored). It has its own loader
 and refuses any Capital.com variable. `.env.discord.example` is the tracked,
-placeholder-only template. Trading, backtesting and the offline checks need no
+placeholder-only template. `DISCORD_CONTROL_USER_IDS` opts in to DEMO process control; unset,
+the monitor is read-only. Trading, backtesting and the offline checks need no
 Discord configuration. See [Discord monitoring](discord.md#3-configure-envdiscord).
 
 ## Package paths
