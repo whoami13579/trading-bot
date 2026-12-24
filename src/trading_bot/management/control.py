@@ -13,7 +13,8 @@ States of one request:
 ``completed``  the trading thread performed the transition (a stop completes when the
                run has recorded its end, which the client reads from the store)
 ``rejected``   not performed, with a fixed reason code
-``uncertain``  client side only: no definite answer; never treated as success
+``uncertain``  no definite answer, such as an outcome no longer remembered; never treated
+               as success or as a rejection
 
 Refused before the trading thread sees them: requests for LIVE, another instance or
 another run, duplicates (``request_id``), expired (``REQUEST_MAX_AGE``) and out-of-order
@@ -43,7 +44,9 @@ ACCEPTED, COMPLETED, REJECTED, UNCERTAIN = "accepted", "completed", "rejected", 
 CONTROL_ENVIRONMENT = "demo"  # The only environment that can be controlled.
 REQUEST_MAX_AGE = 30.0  # Seconds between issuing a request and its submission.
 RESUME_MAX_WAIT = 15.0  # Seconds the trading thread may take to pick up a resume.
-MAX_RESULTS = 64  # Remembered request IDs (duplicate detection and results).
+MAX_RESULTS = 64  # Remembered finished requests; outstanding ones (at most 3) are never evicted.
+
+PAUSE_NOT_RECORDED = "pause_not_recorded"  # Audit note: a restart would not stay paused.
 
 _REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -105,6 +108,7 @@ class ProcessControl:
         self._lock = threading.Lock()
         self.paused = paused is True  # Written by the trading thread only.
         self.paused_since = None
+        self.persisted = self.paused  # The server recorded the pause for a restart.
         self._pending = None  # Accepted pause or resume, not yet taken.
         self._pending_since = 0.0
         self._active = None  # Taken by the trading thread, not yet finished.
@@ -125,6 +129,12 @@ class ProcessControl:
     def wait_ready(self, timeout) -> str | None:
         """None once requests can be received, otherwise the reason code."""
         return self._failure if self._ready.wait(timeout) else "control_start_timeout"
+
+    def restore(self, paused):
+        """The state an earlier run left. Called under the instance lock, before the socket
+        exists and before ``mark_ready`` lets the trading thread start."""
+        with self._lock:
+            self.paused = self.persisted = paused is True
 
     # --- server thread ----------------------------------------------------------
 
@@ -178,10 +188,12 @@ class ProcessControl:
             return {"state": ACCEPTED, "reason": None}
 
     def result(self, request_id) -> dict:
+        """An unknown ID may be a finished request that is no longer remembered, so it is
+        never reported as rejected."""
         with self._lock:
             entry = self._results.get(request_id)
             return ({"state": entry["state"], "reason": entry["reason"]} if entry
-                    else {"state": REJECTED, "reason": "unknown_request"})
+                    else {"state": UNCERTAIN, "reason": "unknown_request"})
 
     def pause_wanted(self) -> bool:
         """Paused, or a pause was accepted: a restart must then start paused."""
@@ -225,7 +237,8 @@ class ProcessControl:
                 return False
             self.paused = request.action == PAUSE
             self.paused_since = self._clock() if self.paused else None
-            self._finish(request, COMPLETED, None)
+            self._finish(request, COMPLETED, None, note=(
+                None if self.persisted or not self.paused else PAUSE_NOT_RECORDED))
             return True
 
     def reject(self, request, reason):
@@ -243,15 +256,18 @@ class ProcessControl:
     def _remember(self, request, state, reason):
         self._results[request.request_id] = {"action": request.action, "state": state,
                                              "reason": reason}
-        while len(self._results) > MAX_RESULTS:
-            self._results.popitem(last=False)
+        finished = [key for key, entry in self._results.items() if entry["state"] != ACCEPTED]
+        for key in finished[:-MAX_RESULTS]:
+            del self._results[key]
 
-    def _finish(self, request, state, reason):
+    def _finish(self, request, state, reason, *, note=None):
+        """``note``: a reason for the audit event only."""
         entry = self._results.get(request.request_id)
         if entry is None or entry["state"] != ACCEPTED:
             return  # Already finished: the first outcome stands.
-        entry.update(state=state, reason=reason)
-        self._event(f"control.{state}", request, reason)
+        self._results.move_to_end(request.request_id)  # Remembered from now on.
+        self._remember(request, state, reason)
+        self._event(f"control.{state}", request, reason or note)
 
     def _event(self, event_type, request, reason=None):
         """Audit: a sanitized event in the bounded store and one log line. The request is

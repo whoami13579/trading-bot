@@ -27,6 +27,7 @@ from trading_bot.discord_monitor import render
 from trading_bot.discord_monitor.commands import order_outcome
 from trading_bot.discord_monitor.render import literal, when
 from trading_bot.management import schema
+from trading_bot.management.control import PAUSE_NOT_RECORDED
 from trading_bot.management.interface import Command, ControlRequest
 
 _LOGGER = logging.getLogger(__name__)
@@ -154,6 +155,8 @@ def classify(environment, instance_id, event, *, label=None) -> Notification | N
         }.get((fields.get("action"), completed),
               "Accepted by the trading process; not performed yet." if outcome == "accepted"
               else "Not performed." if outcome == "rejected" else None)
+        if description and fields.get("reason") == PAUSE_NOT_RECORDED:
+            description += " This could not be recorded: a restart would NOT stay paused."
         details = [("Requested by", literal(fields.get("source")), True),
                    ("Request", literal(fields.get("request")), True)]
         if fields.get("reason"):

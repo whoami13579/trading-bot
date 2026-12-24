@@ -133,7 +133,7 @@ See [configuration](docs/configuration.md).
 - Test management offline with mocked brokers and temporary runtime directories.
   Test modules that run strategies import `isolated_state`, so that they never write
   to the user's own store. The offline runner lets tests connect only to control sockets
-  in the temporary directory.
+  in the private directory it creates for that run.
   CI needs no credentials, broker, Discord or other network connections.
 
 ### Process control

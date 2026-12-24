@@ -1,10 +1,12 @@
 """Run only tests/ with HTTP and network connections blocked; never load .env.
 
-The only sockets that may connect are the bot's own control sockets (Unix domain,
-``<temporary directory>/.../demo/<instance>.sock``): local files that tests create.
+The run gets one new private directory. It is the default temporary directory of the tests,
+and XDG_STATE_HOME, so that strategies under test never write to the user's own management
+store, which they publish to by default.
 
-XDG_STATE_HOME is a temporary directory for the run, so that strategies under test never
-write to the user's own management store, which they publish to by default.
+The only sockets that may connect are control sockets inside that directory (Unix domain,
+``.../demo/<instance>.sock``). A running bot or another test run is never reachable, also
+not one with a management directory elsewhere under the system's temporary directory.
 """
 
 import os
@@ -22,14 +24,19 @@ def forbidden(*args, **kwargs):
     raise RuntimeError("Network and credential loading are forbidden in offline tests")
 
 
+_run_directory = None  # The private directory of the current run; without one, no socket.
+
+
 def local_control_socket(args) -> bool:
     connection, address = args
+    if _run_directory is None:
+        return False
     if getattr(connection, "family", None) != getattr(socket, "AF_UNIX", object()) \
             or not isinstance(address, str):
         return False
     path = Path(address).resolve()
     return (path.suffix == ".sock" and path.parent.name == "demo"
-            and path.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+            and path.is_relative_to(_run_directory))
 
 
 def audit(event, args):
@@ -52,6 +59,8 @@ def main(argv=None):
     import requests
 
     with tempfile.TemporaryDirectory(prefix="trading-bot-offline-") as state, \
+         patch.dict(globals(), {"_run_directory": Path(state).resolve()}), \
+         patch.object(tempfile, "tempdir", state), \
          patch.dict(os.environ, {"XDG_STATE_HOME": state}), \
          patch.object(requests.sessions.Session, "send", forbidden), \
          patch.object(dotenv, "load_dotenv", forbidden), \

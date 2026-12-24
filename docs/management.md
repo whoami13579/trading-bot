@@ -342,9 +342,13 @@ acknowledgement is recorded first and the order stays tracked. During a stop-and
 pause after the close leaves the strategy flat, without the opposite entry.
 
 **Restart.** A pause survives a restart with `--remote-control`: the new run starts paused
-until it is resumed. The pause is recorded in `<instance>.paused`. A run without
-`--remote-control` does not look at it. To start unpaused without a frontend, delete that
-file while the bot is stopped.
+until it is resumed. The pause is recorded in `<instance>.paused`, which only the holder of
+the instance lock reads or changes. A new run reads it after the previous run released the
+lock, and before it accepts requests, authenticates or trades. If the file cannot be
+written, the pause still takes effect, but a restart would not stay paused. The reply and
+the `control.completed` event (`pause_not_recorded`) then say so, and writing is retried. A
+run without `--remote-control` does not look at the file. To start unpaused without a
+frontend, delete that file while the bot is stopped.
 
 **Start.** A `--remote-control` run that cannot be controlled does not start: it exits with
 `remote_control_unavailable` and a reason before authentication, for example
@@ -367,13 +371,14 @@ the user saw, so a request never reaches a later run. `data["state"]` is:
 | --- | --- |
 | `accepted` | Handed to the trading thread, but not confirmed within 15 s. A pause or stop still takes effect at the next safe point. A resume is rejected if it is not taken within 15 s |
 | `completed` | The engine performed it. A stop is complete once the run has recorded its end |
-| `rejected` | Not performed; `reason` says why |
-| `uncertain` | No definite answer, for example the process died. Check the status and Capital.com |
+| `rejected` | Not performed, as the trading process or its audit events say; `reason` says why |
+| `uncertain` | No definite answer, for example the process died or no longer remembers the request. Check the status and Capital.com |
 
 `ok` is true only for `completed`. `data["exposure"]` lists owned and unowned positions,
 pending orders and an uncertain outcome as last recorded; `unresolved` means that a manual
-reconciliation is needed. The client submits once and never resubmits. It resolves a lost
-answer by reading the request's state.
+reconciliation is needed. The client submits once and never resubmits. It resolves
+a lost answer by reading the request's state or its audit event. The process never forgets
+an outstanding request, and remembers the last 64 finished ones.
 
 Reasons: `control_demo_only`, `control_not_configured`, `control_not_enabled`,
 `control_unavailable`, `control_platform_unsupported`, `instance_not_found`,
@@ -382,7 +387,7 @@ Reasons: `control_demo_only`, `control_not_configured`, `control_not_enabled`,
 `another_request_in_progress`, `superseded_by_stop`, `already_paused`, `not_paused`,
 `orders_pending_confirmation`, `network_recovery_in_progress`, `revalidation_failed`,
 `safety_halt`, `not_confirmed_yet`, `control_response_missing`, `run_replaced`,
-`process_exited_without_record`.
+`unknown_request`, `run_ended`, `process_exited_without_record`.
 
 ### Transport and audit
 
@@ -433,6 +438,7 @@ uncertain orders, reversals, outages, stops, restarts, lost answers, dead proces
 malformed and foreign clients, LIVE refusals, and a client controlling a running engine.
 
 Because strategies publish by default, tests must not reach the user's own store.
-`tb-check-offline` points `XDG_STATE_HOME` to a temporary directory for the whole suite.
+`tb-check-offline` creates one private directory per run, points `XDG_STATE_HOME` and the tests'
+temporary files to it, and lets tests connect only to control sockets inside it.
 Test modules that run strategies also import `tests/isolated_state.py`, which does the
 same when a module runs directly.

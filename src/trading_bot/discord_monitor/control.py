@@ -74,6 +74,12 @@ REASONS = {
                          "A pause or stop still takes effect at its next safe point.",
     "control_response_missing": "No answer was received. Whether the request took effect is "
                                 "UNKNOWN: check /status, and stop the bot locally if needed.",
+    "unknown_request": "The trading process no longer remembers this request. Whether it took "
+                       "effect is UNKNOWN: check /status.",
+    "run_replaced": "Another run of the bot has started. Whether the request took effect before "
+                    "is UNKNOWN: check /status.",
+    "run_ended": "The run ended without recording whether it performed the request. Check "
+                 "/status, also after a restart.",
     "process_exited_without_record": "The process ended without recording its state. Reconcile "
                                      "positions and orders on Capital.com.",
     "network_recovery_in_progress": "The bot is recovering from a network outage. It stays "

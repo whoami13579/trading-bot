@@ -13,7 +13,9 @@ path, process ID, strategy parameter or order.
 
 Restart: while an instance is paused, an empty ``<instance>.paused`` marker beside its
 database makes a later run of the instance with ``--remote-control`` start paused, so
-that a restart never resumes trading by itself.
+that a restart never resumes trading by itself. The marker is read and written only by the
+holder of the instance lock: a run restores it after the previous run released the lock
+and before its own socket exists or trading starts.
 
 Failure isolation: the server runs in its own daemon thread with bounded reads. A
 missing, slow, malformed or foreign client cannot block the trading thread.
@@ -31,9 +33,9 @@ from time import monotonic as _monotonic, sleep as _sleep  # Unaffected by test 
 from trading_bot.management import schema
 from trading_bot.management.control import (
     ACCEPTED, COMPLETED, CONTROL_ENVIRONMENT, PAUSE, REJECTED, STOP, UNCERTAIN, ActionRequest,
-    ControlRefused, valid_request_id, valid_run_id)
+    PAUSE_NOT_RECORDED, ControlRefused, valid_request_id, valid_run_id)
 from trading_bot.management.store import (
-    StoreUnavailable, _private_file, platform_supported, runtime_path)
+    DEFAULT_MAX_EVENTS, StoreUnavailable, _private_file, platform_supported, runtime_path)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,10 +70,11 @@ def paused_path(runtime_dir, environment, instance_id):
 
 
 def left_paused(runtime_dir, environment, instance_id) -> bool:
-    """Whether the instance was paused when it last ran; an unreadable marker counts."""
+    """Whether the instance was paused when it last ran; an unreadable marker counts.
+    Reliable only while holding the instance lock."""
     try:
         os.lstat(paused_path(runtime_dir, environment, instance_id))
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         return False
     except OSError:
         return True
@@ -115,9 +118,11 @@ class ControlServer:
 
     def __init__(self, runtime_dir, control):
         self.control = control
-        self.path = socket_path(runtime_dir, control.environment, control.instance_id)
-        self._marker = paused_path(runtime_dir, control.environment, control.instance_id)
-        self._marked = control.paused
+        self._instance = (runtime_dir, control.environment, control.instance_id)
+        self.path = socket_path(*self._instance)
+        self._marker = paused_path(*self._instance)
+        self._marker_lock = threading.Lock()  # The serving and the writer thread.
+        self._marker_owned = False  # Only between ``open`` and ``close``.
         self._marker_failed = False
         self._socket = None
         self._thread = None
@@ -126,7 +131,10 @@ class ControlServer:
     # --- lifecycle (writer thread) ------------------------------------------------
 
     def open(self):
-        """Listen, or mark control unavailable; never raises into publishing."""
+        """Restore the paused state, then listen or mark control unavailable. The caller
+        holds the instance lock, so an earlier run can no longer change the marker."""
+        self.control.restore(left_paused(*self._instance))
+        self._marker_owned = True
         try:
             self._listen()
         except ControlRefused as error:
@@ -181,6 +189,9 @@ class ControlServer:
             self._thread.join(CLOSE_TIMEOUT)
         self._close_socket()
         self._sync_marker()
+        with self._marker_lock:
+            # A serving thread that outlived the join must not touch the next run's marker.
+            self._marker_owned = False
 
     # --- serving thread -----------------------------------------------------------
 
@@ -226,23 +237,29 @@ class ControlServer:
             if not valid_request_id(message["request_id"]) or not valid_run_id(message["run_id"]):
                 raise ControlRefused("invalid_request")
             if message["run_id"] != self.control.run_id:
-                raise ControlRefused("run_mismatch")
-            return {**self.control.result(message["request_id"]), "persisted": self._marked}
+                # This run cannot know what became of another run's request.
+                return {"state": UNCERTAIN, "reason": "run_replaced"}
+            return {**self.control.result(message["request_id"]),
+                    "persisted": self.control.persisted}
         if message.get("op") != "submit" or set(message) != _SUBMIT_KEYS:
             raise ControlRefused("invalid_request")
         request = ActionRequest(**{key: message[key] for key in _SUBMIT_KEYS - {"version", "op"}})
         if request.action == PAUSE and request.run_id == self.control.run_id:
-            self._mark(True)  # Before the pause, so that a crash in between stays paused.
+            with self._marker_lock:
+                self._mark(True)  # Before the pause, so that a crash in between stays paused.
         return self.control.submit(request)
 
     # --- paused marker ------------------------------------------------------------
 
     def _sync_marker(self):
-        wanted = self.control.pause_wanted()
-        if wanted != self._marked:
-            self._mark(wanted)
+        with self._marker_lock:
+            wanted = self.control.pause_wanted()
+            if wanted != self.control.persisted:
+                self._mark(wanted)
 
     def _mark(self, paused):
+        if not self._marker_owned:
+            return
         try:
             if paused:
                 os.close(_private_file(self._marker))
@@ -251,7 +268,8 @@ class ControlServer:
                     os.unlink(self._marker)
                 except FileNotFoundError:
                     pass
-            self._marked = paused
+            self.control.persisted = paused
+            self._marker_failed = False
         except (OSError, StoreUnavailable):
             if not self._marker_failed:
                 self._marker_failed = True
@@ -269,7 +287,8 @@ class ControlClient:
     """Submit one action to one run and wait, bounded, for the actual transition.
 
     ``execute`` never retries a submission. Lost answers are resolved by reading the
-    request's state or the stored end of the run; otherwise the result is ``uncertain``.
+    request's state, its audit event or the stored end of the run; otherwise the result is
+    ``uncertain``. After a submission may have arrived, ``rejected`` needs such evidence.
     """
 
     def __init__(self, reader, *, wait=DEFAULT_WAIT, poll=DEFAULT_POLL, monotonic=_monotonic,
@@ -300,7 +319,7 @@ class ControlClient:
         except (OSError, ControlRefused):
             raise _TransportFailure(sent=sent) from None
         if (reply.get("version") != PROTOCOL_VERSION
-                or reply.get("state") not in (ACCEPTED, COMPLETED, REJECTED)):
+                or reply.get("state") not in (ACCEPTED, COMPLETED, REJECTED, UNCERTAIN)):
             raise _TransportFailure(sent=True)
         return reply
 
@@ -347,7 +366,8 @@ class ControlClient:
                 return self._outcome(REJECTED, "control_unavailable")
         if reply is not None and reply["state"] == REJECTED:
             return self._outcome(REJECTED, reply.get("reason"), request)
-        return self._await(request, acknowledged=reply is not None)
+        return self._await(request,
+                           acknowledged=reply is not None and reply["state"] == ACCEPTED)
 
     def _await(self, request, *, acknowledged) -> dict:
         deadline = self._monotonic() + self.wait
@@ -364,6 +384,8 @@ class ControlClient:
                     pass
                 else:
                     acknowledged = acknowledged or reply["state"] == ACCEPTED
+                    if reply["state"] == UNCERTAIN:
+                        return self._recorded(request, reply.get("reason"))
                     if reply["state"] != ACCEPTED:
                         return self._outcome(reply["state"], reply.get("reason"), request,
                                              persisted=reply.get("persisted") is True)
@@ -384,14 +406,34 @@ class ControlClient:
         except StoreUnavailable:
             return None
         if status is None or status["instance"]["run_id"] != request.run_id:
-            return self._outcome(UNCERTAIN, "run_replaced")
+            return self._recorded(request, "run_replaced")
         if status["lifecycle"] in schema.FINISHED:
             if request.action == STOP:
                 return self._outcome(COMPLETED, status.get("halt_reason"), request)
-            return self._outcome(REJECTED, "instance_stopping", request)
+            return self._recorded(request, "run_ended")
         if process == "not_running":
-            return self._outcome(UNCERTAIN, "process_exited_without_record", request)
+            return self._recorded(request, "process_exited_without_record")
         return None
+
+    def _recorded(self, request, otherwise) -> dict:
+        """The outcome in the run's own audit events, or ``uncertain`` with ``otherwise``."""
+        try:
+            events = self.reader.events(CONTROL_ENVIRONMENT, request.instance_id,
+                                        limit=DEFAULT_MAX_EVENTS)
+        except StoreUnavailable:
+            events = []
+        for event in events:
+            fields = event["fields"]
+            if (event["run_id"] != request.run_id
+                    or fields.get("request") != request.request_id[:8]
+                    or fields.get("action") != request.action):
+                continue
+            if event["type"] == "control.completed":
+                return self._outcome(COMPLETED, None, request,
+                                     persisted=fields.get("reason") != PAUSE_NOT_RECORDED)
+            if event["type"] == "control.rejected":
+                return self._outcome(REJECTED, fields.get("reason"), request)
+        return self._outcome(UNCERTAIN, otherwise, request)
 
     def _outcome(self, state, reason=None, request=None, *, persisted=None) -> dict:
         exposure = None

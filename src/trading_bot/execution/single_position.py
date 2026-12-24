@@ -348,6 +348,7 @@ class SinglePositionExecution:
         if failure is not None:
             self._stop_reason = "remote_control_unavailable"
             raise SystemExit(control_unavailable_text(failure))
+        self.monitor.control_changed()  # The restored state, known only now.
         if self._paused():
             _LOGGER.warning("Trading starts PAUSED: the user paused this instance in an earlier "
                             "run, and a restart never resumes trading. No signal or order until "

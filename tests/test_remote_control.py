@@ -156,10 +156,36 @@ class ProcessControlTests(unittest.TestCase):
         for _ in range(control_module.MAX_RESULTS + 20):
             self.control.submit(request(RESUME))
         self.assertEqual(len(self.control._results), control_module.MAX_RESULTS)
+        self.assertEqual(self.control.result(secrets.token_hex(16)),
+                         {"state": UNCERTAIN, "reason": "unknown_request"})  # Maybe forgotten.
         for kind, fields in self.events:
             self.assertEqual(schema.event_fields(kind, fields), fields)
             self.assertEqual(set(fields), {"action", "source", "request", "reason"})
             self.assertEqual(len(fields["request"]), 8)
+
+    def flood(self, control):
+        for _ in range(control_module.MAX_RESULTS + 5):
+            self.assertEqual(control.submit(request())["state"], REJECTED)
+
+    def test_outstanding_requests_are_never_forgotten(self):
+        item = request()
+        self.control.submit(item)
+        self.flood(self.control)  # While it is pending ...
+        self.assertEqual(self.control.result(item.request_id)["state"], ACCEPTED)
+        self.assertEqual(self.reason(item), "duplicate_request")
+        self.assertIs(self.control.take(), item)
+        self.flood(self.control)  # ... and while it is performed.
+        self.assertTrue(self.control.complete(item))
+        self.assertEqual(self.control.result(item.request_id)["state"], COMPLETED)
+        self.assertEqual([fields["request"] for kind, fields in self.events
+                          if kind == "control.completed"], [item.request_id[:8]])
+        self.control.submit(request(RESUME))  # Its result is remembered from its end on.
+        self.assertEqual(self.control.result(item.request_id)["state"], COMPLETED)
+        stop = request(STOP)
+        self.control.submit(stop)
+        self.flood(self.control)
+        self.assertEqual(self.control.result(stop.request_id)["state"], ACCEPTED)
+        self.assertLessEqual(len(self.control._results), control_module.MAX_RESULTS + 3)
 
     def test_live_and_malformed_requests_cannot_be_built(self):
         with self.assertRaises(ControlRefused) as caught:
@@ -230,12 +256,12 @@ class SocketTests(RuntimeCase):
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(3)
             connection.connect(str(self.server.path))
-            connection.sendall(payload)
-            connection.shutdown(socket.SHUT_WR)
             try:
+                connection.sendall(payload)
+                connection.shutdown(socket.SHUT_WR)
                 data = connection.recv(8192)
-            except ConnectionResetError:  # Closed with unread input: refused without an answer.
-                return None
+            except (BrokenPipeError, ConnectionResetError):
+                return None  # Closed with unread input: refused without an answer.
         return json.loads(data) if data else None
 
     def test_the_socket_is_private_and_removed_with_the_run(self):
@@ -288,6 +314,68 @@ class SocketTests(RuntimeCase):
             unknown = self.execute(RESUME, wait=0.1)
         self.assertEqual((unknown["state"], unknown["reason"]),
                          (UNCERTAIN, "control_response_missing"))
+
+    def audit(self, *entries):
+        self.store.write(run_id=RUN, events=[
+            {"type": kind, "seq": number, "at": schema.iso(schema.utc_now()), "fields": fields}
+            for number, (kind, fields) in enumerate(entries, 1)])
+
+    def test_a_forgotten_outcome_is_read_from_the_audit_events_or_uncertain(self):
+        submitted = {"version": 1, "state": ACCEPTED, "reason": None}
+        exchange = ControlClient._exchange
+
+        def forgotten(client, instance_id, message):
+            # Performed and forgotten before the first poll, or never received.
+            return submitted if message["op"] == "submit" else exchange(client, instance_id, message)
+
+        def execute(request_id):
+            with patch.object(ControlClient, "_exchange", forgotten):
+                outcome = self.execute(PAUSE, request_id=request_id)
+            return outcome["state"], outcome["reason"], outcome["persisted"]
+
+        self.assertEqual(execute("a" * 32), (UNCERTAIN, "unknown_request", None))
+        fields = {"action": "pause", "source": "test"}
+        self.audit(("control.completed", {**fields, "request": "b" * 8}),
+                   ("control.completed", {**fields, "request": "c" * 8,
+                                          "reason": "pause_not_recorded"}),
+                   ("control.rejected", {**fields, "request": "d" * 8, "reason": "already_paused"}))
+        self.assertEqual(execute("a" * 32), (UNCERTAIN, "unknown_request", None))
+        self.assertEqual(execute("b" * 32), (COMPLETED, None, True))
+        self.assertEqual(execute("c" * 32), (COMPLETED, None, False))
+        self.assertEqual(execute("d" * 32), (REJECTED, "already_paused", None))
+        # Another run that answers cannot say what became of the request either.
+        self.control.run_id = "run-2"
+        self.assertEqual(execute("a" * 32), (UNCERTAIN, "run_replaced", None))
+        self.assertEqual(execute("b" * 32), (COMPLETED, None, True))
+        # Nor does the end of the run prove that a pause was not performed.
+        self.publish(lifecycle="stopped", stop_reason="cycles_complete")
+        with patch.object(ControlClient, "_unavailable", return_value=None):
+            self.assertEqual(execute("a" * 32), (UNCERTAIN, "run_ended", None))
+            self.assertEqual(execute("b" * 32), (COMPLETED, None, True))
+
+    def test_a_pause_that_cannot_be_recorded_is_reported_and_retried(self):
+        events = []
+        self.control._record = lambda kind, fields: events.append((kind, fields.get("reason")))
+        self.perform()
+        with patch.object(control_socket, "_private_file", side_effect=OSError), \
+                self.assertLogs("trading_bot.management.control_socket", level="WARNING"):
+            paused = self.execute(PAUSE)
+        self.assertEqual((paused["state"], paused["persisted"]), (COMPLETED, False))
+        self.assertIn(("control.completed", "pause_not_recorded"), events)
+        deadline = monotonic() + 3
+        while not left_paused(self.runtime, "demo", INSTANCE) and monotonic() < deadline:
+            sleep(0.02)
+        self.assertTrue(left_paused(self.runtime, "demo", INSTANCE))
+
+    def test_a_closed_server_never_touches_the_marker_of_the_next_run(self):
+        self.server.close()
+        late = {"version": 1, "op": "submit", **vars(request())}
+        self.assertEqual(self.server._reply(late)["reason"], "instance_stopping")
+        self.assertFalse(left_paused(self.runtime, "demo", INSTANCE))
+        paused_path(self.runtime, "demo", INSTANCE).touch()  # The next run was paused.
+        self.control.persisted = True
+        self.server._sync_marker()
+        self.assertTrue(left_paused(self.runtime, "demo", INSTANCE))
 
     def test_a_process_that_dies_is_uncertain_not_stopped(self):
         self.server.close()
@@ -622,6 +710,29 @@ class EngineTests(RuntimeCase):
         self.assertEqual((run.decisions, run.orders), (1, [("open", BUY)]))  # Boundary 3 only.
         self.assertFalse(left_paused(self.runtime, "demo", INSTANCE))
 
+    def test_a_restart_restores_the_state_the_previous_run_left_under_the_lock(self):
+        """The next run is constructed while the previous one still runs and changes its state."""
+        def overlap(action):
+            following = self.harness([HOLD] * 2)
+            built = []
+
+            def hook(run, index):
+                if index == 0:
+                    built.append(following.build())  # Before the state changes.
+                    self.assertEqual(self.send(run, action)["state"], ACCEPTED)
+            self.harness([HOLD] * 3, on_boundary=hook).run()
+            following.build = lambda *extra: built[0]
+            following.run()
+            return following
+
+        paused = overlap(PAUSE)
+        self.assertIn("Trading starts PAUSED", paused.output)
+        self.assertEqual(paused.decisions, 0)
+        self.assertIs(self.recorded()[0]["control"]["paused"], True)
+        resumed = overlap(RESUME)  # The reverse: the previous run was paused at first.
+        self.assertNotIn("Trading starts PAUSED", resumed.output)
+        self.assertEqual(resumed.decisions, 2)
+
     def test_a_run_that_cannot_be_controlled_does_not_start(self):
         holder = ManagementStore(self.runtime, "demo", INSTANCE).open()
         run = self.harness([BUY])
@@ -738,16 +849,50 @@ class BoundaryTests(RuntimeCase):
             self.assertFalse(ignored(path), path)
 
     @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
-    def test_the_offline_runner_allows_only_temporary_control_sockets(self):
-        local = socket_path(self.runtime, "demo", INSTANCE)
+    def test_the_offline_runner_allows_only_control_sockets_of_its_own_run(self):
+        run = Path(self._tmp.name) / "run"
+        local = socket_path(run / "rt", "demo", INSTANCE)
+        other = socket_path(self.runtime, "demo", INSTANCE)  # Same temporary directory, not this run.
+        other.parent.mkdir(parents=True)
+        run.mkdir()
+        (run / "link").symlink_to(self.runtime)
         with socket.socket(socket.AF_UNIX) as unix, socket.socket(socket.AF_INET) as network:
+            with patch.object(check_offline, "_run_directory", None), \
+                    self.assertRaises(RuntimeError):
+                check_offline.audit("socket.connect", (unix, str(local)))
+            scope = patch.object(check_offline, "_run_directory", run.resolve())
+            scope.start()
+            self.addCleanup(scope.stop)
             check_offline.audit("socket.connect", (unix, str(local)))
             for connection, address in (
+                    (unix, str(other)), (unix, str(run / "link" / "demo" / other.name)),
+                    (unix, str(run / ".." / "rt" / "demo" / other.name)),
                     (network, ("127.0.0.1", 80)), (unix, "/run/docker.sock"),
                     (unix, str(Path.home() / ".local/state/trading-bot/management/demo/hma-eurusd.sock")),
-                    (unix, str(self.runtime / "live" / "x.sock"))):
+                    (unix, str(run / "live" / "x.sock"))):
                 with self.subTest(address=address), self.assertRaises(RuntimeError):
                     check_offline.audit("socket.connect", (connection, address))
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+    def test_the_offline_runner_gives_every_run_its_own_private_directory(self):
+        before, seen = tempfile.gettempdir(), []
+
+        def inside():
+            state = Path(tempfile.gettempdir())
+            seen.append((state, stat.S_IMODE(state.stat().st_mode), os.environ["XDG_STATE_HOME"]))
+            with socket.socket(socket.AF_UNIX) as unix:
+                for parent, allowed in ((state, True), (Path(before), False)):
+                    self.assertIs(check_offline.local_control_socket(
+                        (unix, str(parent / "rt" / "demo" / "x.sock"))), allowed)
+
+        with patch("sys.addaudithook"), patch("sys.stderr"), \
+                patch.object(unittest.defaultTestLoader, "discover", side_effect=lambda *_, **__:
+                             unittest.TestSuite([unittest.FunctionTestCase(inside)])):
+            self.assertEqual([check_offline.main([]), check_offline.main([])], [0, 0])
+        (first, mode, state_home), (second, *_) = seen
+        self.assertEqual((mode, state_home), (0o700, str(first)))
+        self.assertNotEqual(first, second)
+        self.assertEqual(tempfile.gettempdir(), before)
 
 
 class FakeInterface:
@@ -872,6 +1017,8 @@ class DiscordControlTests(DiscordCase):
                   ("pause ACCEPTED", "has not performed it yet")),
                  ("pause", {"state": UNCERTAIN, "reason": "control_response_missing"},
                   ("pause UNCERTAIN", "UNKNOWN")),
+                 ("pause", {"state": UNCERTAIN, "reason": "unknown_request"},
+                  ("pause UNCERTAIN", "no longer remembers")),
                  ("pause", {"state": REJECTED, "reason": "instance_stopping"}, ("pause REJECTED",)))
         for action, outcome, expected in cases:
             with self.subTest(action=action, outcome=outcome):
@@ -930,6 +1077,7 @@ class DiscordControlTests(DiscordCase):
         for kind, extra, expected in (
                 ("control.accepted", {}, "not performed yet"),
                 ("control.completed", {}, "Open positions are not closed"),
+                ("control.completed", {"reason": "pause_not_recorded"}, "would NOT stay paused"),
                 ("control.rejected", {"reason": "already_paused"}, "Not performed")):
             entry = {"id": 1, "type": kind, "at": schema.iso(schema.utc_now()),
                      "fields": {**fields, **extra}}

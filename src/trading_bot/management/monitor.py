@@ -15,7 +15,7 @@ import secrets
 
 from trading_bot.management import schema
 from trading_bot.management.control import CONTROL_ENVIRONMENT, ProcessControl
-from trading_bot.management.control_socket import ControlServer, left_paused
+from trading_bot.management.control_socket import ControlServer
 from trading_bot.management.publisher import DEFAULT_HEARTBEAT_INTERVAL, ManagementPublisher
 from trading_bot.management.store import ManagementStore, default_runtime_dir
 from trading_bot.utils.scheduler import next_boundary
@@ -362,7 +362,6 @@ def _execution_monitor(strategy, args, *, live, schedule_interval):
             # Also refused by check_execution_arguments; LIVE never gets a control server.
             raise ValueError("remote_control_requires_a_demo_trading_run")
         control = ProcessControl(environment=environment, instance_id=instance_id, run_id=run_id,
-                                 paused=left_paused(runtime_dir, environment, instance_id),
                                  record=lambda *event: publisher.event(*event))
     publisher = ManagementPublisher(
         lambda: ManagementStore(runtime_dir, environment, instance_id), run_id=run_id,
