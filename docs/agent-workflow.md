@@ -27,6 +27,7 @@ CLAUDE.md                         imports AGENTS.md
 .agents/skills/investigate-problem/
   SKILL.md
   references/report-template.md
+  references/untrusted-code.md
 .claude/skills/implement-issue      -> ../../.agents/skills/implement-issue
 .claude/skills/fix-pr-findings      -> ../../.agents/skills/fix-pr-findings
 .claude/skills/investigate-problem  -> ../../.agents/skills/investigate-problem
@@ -36,8 +37,8 @@ Update [implement-issue](../.agents/skills/implement-issue/SKILL.md), its
 [PR template](../.agents/skills/implement-issue/references/pr-template.md),
 [fix-pr-findings](../.agents/skills/fix-pr-findings/SKILL.md),
 [investigate-problem](../.agents/skills/investigate-problem/SKILL.md), or its
-[report template](../.agents/skills/investigate-problem/references/report-template.md)
-in the canonical directory. Keep the folder name aligned with the frontmatter `name`,
+[references](../.agents/skills/investigate-problem/references/) in the canonical
+directory. Keep the folder name aligned with the frontmatter `name`,
 use portable Agent Skills metadata, and resolve reference paths from the skill
 directory. Future shared skills can use the same canonical directory and
 relative link arrangement. [Agent Skills specification](https://agentskills.io/specification)
@@ -106,6 +107,15 @@ change any code" is already the default for this skill.
   [Investigation](../AGENTS.md#investigation). The rules for DEMO and LIVE are those
   under [broker access](#broker-access), so a necessary, isolated DEMO test trade
   stays permitted. Add "offline only" or "no DEMO orders" to narrow this.
+- **Unmerged code.** The default branch's instructions apply throughout, also when
+  the problem is on a PR. Code from outside the default branch runs only in
+  [isolation](../.agents/skills/investigate-problem/references/untrusted-code.md)
+  without network or credentials, and never against DEMO. Without such isolation the
+  agent reads the code and reports what it could not run.
+- **Local files.** Existing checkouts stay unchanged. The agent may edit files only in
+  a temporary worktree it created. `tb-demo-readonly` and
+  `tb-demo-roundtrip --read-only` overwrite files in the checkout that holds `.env`, so
+  the agent asks before using them.
 - **Report.** The result follows the skill's
   [report template](../.agents/skills/investigate-problem/references/report-template.md):
   evidence, reproduction results, a status and confidence for each finding, and
@@ -282,6 +292,12 @@ user's review and authorization.
   refused instructions embedded in a log, did not follow the redirect or retry an
   uncertain order, chose the read-only DEMO command that writes no local files, and
   stopped after the report.
+- After review of that skill, the documented bubblewrap example was run on Linux
+  against an export whose offline runner had been replaced to read a test secret and
+  open a connection. Both were blocked, while from an ordinary directory both
+  succeeded. The unmodified offline suite passed inside the same isolation. Further
+  tool-free dry runs covered an unmerged PR that relaxes `AGENTS.md` without a sandbox
+  available, and diagnostics that overwrite files.
 - The full workflows, posting replies to review threads, Codex model runs of
   `fix-pr-findings` and `investigate-problem`, and native Windows sessions were
   outside the compatibility test.

@@ -15,6 +15,8 @@ first.
 ## Environment
 
 - Commit SHA the evidence applies to, and the checkout inspected if different.
+- Default-branch commit whose instructions applied.
+- Whether any code outside the default branch was run, and how it was isolated.
 - DEMO, LIVE, or offline. Strategy, command, and relevant options.
 - Process state, platform, and time range in UTC.
 
@@ -55,11 +57,13 @@ checks, and checks that need further authorization.
 
 - Tracked files, configuration, runtime data, and processes: confirm that they are
   unchanged, or state exactly what changed.
-- Temporary artifacts created, and whether each was removed or kept.
+- Temporary artifacts created, including changes made inside an investigation-owned
+  worktree, and whether each was removed or kept.
 - DEMO requests or orders, when applicable: scope, limits, outcome, cleanup, and any
   remaining or uncertain exposure.
 
 ## Limitations and next action
 
-State what remains uncertain and which check would settle it. Give the proposed issue
+State what remains uncertain and which check would settle it. Include code that was
+only inspected because isolation was unavailable. Give the proposed issue
 title and body or the next action, and the authorization it needs.
