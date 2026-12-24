@@ -283,7 +283,7 @@ and [the unified framework, compatibility notes and strategy integration guide](
 
 ## Documentation
 
-- [Shared instructions, issue workflow, and PR review corrections for Codex and Claude Code](docs/agent-workflow.md)
+- [Shared instructions, problem investigation, issue workflow, and PR review corrections for Codex and Claude Code](docs/agent-workflow.md)
 - [Command-line interface, strategy registry and migration](docs/cli.md)
 - [Backtesting the order-capable strategies](docs/strategy-backtesting.md)
 - [Automatic direction research](docs/automatic-direction-research.md)

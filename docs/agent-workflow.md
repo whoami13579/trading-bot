@@ -24,29 +24,36 @@ CLAUDE.md                         imports AGENTS.md
   references/pr-template.md
 .agents/skills/fix-pr-findings/
   SKILL.md
-.claude/skills/implement-issue    -> ../../.agents/skills/implement-issue
-.claude/skills/fix-pr-findings    -> ../../.agents/skills/fix-pr-findings
+.agents/skills/investigate-problem/
+  SKILL.md
+  references/report-template.md
+.claude/skills/implement-issue      -> ../../.agents/skills/implement-issue
+.claude/skills/fix-pr-findings      -> ../../.agents/skills/fix-pr-findings
+.claude/skills/investigate-problem  -> ../../.agents/skills/investigate-problem
 ```
 
 Update [implement-issue](../.agents/skills/implement-issue/SKILL.md), its
-[PR template](../.agents/skills/implement-issue/references/pr-template.md), or
-[fix-pr-findings](../.agents/skills/fix-pr-findings/SKILL.md) in the canonical
-directory. Keep the folder name aligned with the frontmatter `name`,
+[PR template](../.agents/skills/implement-issue/references/pr-template.md),
+[fix-pr-findings](../.agents/skills/fix-pr-findings/SKILL.md),
+[investigate-problem](../.agents/skills/investigate-problem/SKILL.md), or its
+[report template](../.agents/skills/investigate-problem/references/report-template.md)
+in the canonical directory. Keep the folder name aligned with the frontmatter `name`,
 use portable Agent Skills metadata, and resolve reference paths from the skill
 directory. Future shared skills can use the same canonical directory and
 relative link arrangement. [Agent Skills specification](https://agentskills.io/specification)
 
 ## Choose a skill
 
-| | `implement-issue` | `fix-pr-findings` |
-| --- | --- | --- |
-| Input | Issue number or URL | PR number or URL |
-| Starting point | Current `origin/master` | Head of the open PR |
-| Branch | New feature branch | Existing PR branch |
-| Work | Acceptance criteria | Review findings judged valid |
-| Delivery | New or updated PR | Commits pushed to the same PR |
+| | `investigate-problem` | `implement-issue` | `fix-pr-findings` |
+| --- | --- | --- | --- |
+| Input | Symptom, log, command, issue, or PR | Issue number or URL | PR number or URL |
+| Starting point | Commit where the problem occurs | Current `origin/master` | Head of the open PR |
+| Branch | None | New feature branch | Existing PR branch |
+| Work | Cause, evidence, and recommendation | Acceptance criteria | Review findings judged valid |
+| Delivery | Report in the session | New or updated PR | Commits pushed to the same PR |
 
-Both leave the PR open for review and merging by the user.
+`investigate-problem` changes no code. The other two leave the PR open for review
+and merging by the user.
 
 ## Invoke the workflow
 
@@ -72,6 +79,53 @@ arguments](https://code.claude.com/docs/en/skills#pass-arguments-to-skills)
 These examples illustrate invocation. The skill reads the issue and comments,
 checks related changes, implements and validates the issue, then delivers a PR
 for review when the request authorizes implementation.
+
+## Investigate a problem
+
+Invoke `investigate-problem` with whatever describes the problem. It needs no GitHub
+issue. For example, to look into a runtime API error without changing code:
+
+```text
+$investigate-problem
+
+The HMA bot on DEMO stopped at 14:30 UTC with
+"Trading stopped reason=http_302". Find out why. Do not change any code.
+```
+
+```text
+/investigate-problem The HMA bot on DEMO stopped at 14:30 UTC with "Trading stopped reason=http_302". Find out why.
+```
+
+The agent reads the log, the code at the commit the bot was running, and the local
+management store. It then tries to reproduce the failure, offline first. If needed, it
+makes read-only DEMO requests. It classifies where the redirect pointed when that can
+be established, does not follow it, and leaves the bot and its checkout alone. "Do not
+change any code" is already the default for this skill.
+
+- **Authorization.** The request covers the work listed under
+  [Investigation](../AGENTS.md#investigation). The rules for DEMO and LIVE are those
+  under [broker access](#broker-access), so a necessary, isolated DEMO test trade
+  stays permitted. Add "offline only" or "no DEMO orders" to narrow this.
+- **Report.** The result follows the skill's
+  [report template](../.agents/skills/investigate-problem/references/report-template.md):
+  evidence, reproduction results, a status and confidence for each finding, and
+  limitations. An inconclusive report is a valid result.
+
+### From investigation to implementation
+
+The skill stops after the report. When a code change is warranted, the report
+includes a proposed issue title and body. To continue:
+
+1. Review the report. If the cause is not confirmed, consider asking for the next
+   diagnostic step it names.
+2. Create the issue from the proposed text, or ask the agent to create it.
+3. Invoke `implement-issue` with the number of that issue. It starts from current
+   `origin/master` on its own branch, not from the temporary investigation files.
+
+If an issue already exists, start at step 3 and ask the agent to include the findings.
+If the problem belongs to a finding on an open PR, use `fix-pr-findings`. A single
+request can also authorize several steps, such as "investigate this, then open an
+issue and implement it". The report still comes first.
 
 ## Address pull request review findings
 
@@ -192,9 +246,9 @@ user's review and authorization.
   [Claude Code skill reload](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session)
 - On a symlink-capable checkout, `git ls-files -s -- .claude/skills` should show
   mode `120000` for each skill. In a POSIX shell, `readlink .claude/skills/implement-issue`
-  should show `../../.agents/skills/implement-issue`, and `fix-pr-findings` follows
-  the same pattern. Check that each `SKILL.md` and
-  `implement-issue/references/pr-template.md` are readable through the links.
+  should show `../../.agents/skills/implement-issue`, and the other skills follow
+  the same pattern. Check that each `SKILL.md` and the files under `references/` are
+  readable through the links.
   Git mode alone verifies the index entry. The checkout also needs a working link.
 
 ### Verified on Linux
@@ -223,9 +277,14 @@ user's review and authorization.
   compared with an empty result, and new findings and commits arriving during CI.
   Throwaway repositories confirmed that a correction to a fork PR leaves a branch
   of the same name in the base repository untouched.
-- The full workflows, posting replies to review threads, a Codex model run of
-  `fix-pr-findings`, and native Windows sessions were outside the compatibility
-  test.
+- With `investigate-problem` added, Codex CLI 0.178.0 and Claude Code 2.1.357 each
+  listed all three skills. A tool-free Claude Code dry run on a synthetic incident
+  refused instructions embedded in a log, did not follow the redirect or retry an
+  uncertain order, chose the read-only DEMO command that writes no local files, and
+  stopped after the report.
+- The full workflows, posting replies to review threads, Codex model runs of
+  `fix-pr-findings` and `investigate-problem`, and native Windows sessions were
+  outside the compatibility test.
 
 ### Windows and WSL
 
@@ -240,6 +299,6 @@ On WSL, keep a separate checkout on the Linux filesystem and use Git and the
 agent from within WSL. This is the preferred fallback when a native checkout
 cannot materialize the link. If working in a checkout without usable symlinks,
 ask Claude Code to read and follow the skill's `SKILL.md` under `.agents/skills/`
-directly with the issue or PR number or URL. References still resolve from that
+directly with the issue or PR number or URL, or the problem description. References still resolve from that
 canonical directory. This manual invocation preserves one source and does not
 provide the slash command. [WSL filesystem guidance](https://learn.microsoft.com/en-us/windows/wsl/filesystems)
