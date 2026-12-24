@@ -1,8 +1,8 @@
 """Run the optional, read-only Discord monitor for trading bot instances.
 
 ``tb-discord`` is an independent process and a frontend of the management interface.
-It reads the private local management store written by strategies run with
-``--management``, answers guild-scoped slash commands from allowlisted users and posts
+It reads the private local management store that strategies write by default
+(unless run with ``--no-management``), answers guild-scoped slash commands from allowlisted users and posts
 notifications. It never loads Capital.com credentials, contacts a broker or the
 trading process, or changes anything. Requires the ``discord`` extra.
 """

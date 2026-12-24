@@ -32,7 +32,7 @@ from trading_bot.discord_monitor.service import (
 from trading_bot.management import schema
 from trading_bot.management.interface import ControlResponse, ManagementInterface
 from trading_bot.management.publisher import ManagementPublisher
-from trading_bot.management.store import ManagementReader, ManagementStore
+from trading_bot.management.store import ManagementReader, ManagementStore, default_runtime_dir
 
 HAS_DISCORD = importlib.util.find_spec("discord") is not None
 
@@ -1093,6 +1093,33 @@ class ServiceTests(StoreCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([e for e in events if e["type"] == "cycle.skipped"]), 20)
         self.assertGreater(self.transport.attempts, 0)
         self.assertEqual(self.transport.sent, [])
+
+    async def test_a_default_trading_run_is_observed_and_notified(self):
+        """No management option: the monitor reads the shared default store (issue #43)."""
+        from test_single_position_execution import BUY, FLAT, HOLD, Harness
+
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(Path(self._tmp.name) / "state")}):
+            interface = ManagementInterface(ManagementReader(default_runtime_dir()))
+            service = DiscordService(make_config(), interface, self.transport,
+                                     monotonic=lambda: self.t)
+            await service.poll_once()  # Running before the strategy starts.
+            run = Harness(self, [BUY, HOLD, FLAT, HOLD])
+            run.run()
+            self.assertEqual(run.orders, [("open", BUY), ("close", "deal-1")])
+            await service.poll_once()
+            await self.drain(service)
+            self.assertEqual(self.transport.titles(CONTROL), ["Discord monitor online (read-only)"])
+            orders = self.transport.titles(ORDERS_CHANNEL)
+            self.assertIn("[DEMO] test-eurusd · CONFIRMED open BUY (by broker\\_confirmation)", orders)
+            self.assertIn("[DEMO] test-eurusd · starting", self.transport.titles(STATUS_CHANNEL))
+            sent = len(self.transport.sent)
+            # An opted-out run adds nothing.
+            Harness(self, [BUY, FLAT]).run("--no-management")
+            await service.poll_once()
+            await self.drain(service)
+            self.assertEqual(len(self.transport.sent), sent)
+            shown = text_of(Commands(interface, environments=("demo",)).run("status").embeds)
+            self.assertIn("test-eurusd", shown)
 
     async def test_run_stops_promptly(self):
         service = DiscordService(make_config(), self.interface(), self.transport,

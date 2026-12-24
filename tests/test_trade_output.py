@@ -9,6 +9,8 @@ import os
 import re
 import unittest
 from unittest.mock import Mock, patch
+
+import isolated_state  # noqa: F401 (temporary default management store)
 from urllib.parse import urlsplit
 
 import requests

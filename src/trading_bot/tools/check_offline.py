@@ -1,7 +1,13 @@
-"""Run only tests/ with HTTP and socket connections blocked; never load .env."""
+"""Run only tests/ with HTTP and socket connections blocked; never load .env.
 
+XDG_STATE_HOME is a temporary directory for the run, so that strategies under test never
+write to the user's own management store, which they publish to by default.
+"""
+
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -29,7 +35,9 @@ def main(argv=None):
     import dotenv
     import requests
 
-    with patch.object(requests.sessions.Session, "send", forbidden), \
+    with tempfile.TemporaryDirectory(prefix="trading-bot-offline-") as state, \
+         patch.dict(os.environ, {"XDG_STATE_HOME": state}), \
+         patch.object(requests.sessions.Session, "send", forbidden), \
          patch.object(dotenv, "load_dotenv", forbidden), \
          patch.object(dotenv, "dotenv_values", forbidden):
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"), pattern="test_*.py")

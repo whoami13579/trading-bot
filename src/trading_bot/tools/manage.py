@@ -1,8 +1,8 @@
 """Read trading bot status and events from the local management store.
 
 ``tb-manage`` is a frontend of the management interface
-(``trading_bot.management.interface``). It reads the private local store written by
-strategies run with ``--management``; it never loads credentials, contacts a broker or
+(``trading_bot.management.interface``). It reads the private local store that
+strategies write by default (unless run with ``--no-management``); it never loads credentials, contacts a broker or
 the trading process, or changes anything.
 """
 

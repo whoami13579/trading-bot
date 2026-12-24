@@ -39,7 +39,7 @@ client) and, for issue #10, `PendingOrders.record_close(require_full_close=True)
 and `PendingOrders.settle()` (below). The engine is imported only by online entry points, never by
 backtesting.
 
-Issue #37 adds an optional observer (`self.monitor`, off by default). The engine
+Issue #37 adds an optional observer (`self.monitor`), on by default since issue #43. The engine
 reports the transitions it already makes: lifecycle, signals, skipped cycles,
 acknowledged and confirmed orders, halts, recovery and schedule-based market
 status. For each confirmed and reflected order, `PendingOrders` first calls

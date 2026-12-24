@@ -147,22 +147,32 @@ def add_execution_arguments(parser):
 
 
 def add_management_arguments(parser):
-    """Optional local status and event publishing (issue #37; docs/management.md)."""
+    """Local status and event publishing, on by default (issue #43; docs/management.md).
+
+    ``args.management`` is None when neither switch is given (publishing is on), True
+    with ``--management`` and False with ``--no-management``.
+    """
     group = parser.add_argument_group(
         "management",
         "Publish sanitized status and events to a private local store for tb-manage and "
-        "future monitoring frontends. Off by default. Never blocks trading: failures only "
-        "disable publishing.",
+        "the optional tb-discord. On by default; --no-management disables it. Never blocks "
+        "trading: failures only disable publishing.",
     )
-    group.add_argument("--management", action="store_true",
-                       help="Publish status and events (default store: "
-                            "$XDG_STATE_HOME/trading-bot/management, else "
-                            "~/.local/state/trading-bot/management)")
+    switch = group.add_mutually_exclusive_group()
+    switch.add_argument("--management", action="store_true", default=None,
+                        help="Publish status and events; the default, accepted for "
+                             "compatibility (default store: "
+                             "$XDG_STATE_HOME/trading-bot/management, else "
+                             "~/.local/state/trading-bot/management)")
+    switch.add_argument("--no-management", dest="management", action="store_false", default=None,
+                        help="Record nothing for this run; not allowed with --management, "
+                             "--management-dir or --instance-id")
     group.add_argument("--management-dir", type=_absolute_path, metavar="DIR",
-                       help="Private runtime directory of the store; implies --management")
+                       help="Private runtime directory of the store")
     group.add_argument("--instance-id", type=_instance_id, metavar="ID",
-                       help="Instance name in the store, unique per environment; implies "
-                            "--management (default: STRATEGY-SYMBOL, such as hma-eurusd)")
+                       help="Instance name in the store, unique per environment "
+                            "(default: STRATEGY-SYMBOL, such as hma-eurusd, with "
+                            "-readonly appended for --read-only runs)")
 
 
 def _absolute_path(value):
@@ -214,6 +224,11 @@ def check_execution_arguments(parser, args):
         parser.error("read-only diagnostics require DEMO; omit --REAL/--real")
     if args.network_retry_max_delay < args.network_retry_delay:
         parser.error("--network-retry-max-delay must be at least --network-retry-delay")
+    if args.management is False:
+        for option, value in (("--management-dir", args.management_dir),
+                              ("--instance-id", args.instance_id)):
+            if value is not None:
+                parser.error(f"{option} is not allowed with --no-management")
     for option, delay in (("--candle-settle-delay", args.candle_settle_delay),
                           ("--hourly-candle-settle-delay", args.hourly_candle_settle_delay)):
         if delay is not None and delay >= args.max_signal_delay:

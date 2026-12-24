@@ -53,9 +53,9 @@ def main(*, simulation_help: bool = True) -> None:
             parser.error("--verbose is available for online trading")
         if args.no_color:
             parser.error("--no-color is available for online trading; backtest output has no colors")
-        if args.management or args.management_dir or args.instance_id:
-            parser.error("--management, --management-dir and --instance-id are available for "
-                         "online trading")
+        if args.management is not None or args.management_dir or args.instance_id:
+            parser.error("--management, --no-management, --management-dir and --instance-id "
+                         "are available for online trading")
         status = execute(args, parser)
         if status:
             raise SystemExit(status)

@@ -17,6 +17,8 @@ import signal
 import unittest
 from unittest.mock import patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_completed_candle_signals import build as build_strategy, floor, rows
 from test_single_position_execution import BOUNDARY, Broker, Harness, arguments
 from trading_bot.api.network_errors import TradingUnavailable

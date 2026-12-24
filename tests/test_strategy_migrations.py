@@ -13,6 +13,8 @@ import random
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_execution_assumptions import LiveGateCase
 from trading_bot.execution.single_position import ExecutionHalted
 from trading_bot.risk import live_execution

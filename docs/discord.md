@@ -6,7 +6,7 @@ to the channels you choose. It is a separate process and a frontend of the
 [management interface](management.md):
 
 ```text
-tb-trade --strategy … --management    writes   <runtime>/<env>/<instance>.sqlite3
+tb-trade --strategy …                 writes   <runtime>/<env>/<instance>.sqlite3
 tb-discord                            reads    the same store (read-only SQLite)
                                       talks to Discord (gateway + REST), nothing else
 ```
@@ -113,11 +113,15 @@ Rules:
 ## 4. Run
 
 ```bash
-uv run tb-trade --strategy hma --management            # any order-capable strategy
+uv run tb-trade --strategy hma                          # any order-capable strategy
 uv run tb-discord                                       # in another terminal
 uv run tb-discord --runtime-dir .runtime                # a repository-local store
 uv run tb-discord --poll-interval 10                    # read the store every 10 s
 ```
+
+Strategies publish to the local store by default, so no trading option is needed. A
+strategy started with `--no-management` is not visible here. If it uses
+`--management-dir`, pass the same directory with `--runtime-dir`.
 
 At start the bot registers its commands for the configured guild only and posts
 "Discord monitor online (read-only)" with the instances it found. Stop it with

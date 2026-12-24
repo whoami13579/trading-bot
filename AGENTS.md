@@ -101,9 +101,12 @@ See [configuration](docs/configuration.md).
   sanitized schema fields, never secrets, raw broker payloads, full account or deal
   IDs, or exception text. Keep runtime files out of commits and distribution
   artifacts. Isolate data by instance and environment.
-- Publishing is optional, bounded and failure-isolated. It must never block or
+- Publishing is on by default, optional (`--no-management`), bounded and
+  failure-isolated. It must never block or
   change decisions, order confirmation, market reads, recovery or shutdown.
 - Test management offline with mocked brokers and temporary runtime directories.
+  Test modules that run strategies import `isolated_state`, so that they never write
+  to the user's own store.
   CI needs no credentials, broker, Discord or other network connections.
 
 ### Discord monitoring

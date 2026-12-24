@@ -21,6 +21,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from trading_bot.backtesting import cli as backtest_cli
 from trading_bot.backtesting.adapters import ADAPTERS
 from trading_bot.strategies import registry
@@ -132,12 +134,16 @@ class GuardedChild:
     def tearDown(self):
         self._dir.cleanup()
 
+    def state_files(self):
+        """What the children wrote below their default management location."""
+        return sorted(str(p) for p in (self.tmp / "state").rglob("*"))
+
     def command(self, name, *args, forbid=(), fake_startup=False, timeout=60):
         executable = SCRIPTS / name
         self.assertTrue(executable.is_file(), f"installed console script missing: {executable}")
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         env.update(PYTHONPATH=str(self.tmp / "guard"), TB_FORBID_IMPORTS=",".join(forbid),
-                   PYTHONDONTWRITEBYTECODE="1")
+                   PYTHONDONTWRITEBYTECODE="1", XDG_STATE_HOME=str(self.tmp / "state"))
         if fake_startup:
             env["TB_FAKE_STARTUP"] = "1"
         result = subprocess.run([str(executable), *args], cwd=self.tmp / "work", env=env,
@@ -662,6 +668,7 @@ class BacktestEquivalenceTests(GuardedChild, unittest.TestCase):
         self.assertEqual(outputs[0], outputs[1])
         self.assertEqual(reports[0], reports[1])  # Including the reproducibility hashes.
         self.assertEqual(len(reports[0]["reproducibility"]["configuration_sha256"]), 64)
+        self.assertEqual(self.state_files(), [])  # Backtests keep no management store.
         return reports[0], "\n".join(outputs[0])
 
     def test_help_and_listing(self):

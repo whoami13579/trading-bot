@@ -123,11 +123,16 @@ def valid_instance_id(value) -> bool:
     return isinstance(value, str) and _INSTANCE.fullmatch(value) is not None
 
 
-def instance_id_for(strategy_key, symbol) -> str:
-    """Default instance ID: strategy and symbol, lower-case, restricted characters."""
+def instance_id_for(strategy_key, symbol, *, read_only=False) -> str:
+    """Default instance ID: strategy and symbol, lower-case, restricted characters.
+
+    A read-only diagnostic gets its own ID. It never verifies positions or orders, so it
+    must not replace the record of a trading run or hold that run's lock.
+    """
+    suffix = "-readonly" if read_only else ""
     raw = f"{strategy_key}-{symbol}".lower()
-    cleaned = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:64]
-    return cleaned if valid_instance_id(cleaned) else "instance"
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:64 - len(suffix)]
+    return (cleaned if valid_instance_id(cleaned) else "instance") + suffix
 
 
 def field(kind, value):

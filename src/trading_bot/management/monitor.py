@@ -285,13 +285,16 @@ class ExecutionMonitor(Monitor):
 
 
 def management_enabled(args) -> bool:
-    return (getattr(args, "management", False) is True
-            or getattr(args, "management_dir", None) is not None
-            or getattr(args, "instance_id", None) is not None)
+    """On unless ``--no-management``: None means that neither switch was given.
+
+    Arguments without the option (not from ``add_management_arguments``) publish nothing.
+    """
+    management = getattr(args, "management", False)
+    return management is None or management is True
 
 
 def monitor_for(strategy, args, *, live, schedule_interval) -> Monitor:
-    """The configured observer for one execution; ``Monitor()`` unless enabled.
+    """The configured observer for one execution; ``Monitor()`` when disabled.
 
     A failure to build it disables publishing (with a warning) instead of trading.
     """
@@ -307,8 +310,9 @@ def monitor_for(strategy, args, *, live, schedule_interval) -> Monitor:
 
 def _execution_monitor(strategy, args, *, live, schedule_interval):
     environment = "live" if live else "demo"
+    read_only = getattr(args, "read_only", False) is True
     instance_id = (getattr(args, "instance_id", None)
-                   or schema.instance_id_for(strategy.key, strategy.symbol))
+                   or schema.instance_id_for(strategy.key, strategy.symbol, read_only=read_only))
     runtime_dir = getattr(args, "management_dir", None) or default_runtime_dir()
     run_id = secrets.token_hex(8)
     identity = {
@@ -322,7 +326,7 @@ def _execution_monitor(strategy, args, *, live, schedule_interval):
                               for timeframe in strategy.candle_timeframes],
         "schedule_interval_seconds": schedule_interval,
         "max_signal_delay_seconds": getattr(args, "max_signal_delay", None),
-        "read_only": getattr(args, "read_only", False) is True,
+        "read_only": read_only,
         "started_at": schema.iso(schema.utc_now()),
     }
     publisher = ManagementPublisher(

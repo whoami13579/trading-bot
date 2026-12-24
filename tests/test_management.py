@@ -5,7 +5,10 @@ test_single_position_execution, private temporary runtime directories, and child
 processes for separate local readers. No credentials, broker or Discord connections.
 """
 
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
+import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +24,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from trading_bot.config.paths import ROOT
 from trading_bot.execution import single_position as engine
 from trading_bot.execution.single_position import BUY, FLAT, HOLD, ExecutionHalted
@@ -29,11 +34,13 @@ from trading_bot.management import schema
 from trading_bot.management.interface import (
     Command, ContractError, ControlRequest, ManagementInterface,
 )
-from trading_bot.management.monitor import ExecutionMonitor, Monitor
+from trading_bot.management.monitor import ExecutionMonitor, Monitor, management_enabled
 from trading_bot.management.publisher import ManagementPublisher
 from trading_bot.management.store import (
-    ManagementReader, ManagementStore, StoreUnavailable, database_path,
+    ManagementReader, ManagementStore, StoreUnavailable, database_path, default_runtime_dir,
 )
+from trading_bot.strategies import registry
+from trading_bot.tools import trade
 from trading_bot.api.network_errors import TradingUnavailable
 
 from test_single_position_execution import Broker, Harness, arguments
@@ -124,6 +131,16 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(len(schema.text("x" * 500)), 80)
         self.assertEqual(schema.instance_id_for("moving-average", "US 500"), "moving-average-us-500")
         self.assertFalse(schema.valid_instance_id("../demo"))
+        self.assertEqual(schema.instance_id_for("hma", "EURUSD", read_only=True),
+                         "hma-eurusd-readonly")
+        for symbol in ("X" * 100, "X" * 50 + "--" + "Y" * 50, "€"):  # Long or without a usable name.
+            with self.subTest(symbol=symbol):
+                trading = schema.instance_id_for("moving-average", symbol)
+                diagnostic = schema.instance_id_for("moving-average", symbol, read_only=True)
+                self.assertTrue(schema.valid_instance_id(trading))
+                self.assertTrue(schema.valid_instance_id(diagnostic))
+                self.assertTrue(diagnostic.endswith("-readonly"))
+                self.assertNotEqual(diagnostic, trading)
 
 
 class StoredRecordTests(RuntimeDir):
@@ -665,14 +682,134 @@ class EngineIntegrationTests(RuntimeDir):
         run.run("--management-dir", str(self.runtime), *extra, expect=expect)
         return run
 
-    def test_publishing_is_off_by_default(self):
+    def default_store(self):
+        """Redirect the default runtime directory to a fresh one; self.runtime names it."""
         home = Path(self._tmp.name) / "state"
-        with patch.dict(os.environ, {"XDG_STATE_HOME": str(home)}):
-            run = Harness(self, [BUY, FLAT])
-            run.run()
+        redirected = patch.dict(os.environ, {"XDG_STATE_HOME": str(home)})
+        redirected.start()
+        self.addCleanup(redirected.stop)
+        self.runtime = home / "trading-bot" / "management"
+        self.assertEqual(self.runtime, default_runtime_dir())
+        return home
+
+    def test_a_default_run_publishes_the_same_as_an_explicit_one(self):
+        records = []
+        home = self.default_store()
+        for flags in ((), ("--management",)):
+            with self.subTest(flags=flags):
+                run = Harness(self, [BUY, HOLD, FLAT, HOLD])
+                run.run(*flags)
+                self.assertEqual(run.orders, [("open", BUY), ("close", "deal-1")])
+                status, events = self.recorded()
+                self.assertEqual(status["lifecycle"], "stopped")
+                records.append((
+                    [(entry["type"], entry["fields"]) for entry in events], status["position"]["state"],
+                    status["orders"], {k: v for k, v in status["instance"].items()
+                                       if k not in ("run_id", "started_at")}))
+                shutil.rmtree(home)
+        self.assertIn("order.confirmed", [name for name, _ in records[0][0]])
+        self.assertEqual(records[0], records[1])
+
+    def test_an_opted_out_run_creates_and_modifies_no_records(self):
+        home = self.default_store()
+        run = Harness(self, [BUY, FLAT])
+        with patch.object(ManagementPublisher, "start", side_effect=AssertionError("no thread")):
+            run.run("--no-management")
         self.assertIs(type(run.execution.monitor), Monitor)
+        self.assertEqual(run.orders, [("open", BUY), ("close", "deal-1")])
         self.assertFalse(home.exists())
-        self.assertFalse(self.runtime.exists())
+        # The records of an earlier run stay exactly as they are.
+        Harness(self, [BUY]).run()
+
+        def contents():
+            return {path: (path.stat().st_mtime_ns, path.read_bytes())
+                    for path in home.rglob("*") if path.is_file()}
+
+        before = contents()
+        self.assertTrue(before)
+        Harness(self, [BUY, FLAT]).run("--no-management")
+        self.assertEqual(contents(), before)
+
+    def test_a_read_only_diagnostic_never_replaces_a_halted_trading_record(self):
+        """PR #44 review: the unresolved-order warning of a halted run must survive."""
+        self.default_store()
+        trading = Harness(self, [BUY])
+        trading.broker.mutation_error = RuntimeError("connection reset")
+        trading.run(expect=ExecutionHalted)
+        halted, events = self.recorded()
+        self.assertEqual(halted["lifecycle"], "halted")
+        self.assertIs(halted["orders"]["outcome_uncertain"], True)
+        self.assertEqual(schema.assess(halted)["position"], "uncertain")
+
+        diagnostic = Harness(self, [None, None])
+        diagnostic.run("--read-only")
+        self.assertEqual(self.recorded(), (halted, events))
+        status, own_events = self.recorded(instance=f"{INSTANCE}-readonly")
+        self.assertEqual((status["lifecycle"], status["instance"]["read_only"]), ("stopped", True))
+        self.assertEqual(types(own_events)[0], "lifecycle.starting")
+        self.assertNotEqual(status["instance"]["run_id"], halted["instance"]["run_id"])
+
+    def test_concurrent_trading_and_read_only_runs_both_publish(self):
+        self.default_store()
+        holder = self.store(instance=f"{INSTANCE}-readonly")  # A diagnostic in progress.
+        run = Harness(self, [BUY])
+        run.run()
+        self.assertNotIn("Management publishing disabled", run.output)
+        self.assertEqual(self.recorded()[0]["lifecycle"], "stopped")
+        holder.close()
+        self.store()  # A trading run in progress.
+        diagnostic = Harness(self, [None])
+        diagnostic.run("--read-only")
+        self.assertNotIn("Management publishing disabled", diagnostic.output)
+        self.assertIs(self.recorded(instance=f"{INSTANCE}-readonly")[0]["instance"]["read_only"], True)
+
+    def test_an_explicit_instance_id_is_used_unchanged_for_read_only_runs(self):
+        self.default_store()
+        Harness(self, [None]).run("--read-only", "--instance-id", "diagnostic")
+        self.assertEqual([entry["instance_id"] for entry in self.reader().instances()], ["diagnostic"])
+
+    def test_default_publishing_failures_never_change_trading(self):
+        baseline = Harness(self, [BUY, HOLD, FLAT, BUY])
+        baseline.run("--no-management")
+
+        def shared(home):
+            self.runtime.mkdir(parents=True)
+            self.runtime.chmod(0o755)
+
+        def in_use(home):
+            self.store()
+
+        def unwritable(home):
+            home.write_text("a file, not a directory")
+
+        cases = {"runtime_directory_not_private": shared, "instance_in_use": in_use,
+                 "runtime_directory_unavailable": unwritable}
+        for reason, prepare in cases.items():
+            with self.subTest(reason=reason):
+                self.setUp()
+                prepare(self.default_store())
+                run = Harness(self, [BUY, HOLD, FLAT, BUY])
+                run.run()
+                self.assertEqual((run.orders, run.seen), (baseline.orders, baseline.seen))
+                self.assertEqual(run.output.count("Management publishing disabled"), 1)
+                self.assertIn(f"Management publishing disabled reason={reason}", run.output)
+        with self.subTest(reason="unsupported platform"), \
+                patch("trading_bot.management.store.fcntl", None):
+            self.setUp()
+            home = self.default_store()
+            run = Harness(self, [BUY, HOLD, FLAT, BUY])
+            run.run()
+            self.assertEqual((run.orders, run.seen), (baseline.orders, baseline.seen))
+            self.assertIn("reason=management_platform_unsupported", run.output)
+            self.assertFalse(home.exists())
+        with self.subTest(reason="no home directory"), \
+                patch("trading_bot.management.monitor.default_runtime_dir",
+                      side_effect=RuntimeError("no home")):
+            run = Harness(self, [BUY, HOLD, FLAT, BUY])
+            with self.assertLogs("trading_bot.management", level="WARNING") as logs:
+                execution = run.build()
+            self.assertIs(type(execution.monitor), Monitor)
+            self.assertIn("reason=monitor_setup_failed", logs.output[0])
 
     def test_submitted_and_confirmed_orders_are_distinct_events(self):
         run = self.run_managed([BUY, HOLD, FLAT, HOLD])
@@ -952,7 +1089,7 @@ class EngineIntegrationTests(RuntimeDir):
 
     def test_storage_failures_never_change_trading(self):
         baseline = Harness(self, [BUY, HOLD, FLAT, BUY])
-        baseline.run()
+        baseline.run("--no-management")
         failures = (
             patch.object(ManagementStore, "write", side_effect=sqlite3.OperationalError("locked")),
             patch.object(ManagementStore, "open", side_effect=OSError("read-only file system")),
@@ -979,7 +1116,7 @@ class EngineIntegrationTests(RuntimeDir):
 
     def test_an_unsupported_platform_disables_publishing_only(self):
         baseline = Harness(self, [BUY, FLAT])
-        baseline.run()
+        baseline.run("--no-management")
         for name, value in (("fcntl", None), ("_NOFOLLOW", None)):
             with self.subTest(missing=name), \
                     patch(f"trading_bot.management.store.{name}", value):
@@ -999,6 +1136,98 @@ class EngineIntegrationTests(RuntimeDir):
         self.assertEqual(recorder.calls, [
             ("submitted", ("open", BUY), {"reversal": False, "awaiting": "none"}),
             ("confirmed", ("open", BUY), {"confirmed_by": "live_gate"})])
+
+
+class StartupReached(BaseException):
+    """Raised instead of authenticating: a run that starts, then stops."""
+
+
+class EntryPointTests(RuntimeDir):
+    """Every order-capable strategy, by tb-trade and by its legacy command."""
+
+    KEYS = tuple(s.key for s in registry.with_mode(registry.DEMO))
+
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self._tmp.name) / "state"
+        redirected = patch.dict(os.environ, {"XDG_STATE_HOME": str(self.home)})
+        redirected.start()
+        self.addCleanup(redirected.stop)
+        self.runtime = default_runtime_dir()
+
+    def start(self, key, *flags, legacy=False, expect=StartupReached):
+        """Run the entry point up to the mocked broker startup; return (startups, stderr)."""
+        name = f"trading_bot.strategies.{key.replace('-', '_')}"
+        module = importlib.import_module(name)
+        with patch.object(module, "create_trading_api", side_effect=StartupReached) as startup, \
+                patch("sys.argv", [f"trading-bot-{key}", *flags]), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(expect):
+            if legacy:
+                module.main()
+            else:
+                trade.main(["--strategy", key, *flags])
+        return startup.call_count, err.getvalue()
+
+    def test_default_demo_live_and_read_only_runs_publish(self):
+        self.assertEqual(len(self.KEYS), 5)
+        for key in self.KEYS:
+            for legacy in (False, True):
+                for flags, environment, read_only in (((), "demo", False), (("--REAL",), "live", False),
+                                                      (("--read-only",), "demo", True)):
+                    with self.subTest(key=key, legacy=legacy, flags=flags):
+                        self.start(key, *flags, legacy=legacy)
+                        instance = f"{key}-eurusd" + ("-readonly" if read_only else "")
+                        status, events = self.recorded(environment, instance)
+                        self.assertEqual(types(events), ["lifecycle.starting", "lifecycle.stopped"])
+                        self.assertEqual(status["instance"]["strategy"], key.replace("-", "_"))
+                        self.assertIs(status["instance"]["read_only"], read_only)
+                        shutil.rmtree(self.home)
+
+    def test_opted_out_runs_record_nothing(self):
+        for key in self.KEYS:
+            for legacy in (False, True):
+                for flags in ((), ("--REAL",), ("--read-only",)):
+                    with self.subTest(key=key, legacy=legacy, flags=flags):
+                        self.assertEqual(
+                            self.start(key, "--no-management", *flags, legacy=legacy)[0], 1)
+                        self.assertFalse(self.home.exists())
+
+    def test_custom_directory_and_instance_with_and_without_the_explicit_switch(self):
+        custom = Path(self._tmp.name) / "custom"
+        for key in self.KEYS:
+            for switch in ((), ("--management",)):
+                with self.subTest(key=key, switch=switch):
+                    self.start(key, *switch, "--management-dir", str(custom), "--instance-id", "own")
+                    status = ManagementReader(custom).status("demo", "own")
+                    self.assertEqual(status["instance"]["strategy"], key.replace("-", "_"))
+                    self.assertFalse(self.home.exists())
+                    shutil.rmtree(custom)
+
+    def test_the_legacy_hma_backtest_records_nothing(self):
+        from trading_bot.strategies import hma
+
+        with patch("sys.argv", ["trading-bot-hma", "--backtest"]), \
+                patch("trading_bot.backtesting.cli.execute", return_value=0) as execute, \
+                patch.object(engine, "monitor_for", side_effect=AssertionError("no publishing")):
+            hma.main()
+        execute.assert_called_once()
+        self.assertFalse(self.home.exists())
+
+    def test_conflicting_options_stop_before_startup_and_record_nothing(self):
+        custom = Path(self._tmp.name) / "custom"
+        for key in self.KEYS:
+            for flags, message in (
+                    (("--management", "--no-management"), "not allowed with argument"),
+                    (("--no-management", "--management-dir", str(custom)),
+                     "--management-dir is not allowed with --no-management"),
+                    (("--instance-id", "own", "--no-management"),
+                     "--instance-id is not allowed with --no-management")):
+                with self.subTest(key=key, flags=flags):
+                    startups, err = self.start(key, *flags, expect=SystemExit)
+                    self.assertEqual(startups, 0)
+                    self.assertIn(message, err)
+                    self.assertFalse(self.home.exists() or custom.exists())
 
 
 class PlatformTests(unittest.TestCase):
@@ -1126,22 +1355,37 @@ class InterfaceTests(RuntimeDir):
 class ArgumentTests(unittest.TestCase):
     def test_management_options_are_validated_before_any_broker_access(self):
         args = arguments("--instance-id", "hma-1")
-        self.assertEqual((args.instance_id, args.management), ("hma-1", False))
+        self.assertEqual((args.instance_id, args.management), ("hma-1", None))
         relative = arguments("--management-dir", "runtime")
         self.assertTrue(relative.management_dir.is_absolute())
         for value in ("../x", "Upper", "", "a" * 65):
             with self.subTest(value=value), patch("sys.stderr"), self.assertRaises(SystemExit):
                 arguments("--instance-id", value)
 
+    def test_enabling_and_disabling_are_explicit_and_exclusive(self):
+        for flags, given, enabled in (((), None, True), (("--management",), True, True),
+                                      (("--no-management",), False, False),
+                                      (("--instance-id", "a"), None, True),
+                                      (("--management", "--management-dir", "x"), True, True)):
+            with self.subTest(flags=flags):
+                args = arguments(*flags)
+                self.assertIs(args.management, given)
+                self.assertIs(management_enabled(args), enabled)
+        self.assertFalse(management_enabled(object()))  # Not from add_management_arguments.
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            arguments("--management", "--no-management")
+
     def test_backtests_refuse_management_options(self):
         from trading_bot.strategies import hma
 
-        with patch("sys.argv", ["trading-bot-hma", "--backtest", "--management"]), \
-                patch("sys.stderr") as stderr, self.assertRaises(SystemExit) as caught:
-            hma.main()
-        self.assertEqual(caught.exception.code, 2)
-        self.assertIn("available for online trading",
-                      "".join(call.args[0] for call in stderr.write.call_args_list))
+        for option in ("--management", "--no-management"):
+            with self.subTest(option=option), \
+                    patch("sys.argv", ["trading-bot-hma", "--backtest", option]), \
+                    patch("sys.stderr") as stderr, self.assertRaises(SystemExit) as caught:
+                hma.main()
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn("available for online trading",
+                          "".join(call.args[0] for call in stderr.write.call_args_list))
 
     def test_runtime_paths_are_git_ignored_when_used_inside_the_checkout(self):
         ignore = (ROOT / ".gitignore").read_text().splitlines()

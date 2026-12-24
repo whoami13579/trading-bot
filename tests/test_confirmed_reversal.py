@@ -16,6 +16,8 @@ import signal
 import unittest
 from unittest.mock import Mock, patch
 
+import isolated_state  # noqa: F401 (temporary default management store)
+
 from test_execution_assumptions import LiveGateCase, run_live_sma
 from test_single_position_execution import BOUNDARY, Broker, Gate, Harness, arguments, minutes
 from trading_bot.api.client import TradingApi
