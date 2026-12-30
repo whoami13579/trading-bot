@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from trading_bot.api.client import TradingApi
-from scripts import trading_config as config
+from trading_bot.config import trading_config as config
 from trading_bot.tools import live_preflight as live
 from trading_bot.tools import demo_roundtrip as demo
 
@@ -117,7 +117,7 @@ class SharedConfigurationTests(unittest.TestCase):
             client.request.assert_not_called()
 
     def test_integration_cli_selects_live_without_routing_to_old_single_buy_checker(self):
-        from scripts import integration_roundtrip as workflow
+        from trading_bot.tools import roundtrip as workflow
         with patch.object(demo, "load_credentials") as load, patch.object(demo, "TradingApi") as factory, \
              patch.object(workflow, "run_integration", return_value=7) as run:
             self.assertEqual(demo.main(["--environment", "live"]), 7)

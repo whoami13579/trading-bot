@@ -2,7 +2,7 @@
 
 > All seven strategies (moving-average, sma, hma, ema-hma, multiple-hma, donchian
 > and grid) share one backtesting framework and one CLI (`tb-backtest --strategy
-> NAME`, also installed as `trading-bot-backtest`); see
+> NAME`); see
 > [strategy backtesting](strategy-backtesting.md) for the four added in issue #7.
 > Reports of order-capable strategies list how their online execution differs
 > (`online_differences`); for HMA that is only the LIVE limits.
@@ -28,12 +28,10 @@ uv run tb-backtest --strategy hma --direction SELL --hma-period 20
 uv run tb-backtest --strategy hma --end 2026-11-12
 ```
 
-The original spellings remain supported with the same defaults and numbers:
-`uv run trading-bot-hma --backtest [options]`, `uv run scripts/backtest.py [options]`
-and `trading-bot-backtest [options]`. The root `hma.py` wrapper was removed; its
-`uv run hma.py --backtest` is now `uv run tb-backtest --strategy hma`. `tb-trade`
-refuses `--backtest` and the other simulation options, so a historical simulation
-can never start a trading session.
+Earlier spellings of this command were removed; see the
+[migration tables](cli.md#removed-commands-and-imports). `tb-trade` refuses
+`--backtest` and the other simulation options, so a historical simulation can never
+start a trading session.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -63,8 +61,7 @@ Dates use UTC, even when your workstation uses a different timezone.
 Broker account/risk flags, `--REAL`/`--real`, `--read-only`, `--cycles`, `--days`
 and scheduling overrides conflict with backtesting and are rejected. Simulation-only
 arguments without `--backtest` are rejected to avoid accidentally starting trading.
-`tb-backtest`, `scripts/backtest.py` and installed `trading-bot-backtest` are the
-same historical-only CLI.
+`tb-backtest` is historical-only.
 
 ## Providers and intervals
 
@@ -207,7 +204,7 @@ src/trading_bot/backtesting/
   runner.py         plan -> data -> simulate -> report pipeline used by every CLI
   evaluation.py     Walk-forward windows, frozen holdouts, stage registry, hashes
   reporting.py      Standard report, JSON/CSV and interactive equity chart
-  cli.py            Unified historical-only CLI (and trading-bot-hma --backtest options)
+  cli.py            Unified historical-only CLI (tb-backtest)
   study_data.py     Donchian snapshot acquisition/verification
   study_engine.py   Research cost cases, rollover financing, snapshot frames
   donchian_study.py Preregistered staged Donchian study
@@ -261,8 +258,9 @@ omits unknown spread. Both passed strict target-interval checks. Dukascopy repor
 quotes. Additional real Dukascopy runs covered MINUTE_5 (6,324 performance candles,
 395 closed trades, final balance/equity $999.0020), SELL mode and custom capital/size.
 
-Recorded commands (the root `hma.py` was removed later; `uv run trading-bot-hma --backtest …`
-runs the same code with the same options today):
+Recorded commands. `hma.py` and `scripts/` were removed later: today use
+`uv run tb-backtest --strategy hma …` with the same options (without `--backtest`), and
+`uv run tb-check-offline`.
 
 ```bash
 uv run hma.py --backtest --end 2026-11-12

@@ -8,7 +8,7 @@ a report is a simulated record. `--REAL`, `--account` and broker risk,
 scheduling and read-only options are rejected before any data access, as for
 the other strategies. Grid has no DEMO or LIVE mode: `tb-trade --strategy grid`
 is rejected in every mode before any strategy or broker code loads. Run it with
-`tb-backtest --strategy grid` (also installed as `trading-bot-backtest`).
+`tb-backtest --strategy grid`.
 
 Code: `strategies/grid.py` (pure rules), `backtesting/grid.py` (order book,
 fills, per-lot accounting), `GridExecution` in `backtesting/execution.py`, the

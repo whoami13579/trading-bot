@@ -1,4 +1,4 @@
-"""tb-trade / tb-backtest: registry, dispatch, safety and legacy equivalence.
+"""tb-trade / tb-backtest: registry, dispatch, safety and removed commands.
 
 Offline only. Order-capable paths stop at a mocked startup (create_trading_api)
 or at the real LIVE preflight with the broker client replaced; installed
@@ -54,8 +54,10 @@ SPECIFIC = {
     "multiple-hma": ["--long_term", "HOUR", "--short_term", "MINUTE_15", "--hma_period", "10",
                      "--days", "7"],
 }
-TOOL_ALIASES = ("check-offline", "check-environment", "demo-readonly", "diagnose-demo-auth",
-                "demo-roundtrip", "live-preflight", "ping")
+TOOLS = ("check-offline", "check-environment", "demo-readonly", "diagnose-demo-auth",
+         "demo-roundtrip", "live-preflight", "ping")
+# Console commands removed in issue #51; docs/cli.md lists their replacements.
+REMOVED_COMMANDS = tuple(f"trading-bot-{name}" for name in (*TRADABLE, "backtest", *TOOLS))
 
 
 class StartupReached(BaseException):
@@ -138,15 +140,22 @@ class GuardedChild:
         """What the children wrote below their default management location."""
         return sorted(str(p) for p in (self.tmp / "state").rglob("*"))
 
-    def command(self, name, *args, forbid=(), fake_startup=False, timeout=60):
+    def command(self, name, *args, **options):
         executable = SCRIPTS / name
         self.assertTrue(executable.is_file(), f"installed console script missing: {executable}")
+        return self.run_guarded(str(executable), *args, **options)
+
+    def module(self, name, *args, **options):
+        """``python -m NAME`` under the same guard."""
+        return self.run_guarded(sys.executable, "-m", name, *args, **options)
+
+    def run_guarded(self, *argv, forbid=(), fake_startup=False, timeout=60):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         env.update(PYTHONPATH=str(self.tmp / "guard"), TB_FORBID_IMPORTS=",".join(forbid),
                    PYTHONDONTWRITEBYTECODE="1", XDG_STATE_HOME=str(self.tmp / "state"))
         if fake_startup:
             env["TB_FAKE_STARTUP"] = "1"
-        result = subprocess.run([str(executable), *args], cwd=self.tmp / "work", env=env,
+        result = subprocess.run(argv, cwd=self.tmp / "work", env=env,
                                 capture_output=True, text=True, timeout=timeout)
         self.assertNotEqual(result.returncode, 91, result.stderr)
         return result
@@ -168,8 +177,7 @@ class RegistryTests(unittest.TestCase):
             if not strategy.supports(BACKTEST):
                 self.assertIsNone(strategy.backtest_adapter)
 
-    def test_trading_entries_are_the_legacy_console_scripts_and_resolve_to_the_same_main(self):
-        scripts = console_scripts()
+    def test_trading_entries_resolve_to_each_strategy_main(self):
         for key in TRADABLE:
             strategy = registry.get(key)
             with self.subTest(strategy=key):
@@ -178,14 +186,12 @@ class RegistryTests(unittest.TestCase):
                     self.assertEqual(strategy.trading_entry, "trading_bot.strategies.hma:trade")
                     self.assertIs(strategy.load_trading_entry(), module.trade)
                 else:
-                    self.assertEqual(scripts[f"trading-bot-{key}"].value, strategy.trading_entry)
+                    self.assertEqual(strategy.trading_entry,
+                                     f"trading_bot.strategies.{MODULES[key]}:main")
                     self.assertIs(strategy.load_trading_entry(), module.main)
-                self.assertEqual(scripts[f"trading-bot-{key}"].value,
-                                 f"trading_bot.strategies.{MODULES[key]}:main")
-                self.assertIn(f"trading-bot-{key}", strategy.legacy_commands)
-        legacy_strategy_scripts = {n for n, e in scripts.items()
-                                   if e.value.startswith("trading_bot.strategies.")}
-        self.assertEqual(legacy_strategy_scripts, {f"trading-bot-{k}" for k in TRADABLE})
+        # tb-trade is the only installed command that starts a strategy.
+        self.assertEqual([n for n, e in console_scripts().items()
+                          if e.value.startswith("trading_bot.strategies.")], [])
 
     def test_backtest_only_strategies_have_no_trading_entry(self):
         for key in BACKTEST_ONLY:
@@ -399,7 +405,7 @@ class TradeCliTests(unittest.TestCase):
 
 
 class ForwardingEquivalenceTests(unittest.TestCase):
-    """Each legacy strategy command and tb-trade reach the same startup with the same arguments."""
+    """Each strategy's own main() and tb-trade reach the same startup with the same arguments."""
 
     def startup(self, key, run):
         module = importlib.import_module(f"trading_bot.strategies.{MODULES[key]}")
@@ -413,17 +419,16 @@ class ForwardingEquivalenceTests(unittest.TestCase):
         factory.assert_called_once()
         return vars(factory.call_args.args[0]), factory.call_args.kwargs
 
-    def test_legacy_entry_point_and_tb_trade_parse_identically(self):
-        scripts = console_scripts()
+    def test_strategy_main_and_tb_trade_parse_identically(self):
         for key in TRADABLE:
-            legacy_main = scripts[f"trading-bot-{key}"].load()
+            strategy_main = importlib.import_module(f"trading_bot.strategies.{MODULES[key]}").main
             for extra in ([], ["--REAL"], ["--real"], ["--symbol", "AUDUSD", "--size", "200"],
                           SPECIFIC[key], ["--REAL", *SPECIFIC[key]]):
                 with self.subTest(strategy=key, extra=extra):
-                    def legacy():
-                        sys.argv = [f"trading-bot-{key}", *extra]
-                        legacy_main()
-                    expected = self.startup(key, legacy)
+                    def direct():
+                        sys.argv = [key, *extra]
+                        strategy_main()
+                    expected = self.startup(key, direct)
                     actual = self.startup(key, lambda: trade.main(["--strategy", key, *extra]))
                     self.assertEqual(actual, expected)
                     self.assertIs(actual[0]["real"], "--REAL" in extra or "--real" in extra)
@@ -489,28 +494,28 @@ class ForwardingEquivalenceTests(unittest.TestCase):
                     api.assert_not_called()
 
     def test_strategy_help_is_the_strategy_parser_help(self):
-        scripts = console_scripts()
         for key in TRADABLE:
             with self.subTest(strategy=key):
-                with patch.object(sys, "argv", [f"trading-bot-{key}", "--help"]), \
-                        redirect_stdout(io.StringIO()) as legacy, self.assertRaises(SystemExit) as done:
-                    scripts[f"trading-bot-{key}"].load()()
+                module = importlib.import_module(f"trading_bot.strategies.{MODULES[key]}")
+                with patch.object(sys, "argv", [key, "--help"]), \
+                        redirect_stdout(io.StringIO()) as direct, self.assertRaises(SystemExit) as done:
+                    module.main()
                 self.assertEqual(done.exception.code, 0)
                 code, out, _ = run_main(["--strategy", key, "--help"])
                 self.assertEqual(code, 0)
                 self.assertTrue(out.startswith(f"usage: tb-trade --strategy {key} "))
                 options = lambda text: text[text.index("\noptions:"):]
                 if key != "hma":
-                    self.assertEqual(options(out), options(legacy.getvalue()))
+                    self.assertEqual(options(out), options(direct.getvalue()))
                     continue
                 # tb-trade refuses HMA's --backtest options, so its help omits exactly them.
                 from trading_bot.backtesting.cli import SIMULATION_OPTIONS
                 hidden = {"--backtest", *SIMULATION_OPTIONS}
                 for option in hidden:
-                    self.assertIn(option, legacy.getvalue())
+                    self.assertIn(option, direct.getvalue())
                     self.assertNotIn(option, out)
                 for line in options(out).splitlines():
-                    self.assertIn(line, options(legacy.getvalue()))
+                    self.assertIn(line, options(direct.getvalue()))
 
 
 class SafetyGateTests(unittest.TestCase):
@@ -564,10 +569,8 @@ class SafetyGateTests(unittest.TestCase):
             api.assert_not_called()
 
     def test_tb_trade_runs_the_identical_strategy_function(self):
-        # The same function object as trading-bot-<key> (hma: its main through
-        # hma.trade), so the existing network recovery, uncertain-order, journal and
-        # shutdown tests cover tb-trade too.
-        scripts = console_scripts()
+        # The strategy module's own main (hma: through hma.trade), so the existing
+        # network recovery, uncertain-order, journal and shutdown tests cover tb-trade too.
         for key in TRADABLE:
             with self.subTest(strategy=key):
                 if key == "hma":
@@ -575,10 +578,9 @@ class SafetyGateTests(unittest.TestCase):
                     with patch.object(hma, "main", return_value=None) as main:
                         registry.get(key).load_trading_entry()()
                     main.assert_called_once_with(simulation_help=False)
-                    self.assertIs(scripts["trading-bot-hma"].load(), hma.main)
                     continue
-                self.assertIs(registry.get(key).load_trading_entry(),
-                              scripts[f"trading-bot-{key}"].load())
+                module = importlib.import_module(f"trading_bot.strategies.{MODULES[key]}")
+                self.assertIs(registry.get(key).load_trading_entry(), module.main)
 
     def test_tb_trade_has_no_broker_or_order_code_of_its_own(self):
         source = (ROOT / "src/trading_bot/tools/trade.py").read_text()
@@ -632,18 +634,18 @@ class TradeIsolationTests(GuardedChild, unittest.TestCase):
                 # Read-only runs ask for a client that refuses every mutation.
                 self.assertIs(record["order_execution"], not extra)
 
-    def test_installed_legacy_command_and_tb_trade_reach_identical_startup(self):
+    def test_strategy_module_and_installed_tb_trade_reach_identical_startup(self):
         cases = [(key, extra) for key in TRADABLE
                  for extra in ([], ["--REAL", "--symbol", "AUDUSD", "--size", "200"], SPECIFIC[key])]
         for key, extra in cases:
             with self.subTest(strategy=key, extra=extra):
-                legacy = self.command(f"trading-bot-{key}", *extra, fake_startup=True,
-                                      forbid=("trading_bot.risk",))
+                direct = self.module(f"trading_bot.strategies.{MODULES[key]}", *extra,
+                                     fake_startup=True, forbid=("trading_bot.risk",))
                 unified = self.command("tb-trade", "--strategy", key, *extra, fake_startup=True,
                                        forbid=("trading_bot.risk",))
-                self.assertEqual(legacy.returncode, 97, legacy.stderr)
+                self.assertEqual(direct.returncode, 97, direct.stderr)
                 self.assertEqual(unified.returncode, 97, unified.stderr)
-                expected = json.loads(legacy.stdout.splitlines()[-1])
+                expected = json.loads(direct.stdout.splitlines()[-1])
                 self.assertEqual(json.loads(unified.stdout.splitlines()[-1]), expected)
                 self.assertEqual(expected["args"]["real"], str("--REAL" in extra))
 
@@ -663,10 +665,8 @@ class BacktestCliTests(unittest.TestCase):
         snap.assert_not_called()
         return code, out.getvalue(), err.getvalue()
 
-    def test_tb_backtest_is_the_existing_backtest_command(self):
-        scripts = console_scripts()
-        self.assertEqual(scripts["tb-backtest"].value, scripts["trading-bot-backtest"].value)
-        self.assertIs(scripts["tb-backtest"].load(), backtest_cli.main)
+    def test_tb_backtest_is_the_unified_backtest_cli(self):
+        self.assertIs(console_scripts()["tb-backtest"].load(), backtest_cli.main)
 
     def test_list_strategies(self):
         code, out, err = self.invoke(["--list-strategies"])
@@ -722,17 +722,18 @@ class BacktestCliTests(unittest.TestCase):
 
 
 class BacktestEquivalenceTests(GuardedChild, unittest.TestCase):
-    """Installed trading-bot-backtest and tb-backtest: identical, broker-free, reproducible."""
+    """Installed tb-backtest and python -m trading_bot.backtesting.cli: identical,
+    broker-free, reproducible."""
 
     BROKER = ("trading_bot.api", "trading_bot.risk", "trading_bot.config.trading_config",
               "trading_bot.utils.network_recovery")
 
     def compare(self, *args):
         reports, outputs = [], []
-        for name in ("trading-bot-backtest", "tb-backtest"):
+        for run, name in ((self.module, "trading_bot.backtesting.cli"), (self.command, "tb-backtest")):
             # A fresh directory per run: glob order is filesystem-dependent.
             output = self.tmp / "work" / f"out-{len(list((self.tmp / 'work').glob('out-*')))}"
-            result = self.command(name, *args, "--output-dir", str(output), forbid=self.BROKER)
+            result = run(name, *args, "--output-dir", str(output), forbid=self.BROKER)
             self.assertEqual(result.returncode, 0, result.stderr)
             outputs.append([line for line in result.stdout.splitlines()
                             if not line.startswith("Results:")])
@@ -746,11 +747,10 @@ class BacktestEquivalenceTests(GuardedChild, unittest.TestCase):
         return reports[0], "\n".join(outputs[0])
 
     def test_help_and_listing(self):
-        for name in ("tb-backtest", "trading-bot-backtest"):
-            for args in (("--help",), ("--list-strategies",)):
-                with self.subTest(command=name, args=args):
-                    result = self.command(name, *args, forbid=self.BROKER)
-                    self.assertEqual(result.returncode, 0, result.stderr)
+        for args in (("--help",), ("--list-strategies",)):
+            with self.subTest(args=args):
+                result = self.command("tb-backtest", *args, forbid=self.BROKER)
+                self.assertEqual(result.returncode, 0, result.stderr)
         for args in (("--REAL",), ("--strategy", "grid", "--real"), ("--account", "a"),
                      ("--strategy", "sma", "--cycles", "1"), ("--strategy", "nonexistent")):
             with self.subTest(args=args):
@@ -784,21 +784,24 @@ class BacktestEquivalenceTests(GuardedChild, unittest.TestCase):
 
 
 class ConsoleScriptTests(GuardedChild, unittest.TestCase):
-    def test_preferred_and_legacy_commands_are_installed_with_matching_targets(self):
+    def test_exactly_the_canonical_commands_are_installed(self):
         scripts = console_scripts()
-        # tb-manage (issue #37) and tb-discord (issue #38) are new and have no
-        # trading-bot-* alias.
-        expected_tb = {"tb-trade", "tb-backtest", "tb-manage", "tb-discord",
-                       *(f"tb-{tool}" for tool in TOOL_ALIASES)}
-        legacy = {f"trading-bot-{name}" for name in (*TRADABLE, "backtest", *TOOL_ALIASES)}
-        self.assertEqual(set(scripts), expected_tb | legacy)
-        self.assertEqual(scripts["tb-trade"].value, "trading_bot.tools.trade:main")
-        for tool in (*TOOL_ALIASES, "backtest"):
-            with self.subTest(tool=tool):
-                self.assertEqual(scripts[f"tb-{tool}"].value, scripts[f"trading-bot-{tool}"].value)
+        targets = {"tb-trade": "trade", "tb-backtest": "backtest", "tb-manage": "manage",
+                   "tb-discord": "discord_bot", "tb-ping": "ping_service",
+                   **{f"tb-{tool}": tool.replace("-", "_") for tool in TOOLS if tool != "ping"}}
+        self.assertEqual({name: entry.value for name, entry in scripts.items()},
+                         {name: f"trading_bot.tools.{module}:main" for name, module in targets.items()})
         for name in scripts:
             with self.subTest(executable=name):
                 self.assertTrue((SCRIPTS / name).is_file(), name)
+
+    def test_removed_commands_are_not_installed(self):
+        # A failure here after updating a checkout means its environment is stale: uv sync.
+        self.assertEqual(len(REMOVED_COMMANDS), 13)
+        for name in REMOVED_COMMANDS:
+            with self.subTest(command=name):
+                self.assertNotIn(name, console_scripts())
+                self.assertFalse((SCRIPTS / name).exists())
 
     def test_every_installed_executable_help_is_offline(self):
         for name in sorted(console_scripts()):

@@ -28,7 +28,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def main(*, simulation_help: bool = True) -> None:
-    """``trading-bot-hma``: DEMO/LIVE trading, or ``--backtest``.
+    """DEMO/LIVE trading, or a historical simulation with ``--backtest``.
 
     ``simulation_help=False`` only hides the ``--backtest`` options from --help;
     parsing and behavior are unchanged.

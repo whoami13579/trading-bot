@@ -45,8 +45,7 @@ unchanged.
 
 ## Publishing options
 
-Every order-capable strategy (`tb-trade --strategy KEY` and the `trading-bot-*`
-commands) accepts:
+Every order-capable strategy (`tb-trade --strategy KEY`) accepts:
 
 | Option | Default | Notes |
 | --- | --- | --- |
@@ -69,8 +68,7 @@ uv run tb-manage events --instance hma-m5 --limit 20
 `--instance-id`, in any order. The command exits with status 2 before
 authentication and records nothing. `--management` combines freely with the other two.
 
-`tb-backtest` and `trading-bot-hma --backtest` refuse all these options and never
-create a store. `--read-only` runs publish their lifecycle and skipped or failed
+`tb-backtest` refuses all these options and never creates a store. `--read-only` runs publish their lifecycle and skipped or failed
 cycles.
 
 Two concurrent runs of one strategy, symbol and environment, for example hma on two

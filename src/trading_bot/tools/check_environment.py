@@ -109,8 +109,8 @@ def main(argv=None):
             f"not installed (optional; uv sync --locked --extra {extra})")
         print(f"INFO: optional extra {extra!r}: {state}")
 
-    sources = (sorted(ROOT.glob("*.py")) + sorted((ROOT / "scripts").glob("*.py"))
-               + sorted((ROOT / "src").rglob("*.py")) + sorted((ROOT / "tests").rglob("*.py")))
+    sources = (sorted(ROOT.glob("*.py")) + sorted((ROOT / "src").rglob("*.py"))
+               + sorted((ROOT / "tests").rglob("*.py")))
     for path in sources:
         py_compile.compile(str(path), doraise=True)
     print(f"PASS: compiled {len(sources)} Python files (no entry points executed)")
@@ -195,21 +195,6 @@ def main(argv=None):
                         raise RuntimeError(f"python -m {module} --help did not exit")
                 assert "usage:" in output.getvalue()
                 print(f"PASS: python -m {module} --help exited before configuration or API access")
-            for path in sorted((ROOT / "scripts").glob("*.py")):
-                if path.stem not in {"check_environment", "check_offline", "test_offline", "demo_readonly",
-                                     "diagnose_demo_auth", "demo_roundtrip", "live_preflight",
-                                     "ping_service", "backtest"}:
-                    continue
-                sys.argv = [str(path), "--help"]
-                with redirect_stdout(io.StringIO()) as output:
-                    try:
-                        runpy.run_path(str(path), run_name="__main__")
-                    except SystemExit as exc:
-                        assert exc.code == 0
-                    else:
-                        raise RuntimeError(f"{path.name} --help did not exit")
-                assert "usage:" in output.getvalue()
-                print(f"PASS: scripts/{path.name} --help")
             for entry in distribution("trading-bot").entry_points:
                 if entry.group != "console_scripts":
                     continue

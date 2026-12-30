@@ -13,8 +13,6 @@ uv run tb-backtest --strategy grid --grid-lower 1.15 --grid-upper 1.19 --start 2
 uv run tb-backtest --strategy grid --grid-lookback 100 --start 2025-09-01 --end 2025-10-01
 ```
 
-`tb-backtest` is the preferred name; `trading-bot-backtest` is the same command.
-
 ## Problems in the previous architecture
 
 | Area | Before | Consequence |
@@ -46,7 +44,7 @@ backtesting/
                donchian_study.py: preregistered study using those helpers
   reporting    reporting.py: build_report, standard terminal table, JSON/CSV/HTML
   pipeline     runner.py: BacktestRequest -> plan (no I/O) -> load -> simulate -> report
-  cli          cli.py (unified; also trading-bot-hma --backtest), donchian_cli.py (legacy)
+  cli          cli.py (unified), donchian_cli.py (single print-only Donchian run)
 ```
 
 Modules stay flat inside `backtesting/` so the Donchian study's code fingerprint
@@ -117,9 +115,8 @@ the data audit accepts such gaps. A third policy, `LEGACY_OBSERVED_CLOSE`, exist
 
 ## CLI
 
-`tb-backtest` (also `trading-bot-backtest`, `uv run scripts/backtest.py`,
-`uv run -m trading_bot.backtesting.cli`; all the same function). `--strategy`
-defaults to `hma`, so earlier `trading-bot-backtest` invocations behave as before.
+`tb-backtest` (`uv run -m trading_bot.backtesting.cli` is the same function).
+`--strategy` defaults to `hma`.
 `--list-strategies` prints each backtestable strategy's default timeframe, data
 source and execution model. `--strategy` may be given once; a repeated selection,
 or a strategy without a backtest (such as `sma`, which points to `tb-trade`),
@@ -155,11 +152,10 @@ execution model, a refused holdout reuse, broker/account/risk/scheduling flags)
 exit 2 before any data access. Data and simulation failures exit 1 with
 `Backtest failed: …` (plus snapshot preparation help for snapshot runs).
 
-Existing commands are kept with their own options and defaults:
+Two strategy modules keep a `--backtest` mode with their own options and defaults:
 
 ```bash
-uv run trading-bot-hma --backtest                       # = --strategy hma
-uv run src/trading_bot/strategies/hma.py --backtest
+uv run src/trading_bot/strategies/hma.py --backtest      # = --strategy hma
 uv run src/trading_bot/strategies/donchian.py --backtest # = --strategy donchian, print only
 ```
 
@@ -200,7 +196,7 @@ Definitions (`engine.pnl_decomposition`; every report asserts the identity below
   example the research model's zero commission).
 - Runs overlapping a registered holdout say so.
 
-`trading-bot-backtest` saves `backtests/<run-id>/report.json`, `trades.csv`,
+`tb-backtest` saves `backtests/<run-id>/report.json`, `trades.csv`,
 `trade_details.csv` (signal times, boundary flag, spread/slippage/commission/
 financing per trade), `equity.csv` and `equity.html`. `report.json` keeps every
 earlier HMA key and meaning and adds `strategy_key`, `parameters`, `environment`,
@@ -239,7 +235,7 @@ and `notes`.
 
 ## Compatibility notes (intentional, tested changes)
 
-1. **Printed report layout** of `hma.py --backtest`, `scripts/backtest.py` and
+1. **Printed report layout** of `hma.py --backtest`, `tb-backtest` and
    `donchian.py --backtest` follows the standard table. No previous label was
    removed and every numeric value is unchanged. New HMA labels: Size, Environment,
    Gross P&L, Modeled costs, Assumed costs, Execution model, Last candle end,
@@ -287,7 +283,7 @@ offline, with sockets, credential files and broker imports blocked:
   research configurations (Donchian 20/10 × 3 cost cases, Donchian 5/3, HMA ×2)
   match exactly, including Decimal string representations.
 - **Existing commands** on cached real data (same inputs before/after; recorded with
-  the root `hma.py`, since removed: `trading-bot-hma --backtest` is the same code):
+  the root `hma.py`, since removed: `tb-backtest --strategy hma` runs the same simulation):
 
 | Command | Candles | Final equity | Net P&L | Trades | PF | Max DD |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -1,5 +1,11 @@
 # Structural refactor review
 
+> This document records each refactor as it was when made. `scripts/`, the
+> `trading-bot-*` commands and the root modules named below have since been removed: see
+> [Issue #18](#issue-18-removal-of-the-legacy-root-level-modules),
+> [Issue #51](#issue-51-removal-of-scripts-and-the-trading-bot--commands) and the
+> [migration tables](cli.md#removed-commands-and-imports).
+
 ## Scope and baseline
 
 Implemented locally on branch `master`, starting from a clean working tree at
@@ -704,3 +710,33 @@ Dependencies migrated:
 Strategies, defaults, execution, safety gates, LIVE limits and backtest results are
 unchanged. Earlier sections of this document and other validation reports keep the
 commands as they were recorded.
+
+## Issue #51: removal of `scripts/` and the `trading-bot-*` commands
+
+An intentional backward-incompatible cleanup. All 17 files in `scripts/` were wrappers or
+`sys.modules` aliases without an implementation of their own, so the directory is gone.
+The 13 `trading-bot-*` console commands had the same targets as `tb-*` commands, or ran a
+strategy `main()` that `tb-trade` runs. The [migration tables](cli.md#removed-commands-and-imports)
+list every replacement and the
+[entry points that remain](cli.md#entry-points-that-remain), with the reason for each.
+
+Dependencies migrated:
+
+- CI runs `tb-check-offline`; `MANIFEST.in` no longer lists `scripts/`;
+- tests import and patch the canonical modules, which are the objects the aliases
+  returned, so every mock reaches the same code;
+- tests that compared a legacy command with `tb-trade` now compare the strategy's own
+  `main()` with `tb-trade`, in process and through `python -m` and the installed
+  executable. The backtest comparison uses `python -m trading_bot.backtesting.cli`;
+- `tests/test_package_layout.py` and `tests/test_unified_cli.py` check that exactly the 11
+  `tb-*` commands are installed, that the removed names are gone, that the migration
+  tables are complete, and that active files do not mention removed interfaces;
+- `tb-check-environment` no longer runs the wrappers' `--help`; it still runs every
+  installed command's;
+- the registry's descriptive `legacy_commands` field was removed.
+
+Strategies, defaults, options, execution, safety gates, LIVE limits, remote control and
+backtest results are unchanged. Source changes outside the registry field and the
+environment check are docstrings only. Docstring edits in `backtesting/` change the
+Donchian study's code hashes, as every edit there does: archived study directories are
+not resumed, and a reproduction uses a fresh directory.

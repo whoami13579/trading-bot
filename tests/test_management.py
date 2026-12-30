@@ -1204,10 +1204,10 @@ class EntryPointTests(RuntimeDir):
                     self.assertFalse(self.home.exists())
                     shutil.rmtree(custom)
 
-    def test_the_legacy_hma_backtest_records_nothing(self):
+    def test_the_hma_module_backtest_records_nothing(self):
         from trading_bot.strategies import hma
 
-        with patch("sys.argv", ["trading-bot-hma", "--backtest"]), \
+        with patch("sys.argv", ["hma", "--backtest"]), \
                 patch("trading_bot.backtesting.cli.execute", return_value=0) as execute, \
                 patch.object(engine, "monitor_for", side_effect=AssertionError("no publishing")):
             hma.main()
@@ -1380,7 +1380,7 @@ class ArgumentTests(unittest.TestCase):
 
         for option in ("--management", "--no-management"):
             with self.subTest(option=option), \
-                    patch("sys.argv", ["trading-bot-hma", "--backtest", option]), \
+                    patch("sys.argv", ["hma", "--backtest", option]), \
                     patch("sys.stderr") as stderr, self.assertRaises(SystemExit) as caught:
                 hma.main()
             self.assertEqual(caught.exception.code, 2)

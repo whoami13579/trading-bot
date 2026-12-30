@@ -1,9 +1,10 @@
-"""Installed src layout and scripts/ compatibility, with I/O guarded in children."""
+"""Installed src layout, canonical interfaces and removed wrappers; children have I/O guarded."""
 import ast
 import importlib
 import importlib.machinery
 from importlib.metadata import distribution
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,15 +12,26 @@ import unittest
 
 from trading_bot.config.paths import ROOT
 
-# Every retained scripts/ import path remains importable (test.py now imports trading_bot.*).
-LEGACY = {
+# scripts/ modules removed in issue #51 and the modules that replace them.
+REMOVED_SCRIPTS = {
     **{f"scripts.{name}": f"risk.{name}" for name in (
         "live_risk", "live_execution", "strategy_costs", "trade_reconciliation")},
     **{f"scripts.{name}": f"config.{name}" for name in ("trading_config", "strategy_defaults")},
     "scripts.network_errors": "api.network_errors",
     **{f"scripts.{name}": f"tools.{name}" for name in (
-        "demo_readonly", "diagnose_demo_auth", "check_environment")},
+        "backtest", "check_environment", "check_offline", "demo_readonly", "demo_roundtrip",
+        "diagnose_demo_auth", "live_preflight", "ping_service")},
     "scripts.test_offline": "tools.check_offline", "scripts.integration_roundtrip": "tools.roundtrip",
+}
+REMOVED_COMMANDS = tuple(f"trading-bot-{name}" for name in (
+    "sma", "hma", "ema-hma", "multiple-hma", "moving-average", "backtest", "demo-readonly",
+    "diagnose-demo-auth", "demo-roundtrip", "live-preflight", "ping", "check-environment",
+    "check-offline"))
+# Records of what earlier versions had or ran, and the migration tables themselves.
+HISTORICAL = {
+    "CHANGELOG.md", "docs/backtesting.md", "docs/cli.md",
+    "docs/completed-candle-validation-report.md", "docs/demo-validation-report.md",
+    "docs/refactoring.md", "docs/reversal-validation-report.md", "research/donchian/README.md",
 }
 
 # Root-level compatibility modules removed in issue #18; use trading_bot.* and the
@@ -60,10 +72,42 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def test_all_legacy_imports_share_the_canonical_module_and_patch_points(self):
-        for legacy, target in LEGACY.items():
-            with self.subTest(module=legacy):
-                self.assertIs(importlib.import_module(legacy), importlib.import_module("trading_bot." + target))
+    def test_removed_scripts_are_not_reintroduced_and_have_canonical_modules(self):
+        self.assertEqual(len(REMOVED_SCRIPTS), 17)
+        self.assertEqual(list((ROOT / "scripts").glob("*.py")), [])
+        for removed, target in REMOVED_SCRIPTS.items():
+            with self.subTest(module=removed):
+                with self.assertRaises(ImportError):
+                    importlib.import_module(removed)
+                importlib.import_module("trading_bot." + target)
+
+    def test_migration_table_names_every_removed_interface_and_its_replacement(self):
+        guide = (ROOT / "docs/cli.md").read_text()
+        for name in REMOVED_COMMANDS:
+            with self.subTest(command=name):
+                self.assertIn(f"| `{name}`", guide)
+        for removed, target in REMOVED_SCRIPTS.items():
+            with self.subTest(module=removed):
+                self.assertRegex(guide, rf"\| `{re.escape(removed)}` \| `trading_bot\.{re.escape(target)}` \|")
+
+    def test_active_files_do_not_use_removed_interfaces(self):
+        removed = re.compile("|".join((
+            *(rf"{re.escape(name)}(?![\w-])" for name in REMOVED_COMMANDS),
+            r"trading-bot-\*", r"\bscripts/(?:\w+|\*)\.py", r"\b(?:from|import) scripts\b")))
+        files = [ROOT / name for name in ("AGENTS.md", "README.md", "MANIFEST.in", "pyproject.toml", "test.py")]
+        for directory, pattern in ((".github", "*.yml"), (".agents", "*.md"), ("docs", "*.md"),
+                                   ("research", "*.md"), ("research", "*.py"), ("src", "*.py")):
+            files += (ROOT / directory).rglob(pattern)
+        checked = 0
+        for path in files:
+            # The source distribution ships no agent, CI or research files.
+            relative = path.relative_to(ROOT).as_posix()
+            if relative in HISTORICAL or not path.is_file():
+                continue
+            checked += 1
+            with self.subTest(file=relative):
+                self.assertEqual(removed.findall(path.read_text()), [])
+        self.assertGreater(checked, 50)
 
     def test_all_package_modules_import_outside_checkout_with_no_account_access(self):
         self.child('''
@@ -80,7 +124,6 @@ assert str(ROOT) == sys.argv[1]
     def test_untouched_test_py_imports_safely_without_running_main(self):
         self.child('''
 import importlib.util
-sys.path.insert(0, sys.argv[1])  # test.py deliberately retains its checkout-only legacy imports.
 with patch.object(TradingApi, "__init__", forbidden), patch.object(requests.sessions.Session, "send", forbidden):
     spec = importlib.util.spec_from_file_location("legacy_trade_entry", Path(sys.argv[1]) / "test.py")
     module = importlib.util.module_from_spec(spec)
@@ -104,32 +147,31 @@ with patch.object(TradingApi, "__init__", forbidden), patch.object(requests.sess
             raise AssertionError(entry.name)
 ''')
 
-    def test_old_and_new_script_help_work_outside_checkout(self):
+    def test_test_py_and_module_help_work_outside_checkout(self):
         self.child('''
 import runpy
 checkout = Path(sys.argv[1])
 with patch.object(TradingApi, "__init__", forbidden), patch.object(requests.sessions.Session, "send", forbidden):
-    for relative in ("test.py", "scripts/demo_roundtrip.py", "scripts/live_preflight.py", "scripts/backtest.py"):
-        sys.path.insert(0, str(checkout))
-        sys.argv = [str(checkout / relative), "--help"]
-        try:
-            runpy.run_path(sys.argv[0], run_name="__main__")
-        except SystemExit as exc:
-            assert exc.code == 0
-        else:
-            raise AssertionError(relative)
-    # The broker-history diagnostic formerly run as test_strategy.py.
-    sys.argv = ["history_probe", "--help"]
+    sys.argv = [str(checkout / "test.py"), "--help"]
     try:
-        runpy.run_module("trading_bot.tools.history_probe", run_name="__main__", alter_sys=True)
+        runpy.run_path(sys.argv[0], run_name="__main__")
     except SystemExit as exc:
         assert exc.code == 0
     else:
-        raise AssertionError("trading_bot.tools.history_probe")
+        raise AssertionError("test.py")
+    # history_probe: the broker-history diagnostic, which has no console command.
+    for name in ("demo_roundtrip", "live_preflight", "backtest", "history_probe"):
+        sys.argv = [name, "--help"]
+        try:
+            runpy.run_module("trading_bot.tools." + name, run_name="__main__", alter_sys=True)
+        except SystemExit as exc:
+            assert exc.code == 0
+        else:
+            raise AssertionError(name)
 ''', str(ROOT))
 
     def test_production_package_never_imports_checkout_compatibility_modules(self):
-        forbidden_modules = {name.split('.')[0] for name in LEGACY} | {"scripts", *REMOVED_ROOT_MODULES}
+        forbidden_modules = {"scripts", *REMOVED_ROOT_MODULES}
         for path in (ROOT / "src/trading_bot").rglob("*.py"):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
@@ -146,13 +188,10 @@ with patch.object(TradingApi, "__init__", forbidden), patch.object(requests.sess
                 self.assertIsNone(importlib.machinery.PathFinder.find_spec(name, [str(ROOT)]))
 
     def test_packaging_discovers_only_src_and_has_all_console_commands(self):
-        # 13 original trading-bot-* commands plus 11 preferred tb-* commands (with tb-manage
-        # and tb-discord).
         names = [entry.name for entry in distribution("trading-bot").entry_points
                  if entry.group == "console_scripts"]
-        self.assertEqual(len(names), 24)
-        self.assertEqual(len([name for name in names if name.startswith("trading-bot-")]), 13)
-        self.assertEqual(len([name for name in names if name.startswith("tb-")]), 11)
+        self.assertEqual(len(names), 11)
+        self.assertEqual([name for name in names if not name.startswith("tb-")], [])
         self.assertTrue((ROOT / "src/trading_bot/api/client.py").is_file())
 
     def test_fixed_credentials_path_ignores_working_directory(self):

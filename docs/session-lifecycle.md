@@ -87,7 +87,6 @@ order-capable strategy accepts `--read-only`; HMA is shown):
 
 ```bash
 uv run tb-trade --strategy hma --read-only --schedule-time-frame MINUTE --cycles 3
-# equivalent legacy spelling: uv run trading-bot-hma --read-only --schedule-time-frame MINUTE --cycles 3
 ```
 
 This checks three scheduled boundaries using the normal MINUTE_30 history. `--read-only`
@@ -132,7 +131,7 @@ integration tools to verify authentication.
 ```bash
 uv run python -m unittest discover -s tests -p test_session_lifecycle.py
 uv run python -m unittest discover -s tests -p test_scheduled_sessions.py
-uv run trading-bot-check-offline
+uv run tb-check-offline
 ```
 
 The controlled broker/clock tests reproduce the original expired history GET with both
@@ -185,7 +184,7 @@ size 100 and confirmed absence of test exposure afterward.
 Validation commands included:
 
 ```bash
-uv run trading-bot-check-offline
+uv run tb-check-offline
 uv run python -m unittest discover -s tests -p test_session_lifecycle.py
 uv run python -m unittest discover -s tests -p test_scheduled_sessions.py
 uv run python -m compileall -q src/trading_bot

@@ -5,6 +5,27 @@ unless stated.
 
 ## Unreleased
 
+### Removed: `trading-bot-*` commands and `scripts/` (issue #51)
+
+- **Backward-incompatible for commands and imports.** The 13 `trading-bot-*` console
+  commands and all 17 `scripts/` wrappers and import aliases were removed, without shims.
+  They forwarded to code that is unchanged. Common replacements:
+
+| Removed | Use instead |
+| --- | --- |
+| `trading-bot-NAME` (a strategy), also with `--REAL` | `tb-trade --strategy NAME`, also with `--REAL` |
+| `trading-bot-hma --backtest …` | `tb-backtest --strategy hma …` |
+| `trading-bot-backtest`, `trading-bot-ping` and the other tools | `tb-backtest`, `tb-ping`, … (same suffix) |
+| `uv run scripts/check_offline.py` and other wrappers | `uv run tb-check-offline`, … |
+| `from scripts import trading_config`, … | `from trading_bot.config import trading_config`, … |
+
+- The [migration tables](docs/cli.md#removed-commands-and-imports) list every command and
+  import. Run `uv sync --locked` after updating (with `--extra discord` if you use
+  `tb-discord`), and update your own aliases, service files and schedulers.
+- `tb-*` commands, strategies, defaults, options, safety gates, LIVE limits, remote control
+  and backtest results are unchanged. `test.py` and
+  `python -m trading_bot.tools.history_probe` remain.
+
 ### Added: opt-in pause, resume and stop of DEMO bots (issue #39)
 
 - New `--remote-control` for DEMO trading runs, off by default. It accepts pause, resume and

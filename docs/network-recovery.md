@@ -22,8 +22,8 @@ The fail-closed latch is intentionally unchanged. Instead:
    broker state before resuming. The stopped client is never revived.
 3. Missed candle boundaries are **skipped**, never replayed.
 
-This applies to `tb-trade --strategy KEY` for every order-capable strategy (and the
-legacy commands, which run the same code), including `--read-only`. The
+This applies to `tb-trade --strategy KEY` for every order-capable strategy, including
+`--read-only`. The
 diagnostic/integration tools keep their existing single-attempt, fail-closed
 behavior.
 

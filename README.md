@@ -100,10 +100,9 @@ Signal: SELL
 Next run: 14:53:00
 ```
 
-Add `--verbose` to `tb-trade --strategy NAME` or the corresponding
-`trading-bot-NAME` command for candle selection, indicator values, verified
-position, target, decision and scheduling details. Both modes show warnings,
-skipped cycles, order and closure events, and network recovery. The
+Add `--verbose` to `tb-trade --strategy NAME` for candle selection, indicator
+values, verified position, target, decision and scheduling details. Both modes show
+warnings, skipped cycles, order and closure events, and network recovery. The
 [CLI guide](docs/cli.md#terminal-output) includes a verbose example.
 
 On an interactive terminal, BUY is blue and SELL is red, confirmations and
@@ -143,38 +142,37 @@ src/trading_bot/
   discord_monitor/  Optional Discord monitor and opt-in DEMO control (tb-discord) on that interface
   utils/        Scheduler, terminal colors, network recovery, private report writes
   tools/        Packaged CLI implementations (tb-trade, tb-backtest, diagnostics)
-scripts/        Executable wrappers and legacy module aliases
 tests/          Offline tests and public price fixtures
 docs/           CLI, setup, configuration, safety, integration and migration notes
 test.py         DEMO order test: one BUY 100 EURUSD, verified, with automatic diagnosis
 ```
 
-`test.py` is the only Python module left in the repository root. The former root
-compatibility modules (`main.py`, `hma.py`, `TradingApi.py`, `test_strategy.py` and
-others) were removed; use the installed commands below and `trading_bot.*` imports
-(see the [migration table](docs/cli.md#removed-root-level-modules)). The legacy
-authenticated, read-only broker-history diagnostic runs as
+`test.py` is the only Python module in the repository root. Use the installed `tb-*`
+commands below and `trading_bot.*` imports. The older per-strategy commands, the
+`scripts/` wrappers and the root modules (`main.py`, `hma.py`, `TradingApi.py` and
+others) were removed; see the
+[migration tables](docs/cli.md#removed-commands-and-imports). The legacy authenticated, read-only broker-history diagnostic runs as
 `uv run python -m trading_bot.tools.history_probe`. Historical backtesting uses
 independent market data providers and never loads Capital.com credentials. The fee
 template remains in the repository root.
 
 ## Common commands and imports
 
-| Purpose | Preferred command | Backward-compatible commands |
-| --- | --- | --- |
-| Offline suite | `uv run tb-check-offline` | `uv run scripts/check_offline.py`, `trading-bot-check-offline`, `uv run scripts/test_offline.py` |
-| Environment check | `uv run tb-check-environment` | `uv run scripts/check_environment.py`, `trading-bot-check-environment` |
-| Strategy list / help | `uv run tb-trade --list-strategies`, `uv run tb-trade --strategy hma --help` | `uv run trading-bot-hma --help` |
-| DEMO strategy | `uv run tb-trade` (same as `uv run tb-trade --strategy hma`) | `uv run trading-bot-hma` |
-| LIVE strategy | `uv run tb-trade --strategy hma --REAL` | `uv run trading-bot-hma --REAL` |
-| DEMO read-only strategy diagnostics (any order-capable strategy) | `uv run tb-trade --strategy hma --read-only --cycles 1` | `uv run trading-bot-hma --read-only --cycles 1` |
-| DEMO read-only preflight | `uv run tb-demo-roundtrip --read-only` | `uv run scripts/demo_roundtrip.py --read-only`, `trading-bot-demo-roundtrip --read-only` |
-| LIVE read-only preflight | `uv run tb-live-preflight --REAL` | `uv run scripts/live_preflight.py --REAL`, `trading-bot-live-preflight --REAL` |
-| Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) | `trading-bot-backtest`, `uv run trading-bot-hma --backtest`, `uv run src/trading_bot/strategies/donchian.py --backtest`, `uv run scripts/backtest.py` |
-| Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` | — |
-| Local status and events (published by default; `--no-management` disables), no broker access | `uv run tb-manage status` | — |
-| Discord monitor (read-only by default), optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` | — |
-| DEMO strategy that a control user can pause, resume or stop ([process control](docs/management.md#process-control)) | `uv run tb-trade --strategy hma --remote-control` | `uv run trading-bot-hma --remote-control` |
+| Purpose | Command |
+| --- | --- |
+| Offline suite | `uv run tb-check-offline` |
+| Environment check | `uv run tb-check-environment` |
+| Strategy list / help | `uv run tb-trade --list-strategies`, `uv run tb-trade --strategy hma --help` |
+| DEMO strategy | `uv run tb-trade` (same as `uv run tb-trade --strategy hma`) |
+| LIVE strategy | `uv run tb-trade --strategy hma --REAL` |
+| DEMO read-only strategy diagnostics (any order-capable strategy) | `uv run tb-trade --strategy hma --read-only --cycles 1` |
+| DEMO read-only preflight | `uv run tb-demo-roundtrip --read-only` |
+| LIVE read-only preflight | `uv run tb-live-preflight --REAL` |
+| Historical simulation, no broker access | `uv run tb-backtest --strategy NAME` (any strategy) |
+| Legacy read-only broker-history diagnostic | `uv run python -m trading_bot.tools.history_probe` |
+| Local status and events (published by default; `--no-management` disables), no broker access | `uv run tb-manage status` |
+| Discord monitor (read-only by default), optional `discord` extra, no broker access | `uv sync --locked --extra discord`, then `uv run tb-discord` |
+| DEMO strategy that a control user can pause, resume or stop ([process control](docs/management.md#process-control)) | `uv run tb-trade --strategy hma --remote-control` |
 
 The account-access commands above are documentation, not part of offline validation.
 
@@ -199,11 +197,9 @@ confirmed failure: no order was sent, or Capital.com rejected it. `UNKNOWN` (exi
 code 2) means the order may have been executed; **check your DEMO account before
 running the test again**. See the
 [DEMO order test guide](docs/integration-testing.md#demo-order-test-testpy).
-Every `tb-*` and `trading-bot-*` console command works from an installed
-environment without checkout-relative import tricks; all `trading-bot-*` and
-`scripts/` commands keep their arguments and behavior (see the [migration table](docs/cli.md#backward-compatible-commands-and-migration)).
-Arguments such as `--REAL`/`--real`, `--account`, and existing risk limits retain
-their prior meanings. A roundtrip without `--read-only` is order-capable by default.
+Every `tb-*` console command works from an installed environment without
+checkout-relative import tricks. Arguments such as `--REAL`/`--real`, `--account`, and
+existing risk limits retain their prior meanings. A roundtrip without `--read-only` is order-capable by default.
 
 ```python
 from trading_bot.api.client import TradingApi
@@ -216,9 +212,8 @@ result = run_hma_backtest([1 + i / 1000 for i in range(100)], period=20)
 
 ## Historical backtesting
 
-One entry point, `tb-backtest` (also installed under its original name
-`trading-bot-backtest`), runs every supported strategy on the same data, engine,
-cost models and report:
+One entry point, `tb-backtest`, runs every supported strategy on the same data,
+engine, cost models and report:
 
 ```bash
 uv run tb-backtest --list-strategies
@@ -247,21 +242,18 @@ direction rule, fill and cost assumptions are in
 Omitted options use each strategy's preserved defaults: HMA uses Dukascopy,
 30-minute candles, the last 30 complete UTC days and continuous execution;
 Donchian uses the verified study snapshot, 1H candles, 2023-11-01 to 2026-11-01
-and the research window with base costs. The existing commands keep working with
-their previous defaults and numbers (`uv run hma.py --backtest …`, removed with the
-root modules, is now `uv run tb-backtest --strategy hma …`):
+and the research window with base costs. More HMA examples:
 
 ```bash
-uv run src/trading_bot/strategies/donchian.py --backtest
-uv run trading-bot-hma --backtest
-uv run trading-bot-hma --backtest --time-frame MINUTE_5
-uv run trading-bot-hma --backtest --data-source yfinance
-uv run trading-bot-hma --backtest --initial-balance 5000 --size 200
-uv run trading-bot-hma --backtest --data-source dukascopy --lookback-days 30 \
+uv run tb-backtest --strategy hma
+uv run tb-backtest --strategy hma --time-frame MINUTE_5
+uv run tb-backtest --strategy hma --data-source yfinance
+uv run tb-backtest --strategy hma --initial-balance 5000 --size 200
+uv run tb-backtest --strategy hma --data-source dukascopy --lookback-days 30 \
   --initial-balance 1000 --size 100 --time-frame MINUTE_30 --symbol EURUSD
 ```
 
-Defaults are Dukascopy, the last 30 complete UTC calendar days, $1,000, 100 EUR
+HMA defaults are Dukascopy, the last 30 complete UTC calendar days, $1,000, 100 EUR
 base units, EURUSD, 30-minute candles and HMA period 16 in BUY/flat mode. Both
 `--time-frame` and `--time_frame` work. Use `--direction SELL` for the existing
 SELL/flat mode and `--end YYYY-MM-DD` for a fixed historical period.
@@ -274,10 +266,8 @@ default simulated collateral is 1:1; margin reserves funds without spending cash
 Commission, financing and slippage remain explicitly **unmodeled** unless configured.
 
 Each run saves JSON, trade/equity CSVs and an interactive `equity.html` in ignored
-`backtests/`; public price caches live in ignored `.cache/backtests/`. Backtest mode
-rejects `--REAL` and account/risk/scheduling options. Without `--backtest`,
-`trading-bot-hma` retains DEMO trading and `trading-bot-hma --REAL` retains guarded
-LIVE trading; `tb-trade --strategy hma` is the preferred spelling of both.
+`backtests/`; public price caches live in ignored `.cache/backtests/`. `tb-backtest`
+rejects `--REAL` and account/risk/scheduling options.
 
 See [backtesting architecture, parameters, provider limits and verified results](docs/backtesting.md)
 and [the unified framework, compatibility notes and strategy integration guide](docs/backtesting-framework.md).

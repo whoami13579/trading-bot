@@ -127,16 +127,16 @@ Rules:
   `tb-trade` never drops an argument, and the strategy is the only default it adds.
 - The strategy's existing `main()` runs exactly once. `tb-trade` runs the same
   authentication, account verification, LIVE preflight, risk limits, journals,
-  confirmation, reconciliation, network recovery and shutdown code as the
-  legacy command. It has no broker code of its own.
+  confirmation, reconciliation, network recovery and shutdown code as running the
+  strategy module directly. It has no broker code of its own.
 - tb-backtest options that the selected strategy's trading command does not accept
   are refused with a pointer to `tb-backtest`, before any strategy is loaded. That
   covers simulation and research options (`--backtest`, `--start`, `--data-source`,
   `--snapshot`, `--execution-model`, …) and parameters of other strategies (for
   example `--hma-period` for sma). When only the spelling differs, the message names
   the trading spelling: ema-hma trades with `--long_period`, not `--long-period`.
-- `tb-trade --strategy hma --help` omits `trading-bot-hma`'s `--backtest` options,
-  which tb-trade refuses; `trading-bot-hma --help` still lists them.
+- `tb-trade --strategy hma --help` omits the `--backtest` options of the HMA parser,
+  which tb-trade refuses.
 - Exit status is the strategy's own: argparse errors exit with 2, and strategies
   keep their documented stop codes.
 
@@ -298,8 +298,8 @@ Colors and `--verbose` are independent: colors never change which messages are
 shown or what they say. They are added only when a line is written, so log records
 and the handlers of an application that configures `logging` itself stay plain.
 The final line of a stopped run, printed by Python as the process exits, is not
-colored. `tb-backtest` output has no colors, and `trading-bot-hma --backtest`
-refuses `--no-color`, as it does `--verbose`.
+colored. `tb-backtest` output has no colors, and it accepts neither `--no-color` nor
+`--verbose`.
 
 #### Parameter validation
 
@@ -377,12 +377,9 @@ report the native `HOUR` request. See the
 
 ### `tb-backtest`
 
-`tb-backtest` is the existing unified backtester under its preferred name:
-`trading-bot-backtest` runs the same function. Its default strategy is still
-`hma`. Data providers, snapshots, caching, cost and execution models, holdout
-protection, reports and reproducibility metadata are unchanged. The command
-name is not part of the configuration hash, so both names produce identical
-reports and hashes.
+`tb-backtest` is the unified backtester. Its default strategy is `hma`. The command
+name is not part of the configuration hash, so reports made with the removed
+`trading-bot-backtest` name keep their hashes.
 
 ```bash
 uv run tb-backtest --strategy moving-average
@@ -417,13 +414,21 @@ See [historical backtesting](backtesting.md), the
 [framework guide](backtesting-framework.md) and
 [grid backtesting](grid-backtesting.md) for the common options.
 
-## Backward-compatible commands and migration
+## Removed commands and imports
 
-Every `trading-bot-*` console command and `scripts/` wrapper still works with its
-original arguments, defaults and behavior. The root-level compatibility modules
-were removed (see [below](#removed-root-level-modules)).
+**This is an intentional backward-incompatible cleanup.** Issue #51 removed the 13
+`trading-bot-*` console commands and the 17 files in `scripts/`; issue #18 had already
+removed the [root-level modules](#removed-root-level-modules). They only forwarded to
+the implementations below, which keep their arguments, defaults, safety checks and
+behavior. There are no aliases or deprecation shims: an old command is now "not found"
+and an old import raises `ModuleNotFoundError`.
 
-| Earlier command | Preferred command |
+After updating a checkout, run `uv sync --locked` once (add `--extra discord` if you use
+it). This also uninstalls the old commands from the environment. Then update your own
+shell aliases, service files, schedulers and imports. As with any update, stop bots that
+run from that checkout first.
+
+| Removed command | Replacement |
 | --- | --- |
 | `trading-bot-hma` | `tb-trade --strategy hma` |
 | `trading-bot-sma` | `tb-trade --strategy sma` |
@@ -431,16 +436,53 @@ were removed (see [below](#removed-root-level-modules)).
 | `trading-bot-multiple-hma` | `tb-trade --strategy multiple-hma` |
 | `trading-bot-moving-average` | `tb-trade --strategy moving-average` |
 | `… --REAL` / `… --real` on any of the above | `tb-trade --strategy NAME --REAL` |
-| `trading-bot-backtest`, `uv run scripts/backtest.py` | `tb-backtest` |
-| `trading-bot-hma --backtest …` | `tb-backtest --strategy hma …` |
-| `uv run src/trading_bot/strategies/donchian.py --backtest` | `tb-backtest --strategy donchian` (same numbers; also saves report files) |
-| `trading-bot-check-offline`, `uv run scripts/check_offline.py` | `tb-check-offline` |
-| `trading-bot-check-environment`, `uv run scripts/check_environment.py` | `tb-check-environment` |
-| `trading-bot-demo-readonly`, `uv run scripts/demo_readonly.py` | `tb-demo-readonly` |
-| `trading-bot-diagnose-demo-auth`, `uv run scripts/diagnose_demo_auth.py` | `tb-diagnose-demo-auth` |
-| `trading-bot-demo-roundtrip`, `uv run scripts/demo_roundtrip.py` | `tb-demo-roundtrip` |
-| `trading-bot-live-preflight`, `uv run scripts/live_preflight.py` | `tb-live-preflight` |
-| `trading-bot-ping`, `uv run scripts/ping_service.py` | `tb-ping` |
+| `trading-bot-hma --backtest …` | `tb-backtest --strategy hma …` (without `--backtest`) |
+| `trading-bot-backtest`, `scripts/backtest.py` | `tb-backtest` |
+| `trading-bot-check-offline`, `scripts/check_offline.py`, `scripts/test_offline.py` | `tb-check-offline` |
+| `trading-bot-check-environment`, `scripts/check_environment.py` | `tb-check-environment` |
+| `trading-bot-demo-readonly`, `scripts/demo_readonly.py` | `tb-demo-readonly` |
+| `trading-bot-diagnose-demo-auth`, `scripts/diagnose_demo_auth.py` | `tb-diagnose-demo-auth` |
+| `trading-bot-demo-roundtrip`, `scripts/demo_roundtrip.py` | `tb-demo-roundtrip` |
+| `trading-bot-live-preflight`, `scripts/live_preflight.py` | `tb-live-preflight` |
+| `trading-bot-ping`, `scripts/ping_service.py` | `tb-ping` |
+
+All other options are the same. `trading-bot-hma --backtest` accepted the underscore
+spellings `--hma_period` and `--time_frame`, and so does `tb-backtest`.
+
+| Removed import | Canonical import |
+| --- | --- |
+| `scripts.backtest` | `trading_bot.tools.backtest` |
+| `scripts.check_environment` | `trading_bot.tools.check_environment` |
+| `scripts.check_offline` | `trading_bot.tools.check_offline` |
+| `scripts.demo_readonly` | `trading_bot.tools.demo_readonly` |
+| `scripts.demo_roundtrip` | `trading_bot.tools.demo_roundtrip` |
+| `scripts.diagnose_demo_auth` | `trading_bot.tools.diagnose_demo_auth` |
+| `scripts.integration_roundtrip` | `trading_bot.tools.roundtrip` |
+| `scripts.live_execution` | `trading_bot.risk.live_execution` |
+| `scripts.live_preflight` | `trading_bot.tools.live_preflight` |
+| `scripts.live_risk` | `trading_bot.risk.live_risk` |
+| `scripts.network_errors` | `trading_bot.api.network_errors` |
+| `scripts.ping_service` | `trading_bot.tools.ping_service` |
+| `scripts.strategy_costs` | `trading_bot.risk.strategy_costs` |
+| `scripts.strategy_defaults` | `trading_bot.config.strategy_defaults` |
+| `scripts.test_offline` | `trading_bot.tools.check_offline` |
+| `scripts.trade_reconciliation` | `trading_bot.risk.trade_reconciliation` |
+| `scripts.trading_config` | `trading_bot.config.trading_config` |
+
+The registry's descriptive `Strategy.legacy_commands` field was removed as well.
+
+### Entry points that remain
+
+These have no `tb-*` command of their own, or are implementations rather than aliases:
+
+| Entry point | Why it remains |
+| --- | --- |
+| `uv run test.py` | The order-capable [DEMO order test](integration-testing.md#demo-order-test-testpy) |
+| `uv run python -m trading_bot.tools.history_probe` | Authenticated, read-only broker-history diagnostic |
+| `uv run src/trading_bot/strategies/donchian.py --backtest` | Donchian run that prints only and saves no report files, used by the [Donchian study](../research/donchian/README.md); otherwise use `tb-backtest --strategy donchian` (same numbers) |
+| `uv run python -m trading_bot.backtesting.study_data`, `….donchian_study` | Reproduce the Donchian study |
+| `python -m trading_bot.strategies.NAME`, including `hma --backtest` | The strategy `main()` that `tb-trade` calls; use `tb-trade` and `tb-backtest` |
+| `research/*/*.py` | Study reproduction scripts |
 
 ### Removed root-level modules
 
@@ -473,17 +515,17 @@ supported. `test.py` remains in the root; since issue #20 it is the DEMO-only
 | `main`, `hma`, `ema_hma`, `multiple_hma` | `trading_bot.strategies.moving_average`, `.hma`, `.ema_hma`, `.multiple_hma` |
 | `ping_service`, `test_api_key`, `test_live_api`, `test_strategy` | `trading_bot.tools.ping_service`, `.demo_roundtrip`, `.live_preflight`, `.history_probe` |
 
-`tb-trade` adds no new strategy behavior. A strategy's legacy command and
+`tb-trade` adds no new strategy behavior. A strategy's own `main()` and
 `tb-trade --strategy NAME` pass identical parsed arguments to the identical
-startup function. Offline tests check this for every strategy through the
-installed console scripts. `test.py` is not a strategy or a unit test: it places one
+startup function. Offline tests check this for every strategy, also through the
+installed `tb-trade` executable. `test.py` is not a strategy or a unit test: it places one
 real DEMO BUY 100 EURUSD order and verifies it. Its former options (`--REAL`/`--real`,
 `--symbol`, `--size`, `--account`, the LIVE limits) were removed in issue #20.
 
 ## Architecture
 
 ```text
-tb-trade (tools/trade.py)            tb-backtest = trading-bot-backtest (backtesting/cli.py)
+tb-trade (tools/trade.py)            tb-backtest (backtesting/cli.py)
    │  validates selection/mode            │  existing parser, options, defaults
    ▼                                      ▼
 strategies/registry.py  ◄── capability table ──►  backtesting/adapters.py (ADAPTERS)
@@ -494,7 +536,7 @@ strategies/<name>.py main()  ──►  config/trading_config.create_trading_api
 
 - **Registry.** `registry.STRATEGIES` explicitly declares each strategy: key,
   name, supported modes (`demo`, `live`, `backtest`), the `module:function` of
-  its existing trading `main()`, its backtest adapter key, and its legacy commands.
+  its existing trading `main()`, and its backtest adapter key.
   Construction rejects inconsistent records. For example, LIVE without DEMO, a
   trading mode without an entry point, a backtest without an adapter, and an entry
   point outside `trading_bot.strategies` are all refused. Lookup is by registered
@@ -507,8 +549,8 @@ strategies/<name>.py main()  ──►  config/trading_config.create_trading_api
   strategy's parser and in `config/strategy_defaults.py`. Simulation parameters
   and defaults stay in the backtesting adapters. The registry names those
   implementations and does not copy them. Offline tests fail if the registry's
-  backtest set differs from `ADAPTERS`, or if a trading entry differs from the
-  matching `trading-bot-<name>` console script.
+  backtest set differs from `ADAPTERS`, or if a trading entry is not the strategy
+  module's own `main()` (for hma, `trade()`, which calls it).
 - **Option overlap.** `tb-backtest` options come from its parser
   (`backtesting.cli.option_names()`, from the public `Action.option_strings`).
   Each strategy's overlap with its trading parser is `Strategy.trading_options`.
@@ -543,6 +585,4 @@ strategies/<name>.py main()  ──►  config/trading_config.create_trading_api
 
 No executable wrapper, root-level script or new console-script entry is needed.
 The strategy is available as `tb-trade --strategy NAME` and/or
-`tb-backtest --strategy NAME` as soon as it is registered. Add a
-`trading-bot-NAME` console script only if a separate legacy-style command is
-explicitly wanted.
+`tb-backtest --strategy NAME` as soon as it is registered.
