@@ -936,7 +936,7 @@ class GridCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             snapshot = Path(td) / "grid.json.gz"
             oscillating_snapshot(snapshot)
-            argv = [sys.executable, "-c", GUARD, str(ROOT / "scripts/backtest.py"), *GRID_ARGS,
+            argv = [sys.executable, "-c", GUARD, str(ROOT / "src/trading_bot/tools/backtest.py"), *GRID_ARGS,
                     "--data-source", "snapshot", "--snapshot", str(snapshot),
                     "--start", "2023-11-01", "--end", "2023-11-02",
                     "--output-dir", str(Path(td) / "out")]

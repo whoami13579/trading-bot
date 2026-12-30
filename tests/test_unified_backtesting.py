@@ -482,7 +482,7 @@ class IsolationTests(unittest.TestCase):
             snapshot = Path(td) / ".cache/donchian/eurusd-30m.json.gz"
             snapshot_fixture(snapshot)
             for strategy in ("donchian", "hma"):
-                argv = [sys.executable, "-c", GUARD, str(ROOT / "scripts/backtest.py"),
+                argv = [sys.executable, "-c", GUARD, str(ROOT / "src/trading_bot/tools/backtest.py"),
                         "--strategy", strategy, "--data-source", "snapshot",
                         "--execution-model", "research", "--start", "2023-11-01",
                         "--end", "2023-11-02", "--output-dir", str(Path(td) / "out")]

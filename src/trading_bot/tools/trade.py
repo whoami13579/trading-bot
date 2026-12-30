@@ -146,7 +146,7 @@ def _reject_foreign_options(parser, strategy, forwarded):
 
 
 def dispatch(strategy, forwarded):
-    """Run the strategy's own ``main()`` once, exactly as its legacy command would."""
+    """Run the strategy's own ``main()`` once, as running its module directly would."""
     entry = strategy.load_trading_entry()
     saved = sys.argv
     sys.argv = [f"{PROG} --strategy {strategy.key}", *forwarded]

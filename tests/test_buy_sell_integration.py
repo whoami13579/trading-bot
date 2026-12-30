@@ -15,9 +15,9 @@ from urllib.parse import urlsplit
 import requests
 import socket
 from trading_bot.tools import demo_roundtrip as entry
-from scripts import integration_roundtrip as workflow
-from scripts import trading_config as config
-from scripts.live_risk import IntegrationError, fingerprint
+from trading_bot.tools import roundtrip as workflow
+from trading_bot.config import trading_config as config
+from trading_bot.risk.live_risk import IntegrationError, fingerprint
 
 
 class BuySellIntegrationTests(unittest.TestCase):

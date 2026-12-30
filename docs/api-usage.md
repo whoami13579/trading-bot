@@ -208,7 +208,7 @@ and integration tools retain their durable journals and reconciliation requireme
 
 ```bash
 uv sync --locked
-uv run trading-bot-check-offline
+uv run tb-check-offline
 uv run python -m unittest discover -s tests -p test_api_coverage.py
 uv run python -m unittest discover -s tests -p test_websocket_client.py
 uv run python -m unittest discover -s tests -p test_api_verification_safety.py

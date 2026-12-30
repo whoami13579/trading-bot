@@ -297,7 +297,7 @@ class ArmedTransportTests(unittest.TestCase):
 
 class IntegrationCliTests(unittest.TestCase):
     def test_default_cli_requests_two_demo_roundtrips_with_size_100(self):
-        from scripts import integration_roundtrip as workflow
+        from trading_bot.tools import roundtrip as workflow
         with patch.object(workflow, "run_integration", return_value=0) as run:
             self.assertEqual(integration.main([]), 0)
         args = run.call_args.args[0]
@@ -305,7 +305,7 @@ class IntegrationCliTests(unittest.TestCase):
         self.assertFalse(args.read_only)
 
     def test_optional_overrides_and_readonly_are_preserved(self):
-        from scripts import integration_roundtrip as workflow
+        from trading_bot.tools import roundtrip as workflow
         with patch.object(workflow, "run_integration", return_value=0) as run:
             integration.main(["--read-only", "--symbol", "AUDUSD", "--size", "200"])
         args = run.call_args.args[0]
@@ -313,7 +313,7 @@ class IntegrationCliTests(unittest.TestCase):
         self.assertTrue(args.read_only)
 
     def test_more_than_two_openings_or_conflicting_environment_is_rejected(self):
-        from scripts import integration_roundtrip as workflow
+        from trading_bot.tools import roundtrip as workflow
         for args in (["--max-orders", "3"], ["--REAL", "--environment", "demo"]):
             with self.subTest(args=args), patch.object(workflow, "run_integration") as run, \
                  patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):

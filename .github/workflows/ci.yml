@@ -1,7 +1,7 @@
 # Offline CI: dependency install + the full offline test suite.
 #
 # Safety: this workflow uses no repository secrets, never creates .env or broker
-# integration state, and runs scripts/check_offline.py, which blocks socket
+# integration state, and runs tb-check-offline, which blocks socket
 # connections, HTTP sends and credential loading for the whole test process.
 # No Capital.com authentication and no DEMO/LIVE orders are possible here.
 # Nothing is uploaded except uv's package cache (PyPI wheels keyed on uv.lock);
@@ -61,4 +61,4 @@ jobs:
 
       - name: Run the full offline test suite
         timeout-minutes: 10
-        run: uv run --locked scripts/check_offline.py
+        run: uv run --locked tb-check-offline

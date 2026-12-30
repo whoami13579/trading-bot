@@ -8,8 +8,8 @@ and the installed commands defined in `pyproject.toml`.
 
 - `src/trading_bot/tools/` owns the `tb-*` entry points. `strategies/registry.py`
   within the package maps strategy keys to their supported modes and entry points.
-  Use `tb-trade` and `tb-backtest` and preserve the existing
-  `trading-bot-*` commands and `scripts/` wrappers. See the [CLI guide](docs/cli.md).
+  Use `tb-trade` and `tb-backtest`. Do not add per-strategy commands, wrapper scripts
+  or import aliases; the earlier ones were removed. See the [CLI guide](docs/cli.md).
 - `src/trading_bot/strategies/` owns indicators, signal rules, and strategy-specific
   inputs. Share pure decisions between online runners and backtesting adapters
   when their intended behavior matches.

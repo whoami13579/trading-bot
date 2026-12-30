@@ -3,17 +3,16 @@
 ## Automated strategy execution
 
 All order-capable strategies share these defaults: **EURUSD, size 100, DEMO**.
-The preferred command is `tb-trade`; it dispatches to the same strategy
-implementations as the original commands:
+`tb-trade` runs each of them:
 
-| Strategy | Preferred command | Original commands |
-| --- | --- | --- |
-| Moving average | `tb-trade --strategy moving-average` | `trading-bot-moving-average` |
-| SMA | `tb-trade --strategy sma` | `trading-bot-sma` |
-| HMA (default on DEMO) | `tb-trade` or `tb-trade --strategy hma` | `trading-bot-hma` |
-| EMA/HMA | `tb-trade --strategy ema-hma` | `trading-bot-ema-hma` |
-| Multiple HMA | `tb-trade --strategy multiple-hma` | `trading-bot-multiple-hma` |
-| DEMO order test (one BUY 100 EURUSD) | — (not a strategy) | `uv run test.py` |
+| Strategy | Command |
+| --- | --- |
+| Moving average | `tb-trade --strategy moving-average` |
+| SMA | `tb-trade --strategy sma` |
+| HMA (default on DEMO) | `tb-trade` or `tb-trade --strategy hma` |
+| EMA/HMA | `tb-trade --strategy ema-hma` |
+| Multiple HMA | `tb-trade --strategy multiple-hma` |
+| DEMO order test (one BUY 100 EURUSD; not a strategy) | `uv run test.py` |
 
 **`test.py` places one real DEMO order and leaves the position open; it is not an
 offline test.** It is DEMO-only, has no trading options, never resubmits or closes,
@@ -34,10 +33,9 @@ uv run tb-trade --strategy hma   # the same
 uv run tb-trade --strategy hma --REAL
 ```
 
-The same invocation works with the other strategies and the original commands
-(`uv run trading-bot-hma --REAL` remains equivalent; the root `hma.py` and the
-other root strategy wrappers were removed). `--real` remains an alias
-for `--REAL`. All accept optional instrument and size overrides:
+The same invocation works with the other strategies. `--real` remains an alias
+for `--REAL`. Earlier command names were removed; see the
+[migration tables](cli.md#removed-commands-and-imports). All accept optional instrument and size overrides:
 
 ```bash
 uv run tb-trade --strategy sma --symbol EURUSD --size 100
@@ -267,8 +265,7 @@ closing price prevents a complete-success result after closure is verified.
 All live signal rules, API payloads, timeouts, default limits, endpoint selection,
 account verification, locks, intent journals, ownership checks and reconciliation
 paths retain their existing behavior. Core modules now live under `trading_bot.api`,
-`trading_bot.config` and `trading_bot.risk`. Compatibility wrappers contain no
-second implementation. This migration is not a new certification of trading
+`trading_bot.config` and `trading_bot.risk`, with one implementation each. This migration is not a new certification of trading
 safety; use offline mocks before separately authorized account testing.
 
 The HMA backtest is a separate offline simulator. Its corrected direction and

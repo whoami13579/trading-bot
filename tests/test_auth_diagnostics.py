@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from scripts.demo_readonly import AUTH_ERROR_CATEGORIES, DemoReadOnlyTransport, authentication_error_details, inspect_credentials
+from trading_bot.tools.demo_readonly import AUTH_ERROR_CATEGORIES, DemoReadOnlyTransport, authentication_error_details, inspect_credentials
 
 
 def error_response(payload=None, content_type="application/json", invalid_json=False):
@@ -80,7 +80,7 @@ class CredentialParsingTests(unittest.TestCase):
             from dotenv.main import DotEnv
             def parse(path, **kwargs):
                 return DotEnv(path, interpolate=False).dict()
-            with patch("scripts.demo_readonly.dotenv_values", side_effect=parse), redirect_stderr(io.StringIO()):
+            with patch("trading_bot.tools.demo_readonly.dotenv_values", side_effect=parse), redirect_stderr(io.StringIO()):
                 values, diagnostics = inspect_credentials(env_path, example, environ={} if environ is None else environ)
             self.assertEqual(env_path.read_bytes(), content.encode("utf-8"))
             return values, diagnostics

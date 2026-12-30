@@ -1,6 +1,6 @@
 """One cached Donchian simulation on the shared backtesting pipeline.
 
-Equivalent to ``trading-bot-backtest --strategy donchian`` with the snapshot,
+Equivalent to ``tb-backtest --strategy donchian`` with the snapshot,
 research execution model and base costs, but prints only (no report files),
 exactly as this command always has.
 """

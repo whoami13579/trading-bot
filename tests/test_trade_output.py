@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
+from importlib import import_module
 from importlib.metadata import distribution
 from io import StringIO
 import logging
@@ -109,15 +110,16 @@ class TradeRunCase(unittest.TestCase):
 
 
 class TradeOutputTests(TradeRunCase):
-    def test_flag_on_every_installed_entry_point(self):
+    def test_flag_on_tb_trade_and_every_strategy_main(self):
         entries = {entry.name: entry for entry in distribution("trading-bot").entry_points}
+        tb_trade = entries["tb-trade"].load()
         for strategy in ("moving-average", "sma", "hma", "ema-hma", "multiple-hma"):
-            for executable, args in (
-                ("tb-trade", ["--strategy", strategy]),
-                (f"trading-bot-{strategy}", []),
+            module = import_module(f"trading_bot.strategies.{strategy.replace('-', '_')}")
+            for executable, command, args in (
+                ("tb-trade", tb_trade, ["--strategy", strategy]),
+                (strategy, module.main, []),
             ):
                 with self.subTest(strategy=strategy, executable=executable):
-                    command = entries[executable].load()
                     with patch("sys.argv", [executable, *args, "--verbose", "--help"]), \
                             redirect_stdout(StringIO()) as help_text, self.assertRaises(SystemExit) as stop:
                         command()
@@ -577,12 +579,13 @@ class TerminalColorTests(TradeRunCase):
                 for stream in (out, err):
                     self.assertEqual("\x1b" in stream.getvalue(), stream.isatty())
 
-    def test_flag_on_every_installed_entry_point(self):
+    def test_flag_on_tb_trade_and_every_strategy_main(self):
         entries = {entry.name: entry for entry in distribution("trading-bot").entry_points}
+        tb_trade = entries["tb-trade"].load()
         for strategy in STRATEGIES:
-            for executable, args in (("tb-trade", ["--strategy", strategy]),
-                                     (f"trading-bot-{strategy}", [])):
-                command = entries[executable].load()
+            module = import_module(f"trading_bot.strategies.{strategy.replace('-', '_')}")
+            for executable, command, args in (("tb-trade", tb_trade, ["--strategy", strategy]),
+                                              (strategy, module.main, [])):
                 for flags in ([], ["--no-color"], ["--verbose"], ["--verbose", "--no-color"]):
                     with self.subTest(executable=executable, strategy=strategy, flags=flags), \
                             patch("sys.argv", [executable, *args, *flags]), \
@@ -592,9 +595,9 @@ class TerminalColorTests(TradeRunCase):
                         self.assertEqual((parsed.no_color, parsed.verbose),
                                          ("--no-color" in flags, "--verbose" in flags))
         for option in ("--verbose", "--no-color"):
-            with patch("sys.argv", ["trading-bot-hma", "--backtest", option]), \
+            with patch("sys.argv", ["hma", "--backtest", option]), \
                     redirect_stderr(StringIO()) as error, self.assertRaises(SystemExit) as stop:
-                entries["trading-bot-hma"].load()()
+                import_module("trading_bot.strategies.hma").main()
             self.assertEqual(stop.exception.code, 2)
             self.assertIn(f"{option} is available for online trading", error.getvalue())
 

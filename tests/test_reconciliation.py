@@ -7,10 +7,11 @@ import io
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.trade_reconciliation import (fx_price_metrics, summarize_transactions,
-    transaction_window, valid_transaction_query, validate_close_confirmation)
-from scripts.live_risk import IntegrationError
-from scripts.integration_roundtrip import finalize_report, new_report, print_report
+from trading_bot.risk.trade_reconciliation import (
+    fx_price_metrics, summarize_transactions, transaction_window, valid_transaction_query,
+    validate_close_confirmation)
+from trading_bot.risk.live_risk import IntegrationError
+from trading_bot.tools.roundtrip import finalize_report, new_report, print_report
 
 
 def transaction(**changes):

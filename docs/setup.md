@@ -46,13 +46,13 @@ cd /home/chu/code/trading-bot
 export UV_CACHE_DIR=/tmp/trading-bot-uv-cache
 uv sync --frozen --offline --check
 uv pip check --python .venv/bin/python
-uv run --locked tb-check-environment     # same as: .venv/bin/python scripts/check_environment.py
+uv run --locked tb-check-environment
 ```
 
 The checker verifies Python 3.12 and all seven locked package versions, compiles
-root, scripts, tests, and src Python files, imports dependencies and safe project modules, checks
+root, tests, and src Python files, imports dependencies and safe project modules, checks
 explicit `TradingApi` constructor signatures statically, and exercises indicators and legacy
-price readers with synthetic data. It runs the `test.py`, `scripts/`, history-probe module and installed console CLI `--help` paths
+price readers with synthetic data. It runs the `test.py`, history-probe module and installed console CLI `--help` paths
 with API construction, HTTP requests, network connections, dotenv loading, and
 sleep blocked. The checker inspects `test.py` statically and exercises its help path; the regression suite also runs `test.py` against a mocked DEMO broker, so no order is sent. No account access is needed. To check your Capital.com setup with one real DEMO order, run `uv run test.py` (see the [DEMO order test](integration-testing.md#demo-order-test-testpy)).
 
@@ -68,10 +68,8 @@ uv run --offline --no-sync tb-backtest --list-strategies
 uv run --offline --no-sync tb-ping --help
 ```
 
-The legacy console forms (`trading-bot-hma --help`, `trading-bot-multiple-hma --help`,
-`trading-bot-ema-hma --help`, `trading-bot-ping --help`, …) print the same options.
-The root-level `hma.py`, `main.py`, … wrappers were removed; see the
-[migration table](cli.md#removed-root-level-modules).
+Earlier command names, wrapper scripts and root-level modules were removed; see the
+[migration tables](cli.md#removed-commands-and-imports).
 `uv --offline` prevents uv from downloading packages; it does **not** prevent a
 Python program from accessing the network. These help commands are safe because
 argument parsing exits on `--help` before configuration or API construction;
@@ -84,11 +82,9 @@ Use the checker above for validation with network access blocked in Python.
 
 The project now requires Python >=3.12; `.python-version` selects 3.12. Run
 `uv sync --locked` after updating the checkout to install the src package and its
-console commands: the preferred `tb-*` commands and the original `trading-bot-*`
-commands. `uv run --locked tb-check-offline` (equivalently
-`uv run --locked scripts/check_offline.py`) runs unittest discovery under socket,
-HTTP and credential-loading guards. The old `scripts/test_offline.py` command is
-an alias. `uv build` produces an sdist and wheel; the wheel includes
+`tb-*` console commands. It also uninstalls commands that a newer version removed.
+`uv run --locked tb-check-offline` runs unittest discovery under socket, HTTP and
+credential-loading guards. `uv build` produces an sdist and wheel; the wheel includes
 only the package and metadata. The sdist also includes public checkout tools,
 tests, fixtures and documentation, never `.env` or integration journals.
 

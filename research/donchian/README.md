@@ -213,7 +213,7 @@ trades, and help. Run them with:
 
 ```bash
 uv run python -m unittest tests.test_donchian_cli -v
-uv run scripts/check_offline.py
+uv run tb-check-offline
 ```
 
 CLI verification passed all **5 targeted tests** and **454 offline tests**.
@@ -242,7 +242,7 @@ for stage in prepare development freeze holdout report; do
     --output backtests/donchian-reproduction || break
 done
 .venv/bin/python research/donchian/verify_results.py backtests/donchian-reproduction
-.venv/bin/python scripts/check_offline.py
+uv run --locked tb-check-offline
 ```
 
 The primary study's output is `backtests/donchian-eurusd-final`. Its holdout has
@@ -300,7 +300,7 @@ and are ignored. The committed results summary preserves the observed findings.
 
 ## Commands actually run
 
-Commands run for this study:
+Commands run for this study (`scripts/check_offline.py` is now `tb-check-offline`):
 
 ```text
 .venv/bin/python -m trading_bot.backtesting.study_data

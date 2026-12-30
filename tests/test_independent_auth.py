@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from scripts import diagnose_demo_auth as independent
+from trading_bot.tools import diagnose_demo_auth as independent
 
 VALUES = {"X-CAP-API-KEY": "dummy-key-marker", "identifier": "dummy-login-marker",
           "password": "dummy#custom$password-\u00e9"}

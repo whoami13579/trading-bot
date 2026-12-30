@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import requests
-from scripts.demo_readonly import DEMO_HOST, DemoReadOnlyTransport, SafetyError, sanitized_auth_error, validate_request
-from scripts import demo_readonly
+from trading_bot.tools.demo_readonly import DEMO_HOST, DemoReadOnlyTransport, SafetyError, sanitized_auth_error, validate_request
+from trading_bot.tools import demo_readonly
 
 
 class DemoSafetyTests(unittest.TestCase):
@@ -46,8 +46,8 @@ class DemoSafetyTests(unittest.TestCase):
         transport = DemoReadOnlyTransport()
         transport.original_send = Mock(return_value=Mock(status_code=200))
         transport.last_sent = 100.0
-        with patch("scripts.demo_readonly.time.monotonic", return_value=100.1), \
-             patch("scripts.demo_readonly.time.sleep") as sleep:
+        with patch("trading_bot.tools.demo_readonly.time.monotonic", return_value=100.1), \
+             patch("trading_bot.tools.demo_readonly.time.sleep") as sleep:
             transport.send(requests.Session(), request, verify=False, allow_redirects=True)
         self.assertAlmostEqual(sleep.call_args.args[0], 1.0)
         kwargs = transport.original_send.call_args.kwargs

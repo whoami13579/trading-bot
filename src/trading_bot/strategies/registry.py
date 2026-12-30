@@ -38,8 +38,6 @@ class Strategy:
     trading_entry: str | None = None
     # Key of the strategy's adapter in trading_bot.backtesting.adapters.ADAPTERS.
     backtest_adapter: str | None = None
-    # Pre-existing commands that run the same implementation.
-    legacy_commands: tuple = ()
     # Options of the online command, beyond --symbol/--size, that tb-backtest also
     # defines with the same meaning. tb-trade refuses every other tb-backtest option
     # for this strategy. Offline tests check this against the strategy's parser.
@@ -88,7 +86,6 @@ STRATEGIES = {
             frozenset((DEMO, LIVE, BACKTEST)),
             trading_entry="trading_bot.strategies.moving_average:main",
             backtest_adapter="moving-average",
-            legacy_commands=("trading-bot-moving-average",),
         ),
         Strategy(
             "sma",
@@ -96,7 +93,6 @@ STRATEGIES = {
             frozenset((DEMO, LIVE, BACKTEST)),
             trading_entry="trading_bot.strategies.sma:main",
             backtest_adapter="sma",
-            legacy_commands=("trading-bot-sma",),
         ),
         Strategy(
             "hma",
@@ -105,7 +101,6 @@ STRATEGIES = {
             # hma.trade runs hma.main without advertising its --backtest options.
             trading_entry="trading_bot.strategies.hma:trade",
             backtest_adapter="hma",
-            legacy_commands=("trading-bot-hma", "trading-bot-hma --backtest"),
             trading_options=frozenset(("--hma-period", "--hma_period", "--direction",
                                        "--time-frame", "--time_frame")),
         ),
@@ -115,7 +110,6 @@ STRATEGIES = {
             frozenset((DEMO, LIVE, BACKTEST)),
             trading_entry="trading_bot.strategies.ema_hma:main",
             backtest_adapter="ema-hma",
-            legacy_commands=("trading-bot-ema-hma",),
             trading_options=frozenset(("--long_period", "--short_period", "--hma_period",
                                        "--time_frame")),
         ),
@@ -125,7 +119,6 @@ STRATEGIES = {
             frozenset((DEMO, LIVE, BACKTEST)),
             trading_entry="trading_bot.strategies.multiple_hma:main",
             backtest_adapter="multiple-hma",
-            legacy_commands=("trading-bot-multiple-hma",),
             trading_options=frozenset(("--hma_period", "--long_term")),
         ),
         Strategy(
@@ -133,7 +126,6 @@ STRATEGIES = {
             "Donchian channel breakout (historical simulation only)",
             frozenset((BACKTEST,)),
             backtest_adapter="donchian",
-            legacy_commands=("src/trading_bot/strategies/donchian.py --backtest",),
         ),
         Strategy(
             "grid",

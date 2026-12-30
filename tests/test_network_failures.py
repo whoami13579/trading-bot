@@ -15,8 +15,8 @@ import requests
 from urllib3.exceptions import MaxRetryError, NameResolutionError, ReadTimeoutError
 
 from trading_bot.api.client import TradingApi
-from scripts.network_errors import TradingUnavailable, network_failure_reason
-from scripts import trading_config
+from trading_bot.api.network_errors import TradingUnavailable, network_failure_reason
+from trading_bot.config import trading_config
 from trading_bot.api.network_errors import endpoint_template
 
 

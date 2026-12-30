@@ -16,11 +16,11 @@ import isolated_state  # noqa: F401 (temporary default management store)
 
 import requests
 from trading_bot.api.client import TradingApi
-from scripts import trading_config as config
-from scripts import live_execution as execution
-from scripts import strategy_defaults as defaults
-from scripts.strategy_costs import available_costs
-from scripts.live_risk import IntegrationError, fingerprint
+from trading_bot.config import trading_config as config
+from trading_bot.risk import live_execution as execution
+from trading_bot.config import strategy_defaults as defaults
+from trading_bot.risk.strategy_costs import available_costs
+from trading_bot.risk.live_risk import IntegrationError, fingerprint
 
 
 # Order-capable strategy entry points, read-only tools, and the module each name loads.
@@ -238,7 +238,7 @@ class StrategyEnvironmentTests(unittest.TestCase):
 
     def test_integration_aliases_select_new_guarded_live_workflow(self):
         from trading_bot.tools import demo_roundtrip as demo
-        from scripts import integration_roundtrip as workflow
+        from trading_bot.tools import roundtrip as workflow
         for flag in ("--REAL", "--real"):
             with self.subTest(flag=flag), patch.object(workflow, "run_integration", return_value=0) as run, \
                  patch.object(demo, "load_credentials") as load:

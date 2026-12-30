@@ -72,7 +72,7 @@ execution. The CLI never changes an unsupported size or instrument silently.
 
 ### Network retry and recovery (HMA)
 
-`tb-trade --strategy hma` (and the legacy `trading-bot-hma`) accepts
+`tb-trade --strategy hma` accepts
 `--network-retries` (default 3), `--network-retry-delay` (2s),
 `--network-retry-max-delay` (30s), `--network-retry-jitter` (0.2),
 `--recovery-interval` (60s), `--max-outage` (0 = unlimited), `--max-signal-delay`
@@ -93,9 +93,8 @@ Discord configuration. See [Discord monitoring](discord.md#3-configure-envdiscor
 ## Package paths
 
 Shared configuration lives in `src/trading_bot/config/trading_config.py`; editable
-strategy defaults live in `src/trading_bot/config/strategy_defaults.py`. The old
-`scripts/trading_config.py` and `scripts/strategy_defaults.py` imports alias those
-same modules, so there is one implementation and one set of defaults.
+strategy defaults live in `src/trading_bot/config/strategy_defaults.py`. Import them as
+`trading_bot.config.trading_config` and `trading_bot.config.strategy_defaults`.
 
 The fee evidence template remains at `live_fee_profile.example.json` to preserve
 existing commands. No extra top-level `config/` directory is needed: Python

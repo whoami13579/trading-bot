@@ -13,26 +13,16 @@
 | DEMO order execution | `uv run test.py` (one BUY 100 EURUSD, left open); `uv run tb-demo-roundtrip`; `uv run tb-trade` (HMA) or `uv run tb-trade --strategy NAME`, without `--REAL` or `--read-only` | Orders; separate authorization required during maintenance |
 | LIVE order execution | `tb-trade --strategy NAME --REAL`; `tb-demo-roundtrip --REAL`; explicit legacy LIVE execution flags below | Real-money orders subject to existing gates; never run during refactoring |
 
-Each `tb-*` command has an original equivalent that still works: the
-`trading-bot-*` console command or the `scripts/*.py` wrapper. For example,
-`scripts/check_offline.py`, `scripts/demo_roundtrip.py`, `scripts/live_preflight.py`,
-`scripts/backtest.py`, and `trading-bot-hma` for `tb-trade --strategy hma`. See the
-[CLI migration table](cli.md#backward-compatible-commands-and-migration).
-The former root scripts were removed: `test_api_key.py` is now `tb-demo-roundtrip`,
-`test_live_api.py` is `tb-live-preflight` and `test_strategy.py` is
-`python -m trading_bot.tools.history_probe`, each the same code with the same
-arguments ([removed root-level modules](cli.md#removed-root-level-modules)). The
-procedures below use the supported spellings.
+The earlier per-strategy commands, wrapper scripts and root scripts were removed. The
+[migration tables](cli.md#removed-commands-and-imports) list the replacement of each,
+which is the same code with the same arguments.
 
 The ping command is a repeating service loop; `--help` alone is used in offline
 validation. `test.py` and `tb-demo-roundtrip` are executable integration tools, not
 unit tests. Never discover `test*.py` across the repository root.
 
-Paths `scripts/demo_roundtrip.py`, `scripts/live_preflight.py`, and
-`scripts/ping_service.py` retain the old argument and environment selection
-behavior. `scripts/backtest.py` now runs the isolated historical provider CLI and
-rejects broker environment/account options. The removed root `test_strategy.py`
-diagnostic remains available as `uv run python -m trading_bot.tools.history_probe`.
+`tb-backtest` runs the isolated historical provider CLI and rejects broker
+environment/account options.
 See [historical backtesting](backtesting.md) for deterministic tests and real-data results.
 
 ## DEMO order test (`test.py`)
@@ -226,8 +216,7 @@ rules, 210 MINUTE_30 candles, and positions. No orders were sent.
 Run the automated suite with all HTTP and socket connections blocked:
 
 ```bash
-cd /home/chu/code/trading-bot
-.venv/bin/python scripts/test_offline.py
+uv run tb-check-offline
 ```
 
 This runner discovers only `tests/`, blocks dotenv credential loading, and never
@@ -241,8 +230,8 @@ makes **online, read-only demo requests**, including a login; it still cannot
 place, change, or close orders:
 
 ```bash
-.venv/bin/python scripts/demo_readonly.py
-.venv/bin/python scripts/test_offline.py
+uv run tb-demo-readonly
+uv run tb-check-offline
 ```
 
 The connection checker reads only this project's `.env`, ignoring ambient shell
@@ -277,7 +266,7 @@ Additional online requests require their own authorization.
 For independent request construction without any network request, run:
 
 ```bash
-.venv/bin/python scripts/diagnose_demo_auth.py
+uv run tb-diagnose-demo-auth
 ```
 
 This compares PreparedRequest JSON bytes with a stdlib construction and prints
@@ -422,7 +411,7 @@ reconciliation; never erase an unresolved journal simply to retry. Quotes, stops
 and estimated costs cannot guarantee a maximum loss or successful closure.
 
 Run mocked coverage without any network access using
-`.venv/bin/python scripts/test_offline.py`. No actual DEMO or LIVE orders were
+`uv run tb-check-offline`. No actual DEMO or LIVE orders were
 submitted while implementing this workflow.
 
 ## LIVE preflight and user-run test
